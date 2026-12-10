@@ -2,9 +2,11 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../theme"
+import QtQuick.Controls
+import "material"
 import "../island" as Island
 import "../island/IslandState.js" as IslandState
+import "../services"
 import "."
 
 Item {
@@ -13,52 +15,110 @@ Item {
 
     required property Item surface
     required property Item shape
+    property bool reduceMotion: false
     property var cardDimensions: IslandState.dashboardGeometry(1920, 1080, 7)
     property string currentTab: "Home"
+    readonly property var tabItems: [
+        { id: "Home", name: qsTr("Home"), icon: "󰋜" },
+        { id: "Notifications", name: qsTr("Alerts"), icon: "󰂚" },
+        { id: "System", name: qsTr("System"), icon: "󰍹" },
+        { id: "Power", name: qsTr("Power"), icon: "󰁹" },
+        { id: "Config", name: qsTr("Config"), icon: "󰒓" }
+    ]
     property bool expanded: false
     property bool closing: false
+    property int pendingNotificationId: 0
+    onClosingChanged: {
+        if (closing || pendingNotificationId <= 0) return;
+        const notificationId = pendingNotificationId;
+        pendingNotificationId = 0;
+        // Wait for the layer to release exclusive keyboard focus.
+        if (!expanded) DesktopControls.notificationActivationRequested(notificationId);
+    }
     property real revealProgress: 0
-    readonly property real headerReveal: Math.min(1, revealProgress / 0.70)
-    readonly property real bodyReveal: Math.max(0, Math.min(1, (revealProgress - 0.24) / 0.76))
-    property string renderedTab: "Home"
-    property real tabEntranceProgress: expanded && renderedTab !== currentTab ? 0 : 1
-    Behavior on tabEntranceProgress {
-        id: tabFade
-        NumberAnimation {
-            duration: tabFade.targetValue === 0 ? 85 : 165
-            easing.type: tabFade.targetValue === 0 ? Easing.InQuad : Easing.OutCubic
+    // Give the Island and dismissal layer two swaps before incubating Home.
+    readonly property int homePreparationFrames: 2
+    property int openingFrames: 0
+    onVisibleChanged: if (!visible) openingFrames = 0
+    Connections {
+        id: openingFrameUpdates
+        enabled: dashboardWindow.expanded && !dashboardWindow.reduceMotion
+            && dashboardWindow.openingFrames < dashboardWindow.homePreparationFrames
+        target: enabled ? dashboardWindow.Window.window : null
+        function onFrameSwapped(): void {
+            if (openingFrameUpdates.enabled) dashboardWindow.openingFrames++;
         }
     }
-    onTabEntranceProgressChanged: if (tabEntranceProgress === 0) showCurrentTab()
+    // Complete a slow cold incubation before the body begins its fade at 0.24.
+    readonly property bool homeRevealApproaching: expanded && !reduceMotion && revealProgress >= 0.07
+    onHomeRevealApproachingChanged: {
+        if (homeRevealApproaching && homeLoader.status === Loader.Loading)
+            homeLoader.asynchronous = false;
+    }
+    readonly property real headerReveal: Math.min(1, revealProgress / 0.70)
+    readonly property real bodyReveal: Math.max(0, Math.min(1, (revealProgress - 0.24) / 0.76))
+    property real tabEntranceProgress: 1
+    NumberAnimation {
+        id: tabEntrance
+        target: dashboardWindow
+        property: "tabEntranceProgress"
+        from: 0.84
+        to: 1
+        duration: 115
+        easing.type: Easing.OutCubic
+    }
+    onReduceMotionChanged: {
+        if (reduceMotion) {
+            if (expanded) openingFrames = homePreparationFrames;
+            tabEntrance.stop();
+            tabEntranceProgress = 1;
+        }
+    }
     property string activeSideDrawer: ""
     property string renderedSideDrawer: ""
+    property Item drawerReturnFocus: null
     onCurrentTabChanged: {
+        drawerReturnFocus = null;
         activeSideDrawer = "";
-        if (!expanded) showCurrentTab();
-    }
-    function showCurrentTab(): void {
-        renderedTab = currentTab;
         tabScroll.contentY = 0;
+        if (expanded && !reduceMotion) tabEntrance.restart();
     }
     onActiveSideDrawerChanged: {
         if (activeSideDrawer.length > 0) renderedSideDrawer = activeSideDrawer;
+        Qt.callLater(syncDrawerFocus);
+    }
+
+    function syncDrawerFocus(): void {
+        if (sideDrawerOpen) {
+            if (connectivityLoader.item) connectivityLoader.item.focusPage();
+            else sideDrawerContainer.forceActiveFocus(Qt.PopupFocusReason);
+            return;
+        }
+
+        const previousFocus = drawerReturnFocus;
+        drawerReturnFocus = null;
+        if (expanded && previousFocus
+            && previousFocus.visible && previousFocus.enabled) {
+            previousFocus.forceActiveFocus(Qt.OtherFocusReason);
+        }
     }
     readonly property bool sideDrawerOpen: expanded && activeSideDrawer.length > 0
     readonly property bool drawerOverlay: !cardDimensions.sideBySide
     readonly property real drawerProgress: drawerSpring.position.x
-    readonly property real drawerOffset: drawerOverlay ? 0
-        : Math.min(156, cardDimensions.drawerWidth * 0.52) * drawerProgress
+    readonly property real drawerOffsetDistance: drawerOverlay ? 0 : Math.min(156, cardDimensions.drawerWidth * 0.52)
+    readonly property real drawerOffset: drawerOffsetDistance * drawerProgress
     Island.IslandSpring {
         id: drawerSpring
         target: Qt.vector3d(dashboardWindow.sideDrawerOpen ? 1 : 0, 0, 0)
         contracting: !dashboardWindow.sideDrawerOpen
+        reduceMotion: dashboardWindow.reduceMotion
         epsilon: 0.001
     }
     readonly property real activeContentHeight: {
-        var loaded = renderedTab === "Home" ? homeLoader.item
-            : renderedTab === "Power" ? powerLoader.item
-            : renderedTab === "System" ? systemLoader.item
-            : renderedTab === "Notifications" ? notificationLoader.item : configLoader.item;
+        var loaded = currentTab === "Home" ? homeLoader.item
+            : currentTab === "Power" ? powerLoader.item
+            : currentTab === "System" ? systemLoader.item
+            : currentTab === "Notifications" ? notificationLoader.item : configLoader.item;
         return loaded ? Math.max(0, loaded.implicitHeight) : 370;
     }
     readonly property bool connectivityLoaded: connectivityLoader.item !== null
@@ -67,7 +127,9 @@ Item {
     visible: expanded || closing
     focus: expanded
     onExpandedChanged: {
-        if (expanded) Qt.callLater(() => {
+        if (!expanded) return;
+        if (reduceMotion) openingFrames = homePreparationFrames;
+        Qt.callLater(() => {
             if (dashboardWindow.expanded) dashboardWindow.forceActiveFocus();
         });
     }
@@ -91,6 +153,7 @@ Item {
             console.warn("Ignoring unknown side drawer: " + type);
             return;
         }
+        if (!sideDrawerOpen) drawerReturnFocus = dashboardWindow.Window.window?.activeFocusItem ?? null;
         activeSideDrawer = activeSideDrawer === drawer ? "" : drawer;
     }
 
@@ -156,19 +219,17 @@ Item {
             anchors.horizontalCenter: parent.horizontalCenter
             width: dashboardWindow.cardDimensions.width
             height: dashboardWindow.cardDimensions.height
-            transformOrigin: Item.Top
-            scale: 0.99 + 0.01 * dashboardWindow.revealProgress
             visible: dashboardWindow.revealProgress > 0
             enabled: dashboardWindow.expanded && dashboardWindow.revealProgress > 0.9
                 && !(dashboardWindow.sideDrawerOpen && dashboardWindow.drawerOverlay)
 
             ColumnLayout {
                 anchors.fill: parent
-                anchors.topMargin: 10
-                anchors.bottomMargin: 14
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: 12
+                anchors.topMargin: Tokens.spaceMd + 1
+                anchors.bottomMargin: Tokens.spaceMd
+                anchors.leftMargin: Tokens.spaceLg
+                anchors.rightMargin: Tokens.spaceLg
+                spacing: Tokens.spaceMd
 
                 RowLayout {
                     Layout.fillWidth: true
@@ -176,50 +237,18 @@ Item {
                     opacity: dashboardWindow.headerReveal
                     transform: Translate { y: -8 * (1 - dashboardWindow.headerReveal) }
 
-                    Text {
-                        visible: dashboardWindow.cardDimensions.width >= 680
-                        text: qsTr("Control Center")
-                        font.pixelSize: 17
-                        font.weight: Font.DemiBold
-                        color: Tokens.text_primary
-                    }
-                    Item { Layout.fillWidth: true }
-
-                    Rectangle {
-                        implicitWidth: tabs.implicitWidth + 6
-                        implicitHeight: tabs.implicitHeight + 6
-                        radius: height / 2
-                        color: Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.8)
-                        Row {
-                            id: tabs
-                            anchors.centerIn: parent
-                            spacing: 2
-                            Repeater {
-                                model: [
-                                    { id: "Home", name: qsTr("Home"), icon: "󰋜" },
-                                    { id: "Notifications", name: qsTr("Alerts"), icon: "󰂚" },
-                                    { id: "System", name: qsTr("System"), icon: "󰍹" },
-                                    { id: "Power", name: qsTr("Power"), icon: "󰁹" },
-                                    { id: "Config", name: qsTr("Config"), icon: "󰒓" }
-                                ]
-                                Island.IslandButton {
-                                    required property var modelData
-                                    text: modelData.name
-                                    glyph: dashboardWindow.cardDimensions.width >= 680 ? text : modelData.icon
-                                    horizontalPadding: dashboardWindow.cardDimensions.width >= 680 ? 12 : 6
-                                    font.pixelSize: 12
-                                    font.weight: Font.DemiBold
-                                    prominent: dashboardWindow.currentTab === modelData.id
-                                    Accessible.role: Accessible.PageTab
-                                    Accessible.selected: prominent
-                                    onClicked: dashboardWindow.currentTab = modelData.id
-                                }
-                            }
-                        }
+                    SegmentedTabs {
+                        Layout.fillWidth: true
+                        tabs: dashboardWindow.tabItems
+                        currentTab: dashboardWindow.currentTab
+                        showLabels: dashboardWindow.cardDimensions.width >= 680
+                        reduceMotion: dashboardWindow.reduceMotion
+                        onRequested: tab => dashboardWindow.currentTab = tab
                     }
 
-                    Item { Layout.fillWidth: true }
                     Island.IslandButton {
+                        id: closeDashboardButton
+                        themeColors: Tokens
                         text: qsTr("Close Control Center")
                         glyph: "󰅖"
                         onClicked: dashboardWindow.dismiss()
@@ -235,10 +264,12 @@ Item {
                         id: tabStage
                         anchors.fill: parent
                         clip: true
-                        opacity: dashboardWindow.tabEntranceProgress * dashboardWindow.bodyReveal
-                        enabled: dashboardWindow.renderedTab === dashboardWindow.currentTab && opacity >= 0.8
+                        opacity: (dashboardWindow.reduceMotion ? 1 : dashboardWindow.tabEntranceProgress)
+                            * dashboardWindow.bodyReveal
+                        enabled: opacity >= 0.8
                         transform: Translate {
-                            y: -14 * (1 - dashboardWindow.bodyReveal) + 4 * (1 - dashboardWindow.tabEntranceProgress)
+                            y: -14 * (1 - dashboardWindow.bodyReveal)
+                                + (dashboardWindow.reduceMotion ? 0 : 4) * (1 - dashboardWindow.tabEntranceProgress)
                         }
 
                         Flickable {
@@ -246,10 +277,13 @@ Item {
                             anchors.fill: parent
                             clip: true
                             contentWidth: width
-                            contentHeight: Math.max(height, dashboardWindow.activeContentHeight)
+                            readonly property bool childScrolls: dashboardWindow.currentTab === "Home"
+                                || dashboardWindow.currentTab === "Notifications"
+                            contentHeight: childScrolls ? height : Math.max(height, dashboardWindow.activeContentHeight)
                             boundsBehavior: Flickable.StopAtBounds
-                            interactive: (dashboardWindow.renderedTab !== "Home" || dashboardWindow.cardDimensions.width < 820)
-                                && contentHeight > height
+                            flickableDirection: Flickable.VerticalFlick
+                            interactive: !childScrolls && contentHeight > height
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
                             Item {
                                 id: tabContent
@@ -258,38 +292,48 @@ Item {
 
                                 Loader {
                                     id: homeLoader
+                                    asynchronous: true
+                                    onActiveChanged: if (!active) asynchronous = true
                                     anchors.fill: parent
-                                    active: dashboardWindow.visible && dashboardWindow.renderedTab === "Home"
+                                    active: dashboardWindow.visible && dashboardWindow.currentTab === "Home"
+                                        && (dashboardWindow.reduceMotion
+                                            || dashboardWindow.openingFrames >= dashboardWindow.homePreparationFrames)
                                     sourceComponent: Home {
                                         onRequestSideDrawer: (type) => dashboardWindow.toggleSideDrawer(type)
+                                        onRequestTab: (tab) => dashboardWindow.currentTab = tab
                                     }
                                 }
 
                                 Loader {
                                     id: systemLoader
                                     anchors.fill: parent
-                                    active: dashboardWindow.visible && dashboardWindow.renderedTab === "System"
+                                    active: dashboardWindow.visible && dashboardWindow.currentTab === "System"
                                     sourceComponent: System {}
                                 }
 
                                 Loader {
                                     id: powerLoader
                                     anchors.fill: parent
-                                    active: dashboardWindow.visible && dashboardWindow.renderedTab === "Power"
+                                    active: dashboardWindow.visible && dashboardWindow.currentTab === "Power"
                                     source: "Power.qml"
                                 }
 
                                 Loader {
                                     id: notificationLoader
                                     anchors.fill: parent
-                                    active: dashboardWindow.visible && dashboardWindow.renderedTab === "Notifications"
-                                    sourceComponent: NotificationCenter {}
+                                    active: dashboardWindow.visible && dashboardWindow.currentTab === "Notifications"
+                                    sourceComponent: NotificationCenter {
+                                        onOpenRequested: (notificationId) => {
+                                            dashboardWindow.pendingNotificationId = notificationId;
+                                            dashboardWindow.dismiss();
+                                        }
+                                    }
                                 }
 
                                 Loader {
                                     id: configLoader
                                     anchors.fill: parent
-                                    active: dashboardWindow.visible && dashboardWindow.renderedTab === "Config"
+                                    active: dashboardWindow.visible && dashboardWindow.currentTab === "Config"
                                     sourceComponent: Config {
                                         onRequestSettings: dashboardWindow.requestSettings()
                                     }
@@ -303,7 +347,7 @@ Item {
     }
 
     // Narrow screens use the drawer as an in-card page; wide screens show a sidecar.
-    Item {
+    FocusScope {
         id: sideDrawerContainer
         anchors.top: morphContainer.top
         x: morphContainer.x + (dashboardWindow.drawerOverlay
@@ -311,7 +355,8 @@ Item {
             : morphContainer.width + 12 * dashboardWindow.drawerProgress)
         width: dashboardWindow.drawerOverlay ? dashboardWindow.cardDimensions.width
             : dashboardWindow.cardDimensions.drawerWidth
-        height: morphContainer.height
+        height: dashboardWindow.renderedSideDrawer === "night-light" && !dashboardWindow.drawerOverlay && desktopControlLoader.item
+            ? Math.min(morphContainer.height, desktopControlLoader.item.implicitHeight) : morphContainer.height
         clip: true
         visible: dashboardWindow.sideDrawerOpen || drawerSpring.running
         enabled: dashboardWindow.sideDrawerOpen
@@ -325,7 +370,7 @@ Item {
 
         Item {
             width: parent.width
-            height: dashboardWindow.cardDimensions.height
+            height: dashboardWindow.renderedSideDrawer === "night-light" ? parent.height : dashboardWindow.cardDimensions.height
 
             Loader {
                 anchors.fill: parent
@@ -336,9 +381,21 @@ Item {
             }
 
             Loader {
+                id: desktopControlLoader
+                anchors.fill: parent
+                active: sideDrawerContainer.visible
+                    && (dashboardWindow.renderedSideDrawer === "dnd" || dashboardWindow.renderedSideDrawer === "night-light")
+                sourceComponent: DesktopControlDrawer {
+                    nightLight: dashboardWindow.renderedSideDrawer === "night-light"
+                    onCloseRequested: dashboardWindow.activeSideDrawer = ""
+                }
+            }
+
+            Loader {
                 id: connectivityLoader
                 anchors.fill: parent
-                active: sideDrawerContainer.visible && dashboardWindow.renderedSideDrawer !== "audio"
+                active: sideDrawerContainer.visible
+                    && ["wifi", "bluetooth", "hotspot"].includes(dashboardWindow.renderedSideDrawer)
                 sourceComponent: ConnectivityCenter {
                     currentPage: dashboardWindow.renderedSideDrawer
                     drawerOpen: dashboardWindow.sideDrawerOpen

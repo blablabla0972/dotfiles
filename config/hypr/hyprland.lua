@@ -18,9 +18,11 @@ require("config.monitors")
 require("config.windowrules")
 require("config.workspaces")
 
--- Apply Rice's generated Matugen color template.
+-- Apply the active Rice theme and the maximized-window accent.
 require("rice-theme").apply_theme()
+require("config.hymission")
 
 -- Rice Settings loads only explicitly kept display modes after the base rules.
 require("config.rice-settings-outputs")
 require("config.rice-settings-window-layout")
+require("config.rice-session-restore")

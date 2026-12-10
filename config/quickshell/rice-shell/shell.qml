@@ -9,6 +9,7 @@ import Quickshell.Hyprland
 import Quickshell.Networking
 import Quickshell.Bluetooth
 import Quickshell.Services.UPower
+import Quickshell.Services.Pipewire
 import "theme"
 import "services"
 import "bar"
@@ -17,6 +18,7 @@ import "island/IslandState.js" as IslandState
 import "dashboard"
 import "launcher"
 import "launcher/LauncherSearch.js" as LauncherSearch
+import "launcher/UniversalSearch.js" as UniversalSearch
 import "overlays"
 import "settings"
 import "modules/cod29"
@@ -24,7 +26,9 @@ import "modules/cod29"
 ShellRoot {
     id: root
     reloadableId: "riceShellRoot"
+    Component.onCompleted: SystemTelemetry.start()
 
+    LowBatteryNotice {}
     LauncherStore { id: launcherStore }
     ShellPresentation { id: presentationState }
     readonly property var launcherIndex: LauncherSearch.indexApps(DesktopEntries.applications.values)
@@ -34,6 +38,7 @@ ShellRoot {
         TopEdgeWorkspaceStrip {
             required property var modelData
             targetScreen: modelData
+            reducedMotion: settingsHost.preferences.reduceMotion
         }
     }
 
@@ -62,10 +67,26 @@ ShellRoot {
 
     // Lists of active window instances for multi-monitor IPC dispatch
     property list<Island> islandInstances: []
+    PwNodePeakMonitor {
+        id: islandAudioPeak
+        node: Audio.sink
+        enabled: Media.isPlaying && root.islandInstances.some(island => island?.waveformActive)
+    }
     property list<ConnectivityMenu> connectivityMenuInstances: []
     property list<Launcher> launcherInstances: []
     property list<PowerMenu> powerMenuInstances: []
     property list<WindowSwitcher> switcherInstances: []
+    ClipboardHistory { id: clipboard; reducedMotion: settingsHost.preferences.reduceMotion }
+    readonly property var launcherClipboard: UniversalSearch.clipboardIndex(clipboard.entries)
+    property var launcherEmoji: []
+    FileView {
+        path: "/usr/share/oh-my-zsh/plugins/emoji/gemoji_db.json"
+        printErrors: false
+        watchChanges: true
+        onFileChanged: reload()
+        onLoadFailed: root.launcherEmoji = []
+        onLoaded: root.launcherEmoji = UniversalSearch.emojiIndex(text())
+    }
 
     // Expose IPC handler reference and convenience dispatchers for child components
     property alias ipcHandler: riceIpc
@@ -101,9 +122,7 @@ ShellRoot {
         for (var i = 0; i < connectivityMenuInstances.length; i++) {
             var menu = connectivityMenuInstances[i];
             if (menu && menu.targetScreen && menu.targetScreen.name === screenName) {
-                for (var j = 0; j < connectivityMenuInstances.length; j++) {
-                    if (j !== i && connectivityMenuInstances[j]) connectivityMenuInstances[j].close();
-                }
+                dismissOtherModals(menu);
                 menu.open(type, anchorItem);
                 return;
             }
@@ -115,16 +134,20 @@ ShellRoot {
             if (islandInstances[i] && islandInstances[i].dashboardExpanded) return true;
         }
         for (var j = 0; j < launcherInstances.length; j++) {
-            if (launcherInstances[j] && launcherInstances[j].visible) return true;
+            if (launcherInstances[j]?.visible && !launcherInstances[j].closing) return true;
         }
         for (var k = 0; k < powerMenuInstances.length; k++) {
-            if (powerMenuInstances[k] && powerMenuInstances[k].visible) return true;
+            if (powerMenuInstances[k]?.opened) return true;
         }
-        if (switcherInstances.some(switcher => switcher && switcher.visible)) return true;
-        return false;
+        if (clipboard.presented || switcherInstances.some(switcher => switcher && switcher.visible)) return true;
+        return connectivityMenuInstances.some(menu => menu && menu.opened);
     }
 
     function dismissOtherModals(target: var): void {
+        if (clipboard !== target && clipboard.presented) clipboard.dismiss();
+        for (var menu of connectivityMenuInstances) {
+            if (menu && menu !== target) menu.close();
+        }
         for (var i = 0; i < islandInstances.length; i++) {
             var island = islandInstances[i];
             if (!island) continue;
@@ -137,7 +160,7 @@ ShellRoot {
         }
         for (var k = 0; k < powerMenuInstances.length; k++) {
             var powerMenu = powerMenuInstances[k];
-            if (powerMenu && powerMenu !== target) powerMenu.dismissMenu();
+            if (powerMenu && powerMenu !== target) powerMenu.dismissMenu(true);
         }
         for (var switcher of switcherInstances) {
             if (switcher && switcher !== target) switcher.dismiss();
@@ -187,6 +210,15 @@ ShellRoot {
         name: "window-switcher-super-right"
         onReleased: root.commitWindowSwitcher()
     }
+
+    function toggleClipboard(screen: var): void {
+        if (clipboard.presented) { clipboard.dismiss(); return; }
+        dismissOtherModals(clipboard);
+        clipboard.showOn(screen || Quickshell.screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) || Quickshell.screens[0]);
+    }
+
+    GlobalShortcut { appid: "rice"; name: "clipboard"; onPressed: root.toggleClipboard(null) }
+    GlobalShortcut { appid: "rice"; name: "control-center"; onPressed: root.toggleDashboard("Home", null) }
 
     function toggleLauncher(screen: var): void {
         var inst = instanceOnScreen(launcherInstances, screen);
@@ -355,7 +387,7 @@ ShellRoot {
         case "dnd-on":
         case "dnd-off":
             if (action === "dnd") riceIpc.toggleDnd();
-            else DesktopControls.doNotDisturb = action === "dnd-on";
+            else DesktopControls.setDndEnabled(action === "dnd-on");
             launcher.feedback = DesktopControls.doNotDisturb ? "Do Not Disturb on" : "Do Not Disturb off";
             break;
         case "volume-up":
@@ -467,7 +499,7 @@ ShellRoot {
         case "night-light-on":
         case "night-light-off":
             if (action === "night-light") DesktopControls.toggleNightLight();
-            else DesktopControls.nightLightRequested = action === "night-light-on";
+            else DesktopControls.setNightLight(action === "night-light-on");
             break;
         case "awake":
         case "awake-on":
@@ -526,12 +558,13 @@ ShellRoot {
             break;
         }
         case "clipboard":
+            root.toggleClipboard(launcher.targetScreen);
+            break;
         case "screenshot":
         case "screenshot-full":
         case "wallpaper": {
             const home = Quickshell.env("HOME");
-            const command = action === "clipboard" ? ["qs", "-c", "clipboard-history", "-n"]
-                : action === "screenshot" ? [home + "/.config/hypr/scripts/screenshot-region.sh"]
+            const command = action === "screenshot" ? [home + "/.config/hypr/scripts/screenshot-region.sh"]
                 : action === "screenshot-full" ? ["sh", "-c", "grim - | wl-copy --type image/png"]
                 : root.wallpaperPickerCommand();
             launcher.dismiss();
@@ -578,7 +611,7 @@ ShellRoot {
     }
 
     function wallpaperPickerCommand(): var {
-        return ["quickshell", "-p", ThemeCommandQueue.configHome + "/quickshell/wallpaper-switcher"];
+        return ["bash", ThemeCommandQueue.configHome + "/hypr/scripts/start-rice-shell.sh", "wallpaper"];
     }
 
     SettingsHost {
@@ -590,6 +623,12 @@ ShellRoot {
             utilityDelay.command = root.wallpaperPickerCommand();
             utilityDelay.restart();
         }
+    }
+
+    Binding {
+        target: Tokens
+        property: "reduceMotion"
+        value: settingsHost.preferences.reduceMotion
     }
 
     function toggleDashboard(tab: string, screen: var): void {
@@ -609,11 +648,7 @@ ShellRoot {
     function togglePowerMenu(screen: var): void {
         var inst = instanceOnScreen(powerMenuInstances, screen);
         if (!inst) return;
-        if (inst.visible) {
-            inst.toggle();
-            return;
-        }
-        dismissOtherModals(inst);
+        if (!inst.opened) dismissOtherModals(inst);
         inst.toggle();
     }
 
@@ -636,6 +671,7 @@ ShellRoot {
         id: riceIpc
         target: "rice"
         readonly property bool windowSwitcherShortcuts: true
+        readonly property bool clipboardShortcut: true
 
         readonly property string status: "ok"
         readonly property string version: "1.0.0"
@@ -653,7 +689,8 @@ ShellRoot {
             });
         }
 
-        function toggleDnd(): void { DesktopControls.doNotDisturb = !DesktopControls.doNotDisturb; }
+        function toggleDnd(): void { DesktopControls.setDndEnabled(!DesktopControls.doNotDisturb); }
+        function enableTimedDnd(minutes: int): void { DesktopControls.enableTimedDnd(minutes); }
         function toggleNightLight(): void { DesktopControls.toggleNightLight(); }
         function toggleCaffeine(): void { DesktopControls.toggleCaffeine(); }
         function reloadShell(): void { ThemeCommandQueue.requestShellReload(); }
@@ -665,7 +702,7 @@ ShellRoot {
         function islandToggle(): void {
             var island = root.instanceOnScreen(islandInstances, null);
             if (island) {
-                if (island.dashboardShowing) island.dismissDashboard();
+                if (island.dashboardExpanded) island.dismissDashboard();
                 else island.isPinned = !island.isPinned;
             }
         }
@@ -681,7 +718,8 @@ ShellRoot {
 
         function islandNotification(notificationId: int, summary: string, body: string,
                                      appName: string, appIcon: string, actionsJson: string): void {
-            var island = root.instanceOnScreen(islandInstances, null);
+            var island = islandInstances.find(instance => instance.hasNotification(notificationId))
+                ?? root.instanceOnScreen(islandInstances, null);
             var actions = [];
             try { actions = JSON.parse(actionsJson || "[]"); }
             catch (error) { console.warn("Discarding invalid notification actions"); }
@@ -760,6 +798,12 @@ ShellRoot {
                 required property var modelData
                 targetScreen: modelData
                 presentation: presentationState
+                reduceMotion: settingsHost.preferences.reduceMotion
+                connectivityMenuPage: {
+                    const menu = root.connectivityMenuInstances.find(candidate =>
+                        candidate?.targetScreen === modelData);
+                    return menu?.opened ? menu.page : "";
+                }
 
                 onRequestLauncher: () => {
                     root.toggleLauncher(modelData);
@@ -810,6 +854,8 @@ ShellRoot {
                 id: screenIsland
                 required property var modelData
                 targetScreen: modelData
+                reduceMotion: settingsHost.preferences.reduceMotion
+                audioPeak: islandAudioPeak.enabled ? islandAudioPeak.peak : 0
                 showMediaPreview: presentationState.showMediaPreview
                 onRequestSettings: root.openSettings("appearance", modelData)
 
@@ -838,6 +884,11 @@ ShellRoot {
                 required property var modelData
                 targetScreen: modelData
 
+                onActionFailed: message => {
+                    root.dismissOtherModals(screenPowerMenu);
+                    screenPowerMenu.showMenu(message);
+                }
+
                 Component.onCompleted: {
                     root.powerMenuInstances.push(screenPowerMenu);
                 }
@@ -859,6 +910,11 @@ ShellRoot {
                 required property var modelData
                 targetScreen: modelData
                 store: launcherStore
+                clipboardAvailable: clipboard.database.length > 0
+                clipboardIndex: clipboard.fresh ? root.launcherClipboard : []
+                emojiIndex: root.launcherEmoji
+                onSettingRequested: route => root.openSettings(route, screenLauncher.targetScreen)
+                reduceMotion: settingsHost.preferences.reduceMotion
                 sharedIndex: root.launcherIndex
                 actionStatuses: root.launcherActionStatuses
                 actionAvailability: ({
@@ -910,6 +966,7 @@ ShellRoot {
                 id: switcher
                 required property ShellScreen modelData
                 targetScreen: modelData
+                reducedMotion: settingsHost.preferences.reduceMotion
 
                 Component.onCompleted: root.switcherInstances.push(switcher)
                 Component.onDestruction: {
@@ -950,6 +1007,11 @@ ShellRoot {
         id: notificationLoader
         active: Quickshell.env("ENABLE_NOTIFICATIONS") !== "0"
         source: "overlays/Notifications.qml"
-        onLoaded: item.notificationReceived.connect(riceIpc.islandNotification)
+        onLoaded: {
+            item.notificationReceived.connect(riceIpc.islandNotification);
+            item.notificationRetired.connect(notificationId => {
+                for (const island of root.islandInstances) island.retireNotification(notificationId);
+            });
+        }
     }
 }

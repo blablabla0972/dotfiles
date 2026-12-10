@@ -24,15 +24,16 @@ ComboBox {
     }
 
     background: Rectangle {
-        radius: 10
-        color: combo.hovered ? Tokens.surface_high : Tokens.surface
+        radius: Tokens.controlRadius
+        color: combo.down ? Tokens.pressedFill : combo.hovered ? Tokens.hoverFill : Tokens.panelFill
         border.width: combo.visualFocus ? 2 : 1
-        border.color: combo.visualFocus ? Registry.readable(Tokens.focus_ring, color, 3) : Tokens.outline
+        border.color: combo.visualFocus ? Registry.readable(Tokens.focus_ring, color, 3) : Tokens.panelLine
     }
 
     contentItem: Label {
         id: valueLabel
         text: combo.displayText
+        textFormat: Text.PlainText
         elide: Text.ElideMiddle
         verticalAlignment: Text.AlignVCenter
         color: Registry.readable(Tokens.text_primary, Tokens.surface, 4.5)
@@ -53,22 +54,23 @@ ComboBox {
         required property int index
         readonly property bool selected: combo.currentIndex === index
         width: combo.popup.availableWidth
-        height: 38
+        height: Tokens.rowHeight
         text: combo.textAt(index)
         highlighted: combo.highlightedIndex === index
         hoverEnabled: true
         Accessible.selected: selected
         background: Rectangle {
             id: optionFill
-            radius: 6
-            color: option.highlighted || option.hovered ? Tokens.surface_high
-                : option.selected ? Qt.tint(Tokens.surface_low, Qt.alpha(Tokens.accent, 0.16)) : "transparent"
+            radius: Tokens.controlRadius
+            color: option.highlighted || option.hovered ? Tokens.hoverFill
+                : option.selected ? Tokens.selectedFill : "transparent"
         }
         contentItem: RowLayout {
             spacing: 8
             Label {
                 Layout.fillWidth: true
                 text: option.text
+                textFormat: Text.PlainText
                 font.family: combo.font.family
                 font.pixelSize: combo.font.pixelSize
                 elide: Text.ElideMiddle
@@ -90,9 +92,11 @@ ComboBox {
         id: menu
         property real optionWidth: 0
         x: combo.width - width
-        y: combo.height + 4
-        width: Math.max(combo.width, Math.min(520, optionWidth, (combo.Window.window?.width ?? 552) - 32))
-        padding: 5
+        y: combo.height + Tokens.spaceXs
+        width: Math.max(1, Math.min((combo.Window.window?.width ?? 552) - 2 * margins,
+            Math.max(combo.width, Math.min(520, optionWidth))))
+        margins: Tokens.spaceSm
+        padding: Tokens.spaceXs
         onAboutToShow: {
             let longest = 0;
             for (let index = 0; index < combo.count; index++)
@@ -100,9 +104,9 @@ ComboBox {
             optionWidth = Math.ceil(longest + 62);
         }
         background: Rectangle {
-            radius: 12
-            color: Tokens.surface_low
-            border.color: Tokens.outline
+            radius: Tokens.cardRadius
+            color: Tokens.cardFill
+            border.color: Tokens.panelLine
         }
         contentItem: ListView {
             clip: true

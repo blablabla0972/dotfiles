@@ -1,0 +1,73 @@
+{
+  "dark": {
+    "neutral": {
+      "background": "#101010",
+      "surface_low": "#191919",
+      "surface": "#222222",
+      "surface_high": "#2E2E2E",
+      "text_primary": "#F5F5F5",
+      "text_secondary": "#C4C4C4",
+      "outline": "#575757",
+      "outline_strong": "#898989",
+      "accent": "#E8E8E8",
+      "accent_focus": "#FFFFFF",
+      "on_accent": "#171717",
+      "shadow": "#080808"
+    },
+    "semantic": {
+      "danger": "#FFACAD",
+      "on_danger": "#321214",
+      "warning": "#F3BF78",
+      "success": "#88D5B0",
+      "info": "#9DBDEE"
+    },
+    "terminal": {
+      "terminal_background": "#101010",
+      "ansi_black": "#858585",
+      "ansi_bright_black": "#A2A2A2",
+      "ansi_blue": "#9DBDEE",
+      "ansi_cyan": "#86D0D7",
+      "ansi_magenta": "#D1AFE8"
+    },
+    "materials": {
+      "bar": 0.86,
+      "panel": 0.88,
+      "notification": 0.92
+    }
+  },
+  "light": {
+    "neutral": {
+      "background": "#E7E9ED",
+      "surface_low": "#EEF0F3",
+      "surface": "#F3F4F6",
+      "surface_high": "#FFFFFF",
+      "text_primary": "#24262B",
+      "text_secondary": "#4C515A",
+      "outline": "#B4B7BE",
+      "outline_strong": "#727681",
+      "accent": "#363A42",
+      "on_accent": "#FFFFFF",
+      "shadow": "#08090B"
+    },
+    "semantic": {
+      "danger": "#962633",
+      "on_danger": "#FFFFFF",
+      "warning": "#70430F",
+      "success": "#1B5A40",
+      "info": "#24538D"
+    },
+    "terminal": {
+      "terminal_background": "#E6EFFF",
+      "ansi_black": "#363A42",
+      "ansi_bright_black": "#676B76",
+      "ansi_blue": "#2E5C98",
+      "ansi_cyan": "#28666F",
+      "ansi_magenta": "#724485"
+    },
+    "materials": {
+      "bar": 0.88,
+      "panel": 0.88,
+      "notification": 0.86
+    }
+  }
+}

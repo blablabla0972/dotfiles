@@ -15,122 +15,79 @@ SHELL_QML = ROOT / "config/quickshell/rice-shell/shell.qml"
 
 
 class AutostartOwnershipTest(unittest.TestCase):
-    def make_stubs(self, base):
-        stub_bin = base / "bin"
-        stub_bin.mkdir()
-        quickshell = stub_bin / "quickshell"
-        quickshell.write_text('''#!/usr/bin/env bash
-echo "quickshell $*" >> "$TRACE"
-if [[ "${1:-}" == "list" ]]; then
-    if [[ "${RICE_TEST_RUNNING:-0}" == "1" || -f "$TEST_STATE/started" ]]; then
-        printf '[{"config_path":"%s/shell.qml"}]\n' "$3"
-    else
-        printf '[]\n'
-    fi
-    exit 0
-fi
-if [[ "${1:-}" == "ipc" ]]; then
-    [[ "${RICE_TEST_HEALTH:-0}" == "1" || ( -f "$TEST_STATE/started" && "${RICE_TEST_START_MODE:-}" == "healthy" ) ]]
-    exit $?
-fi
-if [[ "${RICE_TEST_START_MODE:-}" != "missing" ]]; then
-    mkdir -p "$TEST_STATE"
-    touch "$TEST_STATE/started"
-fi
-echo "notifications=${ENABLE_NOTIFICATIONS:-unset}" >> "$TRACE"
-''')
-        quickshell.chmod(0o755)
-        noctalia = stub_bin / "noctalia"
-        noctalia.write_text('#!/usr/bin/env bash\necho "noctalia $*" >> "$TRACE"\n')
-        noctalia.chmod(0o755)
-        pgrep = stub_bin / "pgrep"
-        pgrep.write_text('#!/usr/bin/env bash\n[[ "${RICE_TEST_NOCTALIA_RUNNING:-0}" == "1" ]]\n')
-        pgrep.chmod(0o755)
-        sleep = stub_bin / "sleep"
-        sleep.write_text('#!/usr/bin/env bash\nexit 0\n')
-        sleep.chmod(0o755)
-        return stub_bin
-
-    def run_start(self, base, extra=None, path=None):
-        config_home = base / "config"
-        config_home.mkdir(exist_ok=True)
-        state = base / "state"
-        state.mkdir(exist_ok=True)
-        trace = base / "trace"
-        env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(config_home),
-                   TRACE=str(trace), TEST_STATE=str(state),
-                   PATH=path or (str(base / "bin") + os.pathsep + os.environ["PATH"]))
-        env.update(extra or {})
-        result = subprocess.run([shutil.which("bash"), str(START_SCRIPT)], env=env,
-                                capture_output=True, text=True, timeout=5)
-        return result, trace.read_text() if trace.exists() else ""
-
-    def test_wallpaper_only_instance_does_not_block_rice_start(self):
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-wallpaper-") as directory:
+    def run_control(self, *args, **settings):
+        with tempfile.TemporaryDirectory(prefix="rice-startup-") as directory:
             base = Path(directory)
-            self.make_stubs(base)
-            result, trace = self.run_start(base, {
-                "RICE_TEST_WALLPAPER_RUNNING": "1",
-                "RICE_TEST_START_MODE": "healthy",
-            })
+            stub_bin = base / "bin"
+            stub_bin.mkdir()
+            trace = base / "trace"
+            commands = {
+                "quickshell": """#!/bin/bash
+printf 'quickshell %s\n' "$*" >> "$TRACE"
+case "$1" in
+    --private-check-compat) exit "${COMPAT_STATUS:-0}" ;;
+    ipc) echo ok ;;
+    *) printf 'notifications=%s\n' "${ENABLE_NOTIFICATIONS:-unset}" >> "$TRACE"
+       printf 'allocator=%s crash_handler=%s\n' "$MALLOC_CONF" "$QS_DISABLE_CRASH_HANDLER" >> "$TRACE" ;;
+esac
+""",
+                "systemctl": """#!/bin/bash
+printf 'systemctl %s\n' "$*" >> "$TRACE"
+if [[ "$*" == *" is-active "* ]]; then
+    exit "${SAFE_STATUS:-1}"
+fi
+""",
+            }
+            for name, contents in commands.items():
+                path = stub_bin / name
+                path.write_text(contents)
+                path.chmod(0o755)
+            env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(base / "config"),
+                       TRACE=str(trace), PATH=str(stub_bin) + os.pathsep + os.environ["PATH"])
+            env.pop("MALLOC_CONF", None)
+            env.pop("QS_DISABLE_CRASH_HANDLER", None)
+            env.update(settings)
+            result = subprocess.run([shutil.which("bash"), str(START_SCRIPT), *args],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            return result, trace.read_text() if trace.exists() else ""
+
+    def test_foreground_launch_uses_live_config_and_preserves_notification_opt_out(self):
+        result, trace = self.run_control("run", ENABLE_NOTIFICATIONS="0")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("--no-duplicate --daemonize --path", trace)
+        self.assertIn("quickshell --private-check-compat", trace)
+        self.assertIn("quickshell --no-duplicate --no-color --path ", trace)
         self.assertIn("/config/quickshell/rice-shell", trace)
-        self.assertNotIn("noctalia", trace)
-
-    def test_existing_rice_instance_is_health_checked_without_second_start(self):
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-existing-") as directory:
-            base = Path(directory)
-            self.make_stubs(base)
-            result, trace = self.run_start(base, {
-                "RICE_TEST_RUNNING": "1", "RICE_TEST_HEALTH": "1",
-            })
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("quickshell list", trace)
-        self.assertIn("quickshell ipc", trace)
-        self.assertNotIn("--no-duplicate", trace)
-        self.assertNotIn("noctalia", trace)
-
-    def test_failed_start_does_not_launch_legacy_shell(self):
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-fallback-") as directory:
-            base = Path(directory)
-            self.make_stubs(base)
-            result, trace = self.run_start(base, {"RICE_TEST_START_MODE": "missing"})
-        self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("noctalia", trace)
-
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-unhealthy-") as directory:
-            base = Path(directory)
-            self.make_stubs(base)
-            result, trace = self.run_start(base, {"RICE_TEST_RUNNING": "1"})
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("noctalia", trace)
-        self.assertIn("sole notification owner", result.stderr)
-
-    def test_notification_opt_out_reaches_rice_and_disables_fallback(self):
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-notifications-off-") as directory:
-            base = Path(directory)
-            self.make_stubs(base)
-            result, trace = self.run_start(base, {
-                "ENABLE_NOTIFICATIONS": "0", "RICE_TEST_START_MODE": "missing",
-            })
-        self.assertNotEqual(result.returncode, 0)
         self.assertIn("notifications=0", trace)
-        self.assertNotIn("noctalia", trace)
+        self.assertNotIn("--daemonize", trace)
 
-    def test_missing_quickshell_fails_without_legacy_shell(self):
-        with tempfile.TemporaryDirectory(prefix="rice-autostart-missing-") as directory:
-            base = Path(directory)
-            stubs = self.make_stubs(base)
-            no_quickshell = base / "fallback-bin"
-            no_quickshell.mkdir()
-            for name in ("noctalia", "pgrep", "sleep"):
-                shutil.copyfile(stubs / name, no_quickshell / name)
-                (no_quickshell / name).chmod(0o755)
-            (no_quickshell / "bash").symlink_to(shutil.which("bash"))
-            result, trace = self.run_start(base, path=str(no_quickshell))
-        self.assertNotEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("noctalia", trace)
+    def test_allocator_defaults_and_explicit_override(self):
+        for settings, expected in (({}, "narenas:8"), ({"MALLOC_CONF": "narenas:2"}, "narenas:2"), ({"MALLOC_CONF": ""}, "")):
+            with self.subTest(settings=settings):
+                result, trace = self.run_control("run", **settings)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"allocator={expected} crash_handler=1", trace)
+
+    def test_qt_mismatch_prevents_launch(self):
+        result, trace = self.run_control("run", COMPAT_STATUS="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(trace, "quickshell --private-check-compat\n")
+
+    def test_readiness_targets_managed_pid(self):
+        pid = str(os.getpid())
+        result, trace = self.run_control("ready", pid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"quickshell ipc --pid {pid} prop get rice status", trace)
+
+    def test_start_respects_safe_mode_and_resume_clears_the_limit(self):
+        result, trace = self.run_control("start", SAFE_STATUS="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("systemctl --user start rice-shell.service", trace)
+        result, trace = self.run_control("resume")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(trace.splitlines(), [
+            "systemctl --user reset-failed rice-shell.service",
+            "systemctl --user restart rice-shell.service",
+        ])
 
     @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
     def test_notification_loader_defaults_on_and_can_be_disabled(self):

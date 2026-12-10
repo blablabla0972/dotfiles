@@ -18,6 +18,7 @@ class LauncherCalculatorTests(unittest.TestCase):
     def run_calculator(self, source, directory, **overrides):
         path = Path(directory) / "calculator-test.qml"
         (Path(directory) / "launcher").symlink_to(LAUNCHER, target_is_directory=True)
+        (Path(directory) / "settings").symlink_to(LAUNCHER.parent / "settings", target_is_directory=True)
         path.write_text(source)
         result = subprocess.run([shutil.which("qs"), "--no-color", "-p", str(path)],
                                 env={**os.environ, **overrides},
@@ -63,13 +64,16 @@ ShellRoot {
 ''', directory, PATH=directory + ":" + os.environ["PATH"])
 
     def test_missing_executable_falls_back_to_arithmetic(self):
-        with tempfile.TemporaryDirectory() as directory:
-            self.run_calculator('''
+        for helpers in (("bash", "python3"), ("bash",)):
+            with self.subTest(helpers=helpers), tempfile.TemporaryDirectory() as directory:
+                for command in helpers:
+                    (Path(directory) / command).symlink_to(shutil.which(command))
+                self.run_calculator('''
 import QtQuick
 import Quickshell
 import "./launcher"
 ShellRoot {
-    LauncherCalculator { id: calc; active: true; expression: "3 * -5" }
+    LauncherCalculator { id: calc; active: true; expression: "3e0 * -5" }
     Timer {
         interval: 500; running: true
         onTriggered: {
@@ -95,6 +99,10 @@ ShellRoot {
         ["100 + 10%", "110"],
         ["5 km to m", "5000 m"],
         ["1/7", "0.1428571429"],
+        ["1e20+1-1e20", "1"],
+        ["1/(1e20+1-1e20)", "1"],
+        ["2/3+1/3", "1"],
+        ["(1/0)", "error:Cannot divide by zero"],
         ["2^100", "1.267650600E30"],
         ["1/(2-2)", "error:Cannot divide by zero"]
     ]
@@ -121,6 +129,27 @@ ShellRoot {
     Timer {
         interval: 6000; running: true
         onTriggered: { console.log("CALC_TIMEOUT", JSON.stringify(calc.result)); Qt.exit(3); }
+    }
+}
+''', directory)
+
+    def test_small_exact_calculation_is_synchronous(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_calculator('''
+import QtQuick
+import Quickshell
+import "./launcher"
+ShellRoot {
+    LauncherCalculator { id: calc; active: true }
+    Timer {
+        interval: 1; running: true
+        onTriggered: {
+            for (const [input, expected] of [["(20+11)*6-81/9", "177"], ["8/4/2", "1"], ["2--3", "5"]]) {
+                calc.expression = input;
+                if (calc.result.value !== expected) { console.error(input, JSON.stringify(calc.result)); Qt.exit(2); return; }
+            }
+            console.log("CALC_PASS"); Qt.quit();
+        }
     }
 }
 ''', directory)

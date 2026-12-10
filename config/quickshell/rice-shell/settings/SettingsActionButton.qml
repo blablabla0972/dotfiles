@@ -12,11 +12,9 @@ Button {
     property string iconName
     readonly property color ink: Registry.readable(primary && enabled ? Tokens.on_accent : Tokens.text_primary,
         actionFill.color, 4.5)
-    readonly property color outlineColor: Qt.tint(Tokens.surface_low,
-        Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.58))
     implicitHeight: 42
-    leftPadding: 14
-    rightPadding: 14
+    leftPadding: Tokens.spaceMd
+    rightPadding: Tokens.spaceMd
     hoverEnabled: true
     contentItem: Item {
         implicitWidth: content.implicitWidth
@@ -26,7 +24,7 @@ Button {
             id: content
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width)
-            spacing: 7
+            spacing: Tokens.spaceSm
             opacity: action.enabled ? 1 : 0.6
 
             SettingsIcon {
@@ -40,7 +38,7 @@ Button {
                 Layout.fillWidth: true
                 text: action.text
                 elide: Text.ElideRight
-                font.pixelSize: 13
+                font.pixelSize: Tokens.textBody
                 font.weight: Font.DemiBold
                 color: action.ink
             }
@@ -48,11 +46,11 @@ Button {
     }
     background: Rectangle {
         id: actionFill
-        radius: 8
+        radius: Tokens.controlRadius
         color: action.primary && action.enabled
             ? Qt.tint(Tokens.accent, Qt.alpha(Tokens.on_accent, action.down ? 0.18 : action.hovered ? 0.08 : 0))
-            : action.down ? Tokens.surface_low : action.hovered ? Tokens.surface_high : Tokens.surface
+            : action.down ? Tokens.pressedFill : action.hovered ? Tokens.hoverFill : Tokens.panelFill
         border.width: action.visualFocus ? 2 : 1
-        border.color: action.visualFocus ? Registry.readable(Tokens.focus_ring, color, 3) : action.outlineColor
+        border.color: action.visualFocus ? Registry.readable(Tokens.focus_ring, color, 3) : Tokens.panelLine
     }
 }

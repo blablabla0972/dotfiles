@@ -22,6 +22,7 @@ class LauncherStoreTests(unittest.TestCase):
             state.mkdir()
             store_path = state / "launcher.json"
             malformed_path = state / "malformed.json"
+            store_path.write_text('{"favorites":[],"recents":[],"calculations":[]}', encoding="utf-8")
             malformed_path.write_text("{broken", encoding="utf-8")
             (base / "launcher").symlink_to(LAUNCHER, target_is_directory=True)
 
@@ -61,6 +62,14 @@ ShellRoot {
                     store.recordCalculation("1+1", "2");
                     store.recordCalculation("2+2", "4");
                     store.recordCalculation("1+1", "2");
+                    store.saveQuicklink("Site", "https://example.org");
+                    store.saveQuicklink("Renamed", "https://example.org");
+                    store.setSource("clipboard", false);
+                    store.setSource("emoji", false);
+                    store.setSource("emoji", true);
+                    store.setExclusions(["~/Documents/Private", "relative", "~/Documents/Private"]);
+                    store.setHistoryRecording("calculations", false);
+                    store.recordCalculation("3+3", "6");
 
                     root.assert(JSON.stringify(store.favorites) === JSON.stringify(["app-b", "app-a"]),
                                 "favorite toggle order or uniqueness");
@@ -82,6 +91,19 @@ ShellRoot {
                                 && store.calculations[1].expression === "2+2"
                                 && store.calculations[1].value === "4",
                                 "calculations did not persist");
+                    root.assert(store.quicklinks.length === 1 && store.quicklinks[0].name === "Renamed",
+                                "quicklinks must be updated and unique");
+                    root.assert(store.disabledSources.clipboard === true && !store.disabledSources.emoji,
+                                "source toggles did not persist");
+                    root.assert(store.excludedPaths.join() === "~/Documents/Private", "invalid or duplicate exclusion");
+                    root.assert(!store.rememberCalculations && store.savedCalculations.length === 2,
+                                "recording privacy did not persist across reload");
+                    root.assert(store.frequency["app-a"] === 2 && store.frequency["app-b"] === 1,
+                                "launch frequency did not survive coalesced saves");
+                    root.assert(!malformed.writable, "malformed state must not be overwritten");
+                    malformed.toggleFavorite("app-new");
+                    root.assert(malformed.favorites.includes("app-new"), "in-memory state did not remain usable");
+                    malformed.toggleFavorite("app-new");
                     root.assert(malformed.favorites.length === 0
                                 && malformed.recents.length === 0
                                 && malformed.calculations.length === 0,
@@ -126,6 +148,7 @@ ShellRoot {
                 self.assertIn(f"LAUNCHER_STORE_{mode.upper()}_PASS", output, output[-3000:])
                 self.assertNotIn("LAUNCHER_STORE_FAIL", output)
             self.assertTrue(store_path.is_file(), "store path must persist inside temporary state")
+            self.assertEqual(malformed_path.read_text(encoding="utf-8"), "{broken")
 
 
 if __name__ == "__main__":

@@ -309,6 +309,8 @@ static SP<CEventLoopTimer> g_edgeTimer;
 static std::optional<Hyprutils::Math::Vector2D> g_grabPoint;
 static std::optional<Vector2D> g_grabAnchor;
 static bool g_releasePending = false;
+static PHLWINDOW g_overviewWindow;
+static bool g_overviewCapture = false;
 using BeginRender = bool (*)(Render::IHyprRenderer*, PHLMONITOR, CRegion&, Render::eRenderMode, SP<IHLBuffer>, SP<Render::IFramebuffer>,
                              bool, const Render::SRenderOptions&, std::optional<Monitor::CDamageRing::CTransaction>*);
 using RenderWorkspace = void (*)(Render::IHyprRenderer*, Render::CRenderContext&, PHLWORKSPACE, const Time::steady_tp&, Render::eSceneMode);
@@ -318,7 +320,9 @@ static RenderWorkspace g_renderWorkspace = nullptr;
 static CFunctionHook* g_layerHook = nullptr;
 static CFunctionHook* g_previewDecorationHook = nullptr;
 static CFunctionHook* g_previewSurfaceHook = nullptr;
+static bool g_previewHooksArmed = false;
 static CHyprSignalListener g_renderListener;
+static CHyprSignalListener g_layerOpenedListener;
 
 struct ProjectedDrop {
     PHLWINDOW window;
@@ -328,18 +332,23 @@ static SP<Render::IFramebuffer> g_projectedFrame;
 struct ProjectedFrameGeometry {
     DropPlacement placement;
     CBox output;
+    Hyprutils::Math::Vector2D pointer;
+    Time::steady_tp refreshedAt;
 };
 static std::optional<ProjectedFrameGeometry> g_projectedGeometry;
 
 struct PreviewFrame {
     SP<Render::IFramebuffer> framebuffer;
     bool ready = false;
+    Time::steady_tp refreshedAt;
 };
 static std::unordered_map<int, PreviewFrame> g_cardFrames;
 static SP<Render::CSceneResources> g_sceneResources;
 static PHLMONITORREF g_stripMonitor;
 static SP<CEventLoopTimer> g_previewTimer;
 static constexpr auto PREVIEW_INTERVAL = std::chrono::milliseconds(16);
+static constexpr auto IDLE_TARGET_INTERVAL = std::chrono::milliseconds(96);
+static constexpr auto BACKGROUND_PREVIEW_INTERVAL = std::chrono::milliseconds(250);
 static size_t g_nextPreviewCard = 0;
 static unsigned g_backgroundSlots = 0;
 
@@ -352,6 +361,23 @@ static std::vector<PHLWINDOWREF> g_previewClients;
 
 static CBox previewBox(const WorkspaceCard& card) {
     return {card.preview.x, card.preview.y, card.preview.w, card.preview.h};
+}
+
+static void unhookPreview() {
+    if (!std::exchange(g_previewHooksArmed, false))
+        return;
+    g_previewSurfaceHook->unhook();
+    g_previewDecorationHook->unhook();
+    g_layerHook->unhook();
+}
+
+static bool hookPreview() {
+    // Overview plugins also need these exclusive renderer hooks between drags.
+    g_previewHooksArmed = true;
+    if ((g_overviewWindow || g_layerHook->hook()) && g_previewDecorationHook->hook() && (g_overviewWindow || g_previewSurfaceHook->hook()))
+        return true;
+    unhookPreview();
+    return false;
 }
 
 static void hidePreview() {
@@ -369,6 +395,7 @@ static void hidePreview() {
     g_stripMonitor.reset();
     for (auto& entry : g_cardFrames)
         entry.second.ready = false;
+    unhookPreview();
 }
 
 static void stopPreview() {
@@ -518,13 +545,17 @@ private:
     std::vector<std::pair<PHLWINDOW, float>> m_savedAlpha;
 };
 
-static bool renderCard(const PHLWORKSPACE& workspace, const PHLMONITOR& monitor,
+static bool renderCard(const PHLWORKSPACE& workspace, const PHLMONITOR& monitor, const CBox& preview,
                        SP<Render::IFramebuffer>& framebuffer, const ProjectedDrop* projection = nullptr) {
-    if (!monitor || !monitor->m_output)
+    const auto display = g_stripMonitor.lock();
+    if (!monitor || !monitor->m_output || !display || monitor->m_transformedSize.x <= 0 || monitor->m_transformedSize.y <= 0)
         return false;
     if (!framebuffer)
         framebuffer = g_pHyprRenderer->createFB("cod29 preview");
-    const auto size = monitor->m_pixelSize;
+    // Keep the native scene at monitor geometry and downsample into the retained thumbnail.
+    const auto scale = display->m_scale * std::max(preview.w / monitor->m_transformedSize.x, preview.h / monitor->m_transformedSize.y);
+    const auto extent = monitor->m_pixelSize * std::min(1., scale);
+    const Hyprutils::Math::Vector2D size{std::max(1., std::ceil(extent.x)), std::max(1., std::ceil(extent.y))};
     if ((!framebuffer->isAllocated() || framebuffer->m_size != size) && !framebuffer->alloc(size.x, size.y, DRM_FORMAT_ARGB8888))
         return false;
     framebuffer->setImageDescription(NColorManagement::DEFAULT_SRGB_IMAGE_DESCRIPTION);
@@ -539,6 +570,8 @@ static bool renderCard(const PHLWORKSPACE& workspace, const PHLMONITOR& monitor,
         return false;
 
     auto& ctx = renderer->context();
+    const bool previousOverviewCapture = std::exchange(g_overviewCapture, static_cast<bool>(g_overviewWindow));
+    const Hyprutils::Utils::CScopeGuard restoreCapture{[&] { g_overviewCapture = previousOverviewCapture; }};
     ctx.m_data.blockScreenShader = true;
     ctx.m_renderingCapture = true;
     ctx.m_blockSurfaceFeedback = true;
@@ -613,10 +646,20 @@ static void schedulePreview(SP<CEventLoopTimer> timer, void*) {
     const auto& cards = snapshot.cards;
     const int hovered = snapshot.targetWorkspaceId;
     const auto output = monitor->logicalBox();
+    const auto now = Time::steadyNow();
+    const auto pointer = g_pInputManager->getMouseCoordsInternal();
     const auto queue = [&](const WorkspaceCard& card, size_t slot) {
         const auto box = previewBox(card);
         if (box.empty() || !output.containsPoint(box.middle()))
             return false;
+        if (card.id == hovered) {
+            if (g_projectedGeometry && g_projectedGeometry->placement.workspaceId == hovered &&
+                g_projectedGeometry->pointer == pointer && now - g_projectedGeometry->refreshedAt < IDLE_TARGET_INTERVAL)
+                return false;
+        } else if (const auto cached = g_cardFrames.find(card.id); cached != g_cardFrames.end() && cached->second.ready &&
+                   now - cached->second.refreshedAt < BACKGROUND_PREVIEW_INTERVAL) {
+            return false;
+        }
         const auto workspace = workspaceById(card.id);
         if (!workspace)
             return false;
@@ -628,7 +671,7 @@ static void schedulePreview(SP<CEventLoopTimer> timer, void*) {
     const auto priority = std::ranges::find_if(cards, [&](const auto& card) {
         return card.id == hovered && output.containsPoint(previewBox(card).middle());
     });
-    // Refresh the destination on every tick and share every second tick with the other cards.
+    // Let other cards refresh on alternate ticks while the destination is changing.
     const bool queuedDestination = priority != cards.end() && queue(*priority, 0);
     if (queuedDestination && ++g_backgroundSlots % 2 != 0)
         return;
@@ -646,15 +689,16 @@ static void renderPreviewRequest(const PreviewRequest& request, int hovered) {
 
     const auto owner = workspace->m_monitor.lock();
     const auto& card = request.card;
+    const auto pointer = g_pInputManager->getMouseCoordsInternal();
+    const auto now = Time::steadyNow();
     std::optional<ProjectedDrop> projection;
     if (card.id == hovered) {
         const auto& controller = g_layoutManager->dragController();
         const auto target = controller->target();
-        const auto window = target ? target->window() : nullptr;
-        const auto pointer = g_pInputManager->getMouseCoordsInternal();
+        const auto window = g_overviewWindow ? g_overviewWindow : (target ? target->window() : nullptr);
         if (window && window->windowTarget() && window->m_workspace != workspace &&
             CBox{card.x, card.y, card.w, card.h}.containsPoint(pointer)) {
-            const bool tiled = controller->draggingTiled();
+            const bool tiled = g_overviewWindow ? !window->isFloating() : controller->draggingTiled();
             const auto placement = dropPlacement(window, tiled, card, workspace, owner, pointer,
                                                  g_grabAnchor.value_or(Vector2D{0.5, 0.5}));
             if (placement && !placement->box.empty())
@@ -663,8 +707,18 @@ static void renderPreviewRequest(const PreviewRequest& request, int hovered) {
     }
 
     if (projection) {
-        if (renderCard(workspace, owner, g_projectedFrame, &*projection))
-            g_projectedGeometry = ProjectedFrameGeometry{projection->placement, owner->logicalBox()};
+        const auto& next = projection->placement;
+        if (g_projectedGeometry && now - g_projectedGeometry->refreshedAt < IDLE_TARGET_INTERVAL) {
+            const auto& last = g_projectedGeometry->placement;
+            if (last.workspaceId == next.workspaceId && last.box == next.box && last.floating == next.floating &&
+                last.neighbor.lock() == next.neighbor.lock() && last.neighborBox == next.neighborBox &&
+                last.leaveFullscreen.lock() == next.leaveFullscreen.lock()) {
+                g_projectedGeometry->pointer = pointer;
+                return;
+            }
+        }
+        if (renderCard(workspace, owner, previewBox(card), g_projectedFrame, &*projection))
+            g_projectedGeometry = ProjectedFrameGeometry{next, owner->logicalBox(), pointer, now};
         else
             g_projectedGeometry.reset();
     } else {
@@ -672,12 +726,15 @@ static void renderPreviewRequest(const PreviewRequest& request, int hovered) {
             g_projectedGeometry.reset();
         auto [entry, inserted] = g_cardFrames.try_emplace(card.id);
         auto& frame = entry->second;
-        if (!renderCard(workspace, owner, frame.framebuffer)) {
+        if (frame.ready && now - frame.refreshedAt < IDLE_TARGET_INTERVAL)
+            return;
+        if (!renderCard(workspace, owner, previewBox(card), frame.framebuffer)) {
             if (inserted)
                 g_cardFrames.erase(entry);
             return;
         }
         frame.ready = true;
+        frame.refreshedAt = Time::steadyNow();
     }
 
     if (workspace->visible())
@@ -707,14 +764,43 @@ static void renderPreview(const Event::SRenderStageEvent& event) {
     }
 }
 
-static void renderStripLayer(Render::IHyprRenderer* renderer, Render::CRenderContext& ctx, PHLLS layer, PHLMONITOR monitor,
-                             const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene) {
-    const bool strip = layer && layer->m_namespace == "cod29-workspace-strip";
-    // Exclude the preview's own layer from workspace renders, including other workspace captures.
-    if (strip && workspaceScene)
+static void animateWorkspaceStrip(const PHLLS& layer) {
+    if (layer->m_namespace != "cod29-workspace-strip")
         return;
-    reinterpret_cast<RenderLayer>(g_layerHook->m_original)(renderer, ctx, layer, monitor, now, popups, lockscreen, workspaceScene);
-    if (!strip || popups || lockscreen || !layer->mapped() || !layer->alphaNonZero() || g_stripMonitor != monitor ||
+    auto& fade = *layer->alpha()[Desktop::View::LS_ALPHA_FADE];
+    if (!fade.enabled())
+        return;
+
+    static const auto motion = [] {
+        Hyprutils::Animation::CAnimationConfigTree config;
+        config.createNode("strip");
+        config.setConfigForNode("strip", 1, 1.9F, "easeOutQuint");
+        return config.getConfig("strip");
+    }();
+    fade.setConfig(motion);
+    fade.setValueAndWarp(.36F);
+    fade = 1.F;
+
+    const auto monitor = layer->m_monitor.lock();
+    if (!monitor || g_pIpcServer->stripMotionReduced(monitor->m_name))
+        return;
+
+    auto& position = *layer->positionAnimation();
+    auto& size = *layer->sizeAnimation();
+    const auto origin = position.goal();
+    const auto extent = size.goal();
+    constexpr double startScale = .9;
+    position.setConfig(motion);
+    size.setConfig(motion);
+    position.setValueAndWarp(origin + Hyprutils::Math::Vector2D{extent.x * (1. - startScale) / 2., 14.});
+    size.setValueAndWarp(extent * startScale);
+    position = origin;
+    size = extent;
+}
+
+static void drawWorkspaceStrip(Render::IHyprRenderer* renderer, Render::CRenderContext& ctx, const PHLLS& layer, const PHLMONITOR& monitor,
+                               bool popups, bool lockscreen) {
+    if (popups || lockscreen || !layer->mapped() || !layer->alphaNonZero() || g_stripMonitor != monitor ||
         ctx.m_renderingCapture || ctx.m_mode != Render::RENDER_MODE_NORMAL ||
         g_pSessionLockManager->isSessionLocked())
         return;
@@ -723,6 +809,14 @@ static void renderStripLayer(Render::IHyprRenderer* renderer, Render::CRenderCon
     g_pAdapter->copyPreviewState(snapshot);
     const int hovered = snapshot.targetWorkspaceId;
     const auto output = monitor->logicalBox();
+    const float alpha = layer->alpha().getTotal();
+    const auto& position = *layer->positionAnimation();
+    const auto& size = *layer->sizeAnimation();
+    if (size.goal().x <= 0 || size.goal().y <= 0)
+        return;
+    // Native previews use the same geometry as the Quickshell layer surface.
+    const Hyprutils::Math::Vector2D scale{size.value().x / size.goal().x, size.value().y / size.goal().y};
+    const auto offset = position.value() - monitor->m_position;
     for (const auto& card : snapshot.cards) {
         const bool projected = card.id == hovered && g_projectedGeometry && g_projectedGeometry->placement.workspaceId == hovered;
         SP<Render::IFramebuffer> frame;
@@ -733,12 +827,13 @@ static void renderStripLayer(Render::IHyprRenderer* renderer, Render::CRenderCon
         if (!frame)
             continue;
         const auto box = previewBox(card);
-        if (!output.containsPoint(box.middle()))
+        if (box.empty() || !output.containsPoint(box.middle()))
             continue;
         CTexPassElement::SRenderData data;
         data.tex = frame->getTexture();
-        data.box = box.copy().translate(-monitor->m_position).scale(monitor->m_scale).round();
-        data.round = static_cast<int>(5. * monitor->m_scale);
+        data.box = box.copy().translate(-position.goal()).scale(scale).translate(offset).scale(monitor->m_scale).round();
+        data.a = alpha;
+        data.round = static_cast<int>(5. * scale.x * monitor->m_scale);
         renderer->addPassElement(ctx, makeUnique<CTexPassElement>(data));
         if (projected) {
             const auto& geometry = *g_projectedGeometry;
@@ -752,11 +847,22 @@ static void renderStripLayer(Render::IHyprRenderer* renderer, Render::CRenderCon
                 CBorderPassElement::SBorderData border;
                 border.box = outline;
                 border.grad1 = *static_cast<::Config::CGradientValueData*>(accent.ptr());
+                border.a = data.a;
                 border.round = static_cast<int>(2. * monitor->m_scale);
                 renderer->addPassElement(ctx, makeUnique<CBorderPassElement>(border));
             }
         }
     }
+}
+
+static void renderStripLayer(Render::IHyprRenderer* renderer, Render::CRenderContext& ctx, PHLLS layer, PHLMONITOR monitor,
+                             const Time::steady_tp& now, bool popups, bool lockscreen, bool workspaceScene) {
+    const bool strip = layer && layer->m_namespace == "cod29-workspace-strip";
+    if (strip && workspaceScene)
+        return;
+    reinterpret_cast<RenderLayer>(g_layerHook->m_original)(renderer, ctx, layer, monitor, now, popups, lockscreen, workspaceScene);
+    if (strip)
+        drawWorkspaceStrip(renderer, ctx, layer, monitor, popups, lockscreen);
 }
 
 static void* renderFunction(const char* symbol, const char* signature) {
@@ -774,18 +880,20 @@ static inline uint64_t currentTimestampMs() noexcept {
 
 static void updatePointer(const Hyprutils::Math::Vector2D& coords, uint64_t now) {
     const auto target = g_layoutManager->dragController()->target();
-    const auto window = target ? target->window() : nullptr;
+    const auto window = g_overviewWindow ? g_overviewWindow : (target ? target->window() : nullptr);
     if (g_pSessionLockManager->isSessionLocked() || !window || !window->mapped() ||
         reinterpret_cast<uint64_t>(window.get()) != g_pAdapter->getWindowToken()) {
         stopPreview();
         g_pAdapter->onCancel(CancelReason::DragSuperseded);
+        g_overviewWindow.reset();
         return;
     }
     for (const auto& monitor : ::State::monitorState()->monitors()) {
         if (monitor && monitor->logicalBox().containsPoint(coords)) {
             const auto box = monitor->logicalBox();
             const auto topInset = std::max(0., monitor->logicalBoxMinusReserved().y - box.y);
-            g_pAdapter->onPointerMotion({coords.x, coords.y}, {box.x, box.y, box.w, box.h, topInset}, now);
+            const double edgeY = g_overviewWindow && coords.y < box.y + topInset ? box.y : coords.y;
+            g_pAdapter->onPointerMotion({coords.x, edgeY}, {box.x, box.y, box.w, box.h, topInset}, now);
             const int hovered = g_pAdapter->getTargetWorkspaceId();
             if (g_projectedGeometry && g_projectedGeometry->placement.workspaceId != hovered)
                 g_projectedGeometry.reset();
@@ -794,10 +902,10 @@ static void updatePointer(const Hyprutils::Math::Vector2D& coords, uint64_t now)
                 if (g_stripMonitor != monitor) {
                     hidePreview();
                     g_stripMonitor = monitor;
-                    if (g_previewTimer)
+                    if (g_previewTimer && hookPreview())
                         g_previewTimer->updateTimeout(PREVIEW_INTERVAL);
                 }
-            } else if (g_stripMonitor) {
+            } else if (g_previewHooksArmed || g_stripMonitor) {
                 // Keep the allocations for this drag. A reopened strip starts with fresh captures.
                 hidePreview();
             }
@@ -806,6 +914,7 @@ static void updatePointer(const Hyprutils::Math::Vector2D& coords, uint64_t now)
     }
     stopPreview();
     g_pAdapter->onCancel(CancelReason::MonitorRemoved);
+    g_overviewWindow.reset();
 }
 
 static void onEdgeDwell(SP<CEventLoopTimer> timer, void*) {
@@ -890,7 +999,7 @@ static bool hkDragEnd(void* thisptr) noexcept {
 }
 
 static void onMouseMove() noexcept {
-    if (!g_pAdapter || !g_pStateMachine) return;
+    if (!g_pAdapter || !g_pStateMachine || g_overviewWindow) return;
 
     const auto coords = g_pInputManager->getMouseCoordsInternal();
     const uint64_t now = currentTimestampMs();
@@ -920,7 +1029,72 @@ static void onMouseMove() noexcept {
         g_edgeTimer->updateTimeout(std::chrono::milliseconds(16));
 }
 
+static void endOverviewDrag() {
+    if (!g_overviewWindow)
+        return;
+    g_overviewWindow.reset();
+    g_grabAnchor.reset();
+    g_edgeTimer->updateTimeout(std::nullopt);
+    g_pAdapter->onCancel(CancelReason::DragSuperseded);
+    stopPreview();
+}
+
 } // namespace Cod29
+
+extern "C" EXPORT int cod29_overview_drag_v1(const PHLWINDOW& window, double grabX, double grabY, CBox& preview) {
+    using namespace Cod29;
+    preview = {};
+    if (!window || !window->mapped() || g_pSessionLockManager->isSessionLocked()) {
+        endOverviewDrag();
+        return -1;
+    }
+    if (!g_previewTimer || !window->layoutTarget())
+        return -1;
+
+    const auto now = currentTimestampMs();
+    if (g_overviewWindow != window) {
+        endOverviewDrag();
+        if (g_pAdapter->getState() != Cod29::State::Idle || g_layoutManager->dragController()->target())
+            return -1;
+        g_overviewWindow = window;
+        g_grabAnchor = Cod29::Vector2D{grabX, grabY};
+        const int source = window->m_workspace ? static_cast<int>(window->m_workspace->numberedID().value_or(0)) : -1;
+        g_pAdapter->onDragBegin(reinterpret_cast<uint64_t>(window.get()), DragMode::Move, true, source, now, *g_grabAnchor);
+    }
+
+    updatePointer(g_pInputManager->getMouseCoordsInternal(), now);
+    if (!g_overviewWindow)
+        return -1;
+    if (!g_edgeTimer->armed())
+        g_edgeTimer->updateTimeout(std::chrono::milliseconds(16));
+    const int workspace = g_pAdapter->getTargetWorkspaceId();
+    const auto monitor = g_stripMonitor.lock();
+    if (monitor && workspace > 0) {
+        for (const auto& card : g_pAdapter->getWorkspaceCards()) {
+            if (card.id == workspace && monitor->logicalBox().containsPoint(previewBox(card).middle())) {
+                preview = previewBox(card);
+                return workspace;
+            }
+        }
+    }
+    return 0;
+}
+
+extern "C" EXPORT void cod29_draw_overview_strip_v1(Render::IHyprRenderer* renderer, Render::CRenderContext& ctx, const PHLLS& layer,
+                                                    const PHLMONITOR& monitor, bool popups, bool lockscreen) {
+    if (Cod29::g_overviewWindow)
+        Cod29::drawWorkspaceStrip(renderer, ctx, layer, monitor, popups, lockscreen);
+}
+
+extern "C" EXPORT bool cod29_overview_capture_v1() {
+    return Cod29::g_overviewCapture;
+}
+
+extern "C" EXPORT bool cod29_overview_projected_v1(const PHLWINDOW& window) {
+    if (!Cod29::g_overviewCapture)
+        return false;
+    return Cod29::projectedBox(window) != nullptr;
+}
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     if (std::strcmp(__hyprland_api_get_hash(), __hyprland_api_get_client_hash()) != 0)
@@ -987,27 +1161,21 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     Cod29::g_renderWorkspace = reinterpret_cast<Cod29::RenderWorkspace>(
         Cod29::renderFunction("renderWorkspace", "Render::eSceneMode)"));
     if (Cod29::g_beginRender && Cod29::g_renderWorkspace) {
-        const auto hookRenderer = [&](const char* symbol, const char* signature, void* callback) -> CFunctionHook* {
+        const auto createRendererHook = [&](const char* symbol, const char* signature, void* callback) -> CFunctionHook* {
             const auto address = Cod29::renderFunction(symbol, signature);
-            if (!address)
-                return nullptr;
-            const auto hook = HyprlandAPI::createFunctionHook(handle, address, callback);
-            if (hook && hook->hook())
-                return hook;
-            if (hook)
-                HyprlandAPI::removeFunctionHook(handle, hook);
-            return nullptr;
+            return address ? HyprlandAPI::createFunctionHook(handle, address, callback) : nullptr;
         };
-        Cod29::g_layerHook = hookRenderer("renderLayer", "Render::IHyprRenderer::renderLayer(",
-                                          reinterpret_cast<void*>(&Cod29::renderStripLayer));
-        Cod29::g_previewDecorationHook = hookRenderer("getBoxWithIncludedDecos", "CDecorationPositioner::getBoxWithIncludedDecos(",
-                                                      reinterpret_cast<void*>(&Cod29::previewDecorationBox));
-        Cod29::g_previewSurfaceHook = hookRenderer("calculateUVForSurface", "Render::IElementRenderer::calculateUVForSurface(",
-                                                   reinterpret_cast<void*>(&Cod29::previewSurfaceUV));
+        Cod29::g_layerHook = createRendererHook("renderLayer", "Render::IHyprRenderer::renderLayer(",
+                                                reinterpret_cast<void*>(&Cod29::renderStripLayer));
+        Cod29::g_previewDecorationHook = createRendererHook("getBoxWithIncludedDecos", "CDecorationPositioner::getBoxWithIncludedDecos(",
+                                                            reinterpret_cast<void*>(&Cod29::previewDecorationBox));
+        Cod29::g_previewSurfaceHook = createRendererHook("calculateUVForSurface", "Render::IElementRenderer::calculateUVForSurface(",
+                                                         reinterpret_cast<void*>(&Cod29::previewSurfaceUV));
         if (Cod29::g_layerHook && Cod29::g_previewDecorationHook && Cod29::g_previewSurfaceHook) {
             Cod29::g_previewTimer = makeShared<CEventLoopTimer>(std::nullopt, Cod29::schedulePreview, nullptr);
             g_pEventLoopManager->addTimer(Cod29::g_previewTimer);
             Cod29::g_renderListener = Event::bus()->m_events.render.stage.listen(Cod29::renderPreview);
+            Cod29::g_layerOpenedListener = Event::bus()->m_events.layer.opened.listen(Cod29::animateWorkspaceStrip);
         }
     }
 
@@ -1015,7 +1183,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         .name = "cod29_top_edge_drag",
         .description = "COD-29 Top-edge Workspace Drag for Rice Shell",
         .author = "Teamwork Engineering",
-        .version = "0.1.5"
+        .version = "0.1.7"
     };
 }
 
@@ -1023,13 +1191,15 @@ APICALL EXPORT void PLUGIN_EXIT() {
     Cod29::g_mouseMoveListener.reset();
     Cod29::g_mouseButtonListener.reset();
     Cod29::g_renderListener.reset();
+    Cod29::g_layerOpenedListener.reset();
+    Cod29::endOverviewDrag();
+    Cod29::stopPreview();
     if (Cod29::g_previewSurfaceHook)
         HyprlandAPI::removeFunctionHook(Cod29::g_pPluginHandle, Cod29::g_previewSurfaceHook);
     if (Cod29::g_previewDecorationHook)
         HyprlandAPI::removeFunctionHook(Cod29::g_pPluginHandle, Cod29::g_previewDecorationHook);
     if (Cod29::g_layerHook)
         HyprlandAPI::removeFunctionHook(Cod29::g_pPluginHandle, Cod29::g_layerHook);
-    Cod29::stopPreview();
     if (Cod29::g_previewTimer) {
         g_pEventLoopManager->removeTimer(Cod29::g_previewTimer);
         Cod29::g_previewTimer.reset();

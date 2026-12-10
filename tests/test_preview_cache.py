@@ -28,8 +28,10 @@ class PreviewCacheTest(unittest.TestCase):
         self.binary = self.root / 'matugen'
         self.binary.write_bytes(b'matugen-dummy-binary-1')
 
-        self.swatches_dark = ['#112233', '#223344', '#334455', '#445566', '#556677']
-        self.swatches_light = ['#aabbcc', '#bbccdd', '#ccddee', '#ddeeff', '#eeffff']
+        self.seeds = {'dark': '#7799c7', 'light': '#275d86'}
+        neutral = preview_palette.tokens.load_scheme('dark')['neutral']
+        self.swatches_dark = [preview_palette.tokens.wallpaper_accent(self.seeds['dark'], neutral),
+                              *(neutral[role] for role in ('accent', 'surface_low', 'surface', 'text_primary'))]
 
         self.subprocess_calls = 0
 
@@ -49,14 +51,7 @@ class PreviewCacheTest(unittest.TestCase):
         self.subprocess_calls += 1
         mode_idx = cmd.index('--mode') + 1
         mode = cmd[mode_idx]
-        swatches = self.swatches_dark if mode == 'dark' else self.swatches_light
-        roles = ('primary', 'secondary', 'tertiary', 'surface', 'on_surface')
-        colors = {
-            role: {
-                mode: {'color': swatches[i]}
-            }
-            for i, role in enumerate(roles)
-        }
+        colors = {'primary': {mode: {'color': self.seeds[mode]}}}
         stdout = json.dumps({'colors': colors})
 
         class FakeCompletedProcess:

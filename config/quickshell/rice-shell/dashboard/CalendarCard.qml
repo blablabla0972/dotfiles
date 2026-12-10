@@ -3,17 +3,18 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
-import "../theme"
+import Quickshell.Io
+import "material"
 
 Rectangle {
     id: root
 
     implicitWidth: 210
-    implicitHeight: 242
-    radius: 16
-    color: Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.75)
-    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.28)
+    implicitHeight: calendarLayout.implicitHeight + 2 * Tokens.spaceMd
+    radius: Tokens.cardRadius
+    color: Tokens.dashboardCard
     border.width: 1
+    border.color: Tokens.cardLine
 
     SystemClock {
         id: clock
@@ -26,6 +27,34 @@ Rectangle {
     readonly property int currentDay: now.getDate()
     readonly property string monthName: Qt.formatDateTime(now, "MMMM yyyy")
 
+    property string agendaStatus: "loading"
+    property var agendaEvents: []
+
+    Timer {
+        interval: 60000
+        triggeredOnStart: true
+        repeat: true
+        running: root.visible
+        onTriggered: if (!agendaReader.running) agendaReader.running = true
+    }
+
+    Process {
+        id: agendaReader
+        command: ["python3", Quickshell.shellDir + "/dashboard/calendar_events.py"]
+        stdout: StdioCollector { id: agendaOutput }
+        onExited: code => {
+            try {
+                if (code !== 0) throw new Error();
+                const agenda = JSON.parse(agendaOutput.text);
+                root.agendaStatus = agenda.status;
+                root.agendaEvents = agenda.events ?? [];
+            } catch (error) {
+                root.agendaStatus = "error";
+                root.agendaEvents = [];
+            }
+        }
+    }
+
     // Calendar date math: Monday = 0, ..., Sunday = 6.
     readonly property int firstDayWeekday: (new Date(root.currentYear, root.currentMonth, 1).getDay() + 6) % 7
     readonly property int daysInMonth: new Date(root.currentYear, root.currentMonth + 1, 0).getDate()
@@ -33,14 +62,16 @@ Rectangle {
     readonly property int totalCells: (root.firstDayWeekday + root.daysInMonth > 35) ? 42 : 35
 
     ColumnLayout {
+        id: calendarLayout
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 9
+        anchors.margins: Tokens.spaceMd
+        spacing: Tokens.spaceXs
 
         Text {
             Layout.fillWidth: true
             text: root.monthName
-            font.pixelSize: 13
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textBody
             font.weight: Font.DemiBold
             color: Tokens.text_primary
             elide: Text.ElideRight
@@ -50,6 +81,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            uniformCellSizes: true
             spacing: 0
 
             Repeater {
@@ -71,7 +103,9 @@ Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
             columns: 7
-            rowSpacing: 3
+            uniformCellWidths: true
+            uniformCellHeights: true
+            rowSpacing: 2
             columnSpacing: 0
 
             Repeater {
@@ -95,11 +129,13 @@ Rectangle {
 
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.minimumHeight: 26
+                    Layout.minimumHeight: 19
+                    Layout.preferredHeight: 23
+                    Layout.maximumHeight: 30
 
                     Rectangle {
                         anchors.centerIn: parent
-                        width: Math.min(28, parent.width - 2, parent.height - 2)
+                        width: Math.max(0, Math.min(28, parent.width - 2, parent.height - 2))
                         height: width
                         radius: width / 2
                         color: cellItem.isToday
@@ -109,7 +145,10 @@ Rectangle {
                         Text {
                             anchors.centerIn: parent
                             text: cellItem.dayNumber.toString()
-                            font.pixelSize: 11
+                            Accessible.name: Qt.formatDate(new Date(root.currentYear, root.currentMonth,
+                                cellItem.index - root.firstDayWeekday + 1), "dddd, d MMMM yyyy")
+                            Accessible.description: cellItem.isToday ? qsTr("Today") : ""
+                            font.pixelSize: Tokens.textSmall
                             font.weight: cellItem.isToday ? Font.DemiBold : Font.Normal
                             color: {
                                 if (cellItem.isToday) return Tokens.on_accent;
@@ -119,6 +158,47 @@ Rectangle {
                         }
                     }
                 }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: root.agendaEvents.length > 0
+            text: qsTr("Upcoming events")
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textBody
+            font.weight: Font.DemiBold
+            color: Tokens.text_primary
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: root.agendaStatus !== "loading" && root.agendaEvents.length === 0
+            text: root.agendaStatus === "ok" ? qsTr("No upcoming events")
+                : root.agendaStatus === "missing" ? qsTr("No calendar configured")
+                : qsTr("Calendar events unavailable.")
+            wrapMode: Text.Wrap
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textSmall
+            color: Tokens.text_secondary
+            textFormat: Text.PlainText
+        }
+
+        Repeater {
+            model: root.agendaEvents
+            delegate: Text {
+                required property var modelData
+                readonly property string eventDate: modelData.allDay
+                    ? Qt.formatDate(new Date(modelData.date + "T12:00:00"), "d MMM")
+                    : Qt.formatDateTime(new Date(modelData.date), "d MMM · hh:mm")
+                Layout.fillWidth: true
+                text: eventDate + "  " + (modelData.title || qsTr("Untitled event"))
+                Accessible.name: modelData.allDay ? qsTr("%1, all day").arg(text) : text
+                elide: Text.ElideRight
+                font.family: Tokens.fontFamily
+                font.pixelSize: 11
+                color: Tokens.text_primary
+                textFormat: Text.PlainText
             }
         }
     }

@@ -183,6 +183,8 @@ ColumnLayout {
         }
     }
 
+    UniversalSettings { store: root.store }
+
     property SettingsDialog confirmation: SettingsDialog {
         id: clearHistory
         title: root.clearCalculations ? qsTr("Clear calculator history?") : qsTr("Clear recently used apps?")

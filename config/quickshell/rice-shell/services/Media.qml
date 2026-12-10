@@ -37,9 +37,12 @@ QtObject {
 
     function formatTime(seconds: real): string {
         if (!seconds || !isFinite(seconds) || seconds <= 0) return "0:00";
-        var m = Math.floor(seconds / 60);
-        var s = Math.floor(seconds % 60);
-        return m + ":" + (s < 10 ? "0" + s : s);
+        const wholeSeconds = Math.floor(seconds);
+        const hours = Math.floor(wholeSeconds / 3600);
+        const minutes = Math.floor(wholeSeconds / 60) % 60;
+        const remainder = wholeSeconds % 60;
+        const prefix = hours ? hours + ":" + (minutes < 10 ? "0" : "") : "";
+        return prefix + minutes + ":" + (remainder < 10 ? "0" : "") + remainder;
     }
 
     function setPosition(targetSeconds: real): void {

@@ -6,7 +6,7 @@ function launchContext(app, terminal, home) {
     if (!app || !app.command || app.command.length === 0) return null;
     var command = Array.from(app.command);
     if (app.runInTerminal)
-        command = [(terminal || "").trim() || "kitty", "-e"].concat(command);
+        command = [(terminal || "").trim() || "alacritty", "-e"].concat(command);
     return {
         command: ["sh", "-c",
             'systemd-run --user --quiet --collect --slice=app.slice --service-type=exec --expand-environment=no '

@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import "../theme"
 
 Item {
     id: root
@@ -11,9 +12,13 @@ Item {
     property Item anchorItem: null
     property string page: ""
     property bool opened: false
+    property bool reduceMotion: Tokens.reduceMotion
     property real reveal: opened ? 1 : 0
     Behavior on reveal {
         id: transition
+        enabled: !root.reduceMotion
+        onEnabledChanged: if (!enabled && animation.running)
+            root.reveal = Qt.binding(() => root.opened ? 1 : 0)
         SmoothedAnimation {
             velocity: transition.targetValue === 1 ? 7 : 11
             maximumEasingTime: 35
@@ -21,6 +26,8 @@ Item {
     }
     onRevealChanged: if (!opened && reveal === 0) releasePage()
     onAnchorItemChanged: if (!anchorItem && opened) close()
+    onOpenedChanged: if (opened) Qt.callLater(connectivity.focusPage)
+    onPageChanged: if (opened) Qt.callLater(connectivity.focusPage)
 
     function open(type: string, anchor: Item): void {
         if ((type !== "wifi" && type !== "bluetooth") || !anchor || !anchor.visible) {
@@ -113,7 +120,7 @@ Item {
                 yScale: 0.93 + 0.07 * root.reveal
             }
             currentPage: root.page
-            drawerOpen: popup.visible
+            drawerOpen: root.opened
             compactMenu: true
             onCloseRequested: root.close()
             onRequestSettings: (route) => {
@@ -123,17 +130,10 @@ Item {
         }
     }
 
-    Binding {
-        target: popup.bar
-        property: "connectivityMenuOpen"
-        value: true
-        when: popup.visible && popup.bar !== null && ("connectivityMenuOpen" in popup.bar)
-    }
-
     Connections {
         target: Hyprland
         function onFocusedMonitorChanged(): void {
-            if (root.opened && Hyprland.focusedMonitor && Hyprland.focusedMonitor.name !== root.targetScreen.name)
+            if (root.opened && Hyprland.focusedMonitor && Hyprland.focusedMonitor.name !== root.targetScreen?.name)
                 root.close();
         }
     }

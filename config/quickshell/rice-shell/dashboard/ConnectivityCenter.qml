@@ -2,13 +2,17 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../theme"
+import Quickshell.Io
+import "material"
+import "../theme" as ShellTheme
 
-Item {
+FocusScope {
     id: root
 
-    implicitWidth: compactMenu ? 328 : 360
-    implicitHeight: compactMenu ? pageStage.implicitHeight + 2 * pages.anchors.margins : 480
+    implicitWidth: compactMenu ? 288 : 360
+    implicitHeight: compactMenu
+        ? pageStage.implicitHeight + (vpnStatus.visible ? vpnStatus.implicitHeight : 0) + 2 * pages.anchors.margins
+        : 480
     property bool compactMenu: false
     property string currentPage: "wifi"
     property bool drawerOpen: false
@@ -18,12 +22,35 @@ Item {
     signal requestSettings(string route)
 
     readonly property string activePage: {
+        if (compactMenu && !currentPage) return "";
         const page = String(currentPage || "wifi").toLowerCase();
         return page === "bluetooth" || page === "hotspot" ? page : "wifi";
     }
     readonly property bool wifiLoaded: wifiLoader.item !== null
     readonly property bool bluetoothLoaded: bluetoothLoader.item !== null
     readonly property bool hotspotLoaded: hotspotLoader.item !== null
+
+    property string vpnState: ""
+
+    Timer {
+        interval: 5000
+        running: root.drawerOpen && root.activePage === "wifi"
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: if (!vpnReader.running) vpnReader.running = true
+    }
+
+    Process {
+        id: vpnReader
+        command: ["nmcli", "-t", "-f", "TYPE,STATE", "connection", "show", "--active"]
+        environment: ({ "LC_ALL": "C" })
+        stdout: StdioCollector { id: vpnOutput }
+        onExited: code => {
+            root.vpnState = code !== 0 ? "unavailable"
+                : vpnOutput.text.trim().split("\n").some(line => line === "vpn:activated" || line === "wireguard:activated")
+                    ? "active" : "inactive";
+        }
+    }
 
     Accessible.role: Accessible.Pane
     readonly property string pageTitle: activePage === "wifi" ? "Wi-Fi"
@@ -34,6 +61,13 @@ Item {
     function selectPage(page: string): void {
         if (page === "wifi" || page === "bluetooth" || page === "hotspot")
             pageSelected(page);
+    }
+
+    function focusPage(): void {
+        if (!drawerOpen || !enabled) return;
+        const page = activePage === "wifi" ? wifiLoader.item
+            : activePage === "bluetooth" ? bluetoothLoader.item : hotspotLoader.item;
+        if (page) page.forceActiveFocus(Qt.PopupFocusReason);
     }
 
     function handleEscape(): bool {
@@ -69,27 +103,19 @@ Item {
         return false;
     }
 
-    Rectangle {
+    ShellTheme.GlassSurface {
         anchors.fill: parent
-        radius: root.compactMenu ? 17 : 26
-        color: Tokens.surface
-        gradient: root.compactMenu ? menuWash : null
-        Gradient {
-            id: menuWash
-            GradientStop { position: 0; color: Qt.tint(Tokens.menuSurfaceTop, Qt.alpha(Tokens.background, 0.38)) }
-            GradientStop { position: 1; color: Qt.tint(Tokens.menuSurface, Qt.alpha(Tokens.background, 0.28)) }
-        }
-        border.width: 1
-        border.color: root.compactMenu ? Tokens.menuLine
-            : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.38)
+        radius: Tokens.panelRadius
+        tint: Tokens.panelFill
+        tintOpacity: 1
         clip: true
     }
 
     ColumnLayout {
         id: pages
         anchors.fill: parent
-        anchors.margins: root.compactMenu ? 10 : 16
-        spacing: root.compactMenu ? 0 : 10
+        anchors.margins: root.compactMenu ? Tokens.spaceSm : Tokens.spaceLg
+        spacing: root.compactMenu ? 0 : Tokens.spaceMd
 
         DrawerHeader {
             Layout.fillWidth: true
@@ -98,6 +124,24 @@ Item {
             icon: root.activePage === "wifi" ? "󰤨"
                 : root.activePage === "bluetooth" ? "󰂯" : "󰖩"
             onCloseRequested: root.closeRequested()
+        }
+
+        Text {
+            id: vpnStatus
+            Layout.fillWidth: true
+            visible: root.activePage === "wifi"
+            text: {
+                switch (root.vpnState) {
+                case "active": return qsTr("VPN connected");
+                case "inactive": return qsTr("VPN disconnected");
+                case "unavailable": return qsTr("VPN status unavailable");
+                default: return qsTr("Checking VPN…");
+                }
+            }
+            font.family: Tokens.fontFamily
+            font.pixelSize: 11
+            color: root.vpnState === "active" ? Tokens.accent : Tokens.text_secondary
+            textFormat: Text.PlainText
         }
 
         Item {
@@ -135,6 +179,7 @@ Item {
                 visible: active
                 sourceComponent: BluetoothDrawer {
                     compactMenu: root.compactMenu
+                    drawerOpen: root.drawerOpen
                     onRequestSettings: (route) => root.requestSettings(route)
                 }
             }

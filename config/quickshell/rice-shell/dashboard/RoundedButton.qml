@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic as Basic
-import "../theme"
+import "material"
 
 Basic.Button {
     id: control
@@ -29,6 +29,9 @@ Basic.Button {
         border.width: 1
         border.color: control.activeFocus ? Tokens.focus_ring
             : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.28)
-        Behavior on color { ColorAnimation { duration: 130 } }
+        Behavior on color {
+            enabled: !Tokens.reduceMotion
+            ColorAnimation { duration: control.down ? Tokens.pressMotion : Tokens.fastMotion }
+        }
     }
 }

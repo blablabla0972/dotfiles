@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -eu
+
+packaged=/usr/bin/quickshell
+rebuilt="$HOME/.local/opt/quickshell/current/bin/quickshell"
+
+if [[ -x "$rebuilt" ]] && ! "$packaged" --private-check-compat >/dev/null 2>&1 \
+    && "$rebuilt" --private-check-compat >/dev/null 2>&1; then
+    exec "$rebuilt" "$@"
+fi
+exec "$packaged" "$@"

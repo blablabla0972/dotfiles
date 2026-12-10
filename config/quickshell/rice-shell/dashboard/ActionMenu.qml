@@ -1,19 +1,23 @@
 import QtQuick
 import QtQuick.Controls.Basic as Basic
-import "../theme"
+import "material"
 
 Basic.Menu {
     id: control
     popupType: Basic.Popup.Item
     transformOrigin: Basic.Popup.TopRight
+    property bool reduceMotion: Tokens.reduceMotion
     property bool reopenRequested: false
-    // Qt Menu ignores open() during exit; let its native cleanup finish first.
+    property bool exitPending: false
+
     function requestOpen(): void {
-        if (visible && exit.running) reopenRequested = true;
-        else if (exit.running) Qt.callLater(control.open);
+        if (exitPending) reopenRequested = true;
         else open();
     }
+
+    onAboutToHide: exitPending = true
     onClosed: {
+        exitPending = false;
         if (reopenRequested) {
             reopenRequested = false;
             Qt.callLater(control.open);
@@ -28,11 +32,18 @@ Basic.Menu {
         border.width: 1
         border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.4)
     }
-    enter: Transition {
+    enter: reduceMotion ? instantEntrance : openingTransition
+    exit: reduceMotion ? null : closingTransition
+
+    readonly property Transition instantEntrance: Transition {
+        PropertyAction { properties: "opacity,scale"; value: 1 }
+    }
+
+    readonly property Transition openingTransition: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 130 }
         SpringAnimation { property: "scale"; from: 0.9; to: 1; spring: 4.0; damping: 0.34; epsilon: 0.001 }
     }
-    exit: Transition {
+    readonly property Transition closingTransition: Transition {
         NumberAnimation { property: "opacity"; to: 0; duration: 90 }
         NumberAnimation { property: "scale"; to: 0.94; duration: 140; easing.type: Easing.InOutCubic }
     }

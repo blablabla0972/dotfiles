@@ -234,7 +234,8 @@ On the configured desktop session, reload only the component you changed. Existi
 
 - `config/` contents usually become `~/.config/<name>` symlinks; `root/` contains individual config files, `state/` contains app state, and `bin/` contains user utilities. Not every snapshot is installed by default; `install.sh` is authoritative for selector behavior.
 - The Hyprland configuration uses Lua modules under `config/hypr/config/`. Keep bindings and desktop behavior in their owning module and preserve existing Noctalia integration.
-- `config/hypr/scripts/generate-theme.py` owns Matugen output and wallpaper transactions. Update source templates/configuration rather than editing generated outputs by hand. The adaptive token source is `config/rice/theme/derive_tokens.py`.
+- `config/rice/theme/neutral.json` defines Dark/Light surfaces, text, semantic colors and material opacities. `config/hypr/scripts/generate-theme.py` publishes the selected mode to the shell, Hyprland and app templates. Matugen supplies only the wallpaper focus candidate. To refresh the current wallpaper's theme after an edit, run the generator with `--theme-mode-changed --mode dark` or `--theme-mode-changed --mode light`.
+- `GlassSurface.qml` frosts the bar and compact Island using a narrow wallpaper strip. It keeps a clear refractive rim and light ink in both modes. Expanded panels use Hyprland backdrop blur. From the shell's `theme/` directory, rebuild the bundled shader after editing it with `qsb --qt6 -o glass-rim.frag.qsb glass-rim.frag` and bump its URL revision in `GlassSurface.qml` to refresh a running shell.
 - The wallpaper picker lives in `config/quickshell/wallpaper-switcher/`; its QML delegates apply/preview state to `ApplyState.js` and its helper scripts. Keep the existing single transaction owner, JSON acknowledgment, cache keys, and rollback behavior intact.
 - Generated/host-specific files include the Matugen outputs `config/hypr/colors.conf`, `config/hypr/noctalia.lua`, `config/noctalia/palettes/matugen.json`, and `config/micro/colorschemes/adaptive.micro`; `config/hypr/current_wallpaper` and `config/hypr/gpu/` are machine-specific; `state/noctalia/settings.toml` is runtime-written. Theme caches are disposable under `XDG_CACHE_HOME`; transaction/adaptive state and snapshots are under `XDG_STATE_HOME` (default `~/.local/state`). Check `.gitignore` and `git status` for the current checkout rather than assuming every runtime file is ignored.
 - Preserve user changes, ignored machine data, and unrelated untracked files. Do not use broad staging (`git add -A`) for a desktop snapshot; stage only reviewed task files.
@@ -301,3 +302,64 @@ Upstream source references: [Vicinae](https://github.com/vicinaehq/vicinae/blob/
 [Walker and Elephant](https://github.com/abenz1267/elephant/blob/a35b3b54ae8bfddaa3bae82d1409cf2d6dfebf3b/internal/providers/desktopapplications/query.go),
 [Caelestia](https://github.com/caelestia-dots/shell/blob/0e6da612b9d02bd01b3c95169f0867114f5780b9/plugin/src/Caelestia/qalculator.cpp),
 [Noctalia](https://github.com/noctalia-dev/noctalia/blob/2951c1ab2f5fa3b7069f0d83c50273334f78ffa7/src/launcher/app_provider.cpp).
+
+### Regression test entry points
+
+From the repository root:
+
+- `python3 tests/run_tests.py smoke`: fast Island geometry, layer lifecycle,
+  modal routing, idle telemetry, Home loading and launch/allocator checks.
+- `python3 tests/run_tests.py full`: tracked syntax, 24 real Matugen palette
+  cases, then all discoverable Python, JavaScript, Qt/QML and integration tests.
+- `python3 tests/check_palette_matrix.py --no-desktop`: real rendering of 12
+  synthetic wallpapers in both modes, into scratch directories only.
+
+The runner selects a Qt-compatible Quickshell binary before fixtures change
+HOME; override with `RICE_TEST_QUICKSHELL=/absolute/path/to/quickshell`.
+Install Python 3.11+, Node.js, Qt 6 (qml6, qmllint, Qt Quick/Qml/Test development
+libraries), compatible Quickshell, Lua/luac, Matugen, ImageMagick, C++ and
+pkg-config, D-Bus tools and standard Linux utilities. Native clipboard checks
+also need cliphist and an actual Wayland session. Offscreen tests do not certify
+compositor frame pacing or GPU resource usage; those require separate controlled
+native benchmarks. The full suite retains all existing tests and prints any
+dependency skips. Do not treat a skipped native check as a pass.
+
+### Test profiles and animation changes
+
+Use the same runner for the following profiles:
+
+| Profile | Scope |
+| --- | --- |
+| `unit` | Pure state/math, search, mocked Lua and static component contracts (no desktop). |
+| `integration` | Scratch filesystem/process/IPC, offscreen native Qt pointer/key tests and isolated Quickshell component tests. |
+| `wayland` | Existing session-dependent launcher store, cache, calculator and clipboard tests. Requires a compatible running Wayland session. |
+| `list` | Show the discovered partition counts. New unclassified tests default to integration. |
+| `smoke` | Fast regression gate before changes. |
+| `full` | Syntax, Matugen and all discovered tests, including the Wayland-dependent tests. |
+| `performance` | Timed offscreen Dashboard motion workload; wall-clock harness cost, not GPU frame timing. |
+| `compositor` | Explicit opt-in: opens, reverses and closes the live Dashboard on the focused Hyprland output; checks real layer mapping, horizontal geometry and input-surface release/reclaim. Run on an idle desktop with no Rice modal open. |
+
+Example: `python3 tests/run_tests.py integration`. The unit, integration and
+wayland groups are disjoint and cover the full unittest discovery. The full
+runner uses the selected compatible native executable for both `qs` and
+`quickshell`; a generic Qt launcher cannot load Quickshell runtime modules.
+
+For animation work, first run smoke, then the motion class
+(`python3 tests/run_tests.py performance`), then full twice. The motion test
+executes production QML springs, Dashboard layout, materials, banner stack
+and media controls with mocked hardware state. Only the scratch Wayland
+window/mask boundary is adapted for QTest; physical compositor acceptance
+requires the explicit compositor profile. The latter does not inject
+mouse/keyboard events, compare rendered pixels, or measure GPU frame
+intervals. Consult idle-performance-report.md, liquid-glass-performance.md
+and memory-performance.md for the actual controlled performance workloads.
+
+When adding motion coverage, prefer observable property transitions over
+fixed waits near timer deadlines. Sample intermediate opacity/geometry only
+while the animation is actually in progress; assert its start, intermediate
+trajectory, final state and input ownership. For dwell/grace tests, assert
+the real timer is armed and its interval is correct, observe its expiry and
+measure elapsed time with the frame-clock tolerance. Do not increase a
+production animation duration or alter a service contract merely to satisfy
+a test harness. Set `DASHBOARD_MOTION_EVIDENCE=/tmp/rice-motion.json` to keep
+the native QTest snapshots and QML stderr for review.

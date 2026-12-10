@@ -1,11 +1,14 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Qt.labs.folderlistmodel
+import "theme" as Theme
 import "ApplyState.js" as ApplyState
 
 PanelWindow {
@@ -21,131 +24,42 @@ PanelWindow {
     }
 
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.namespace: "rice-wallpaper-switcher"
+    WlrLayershell.keyboardFocus: visible && !closing ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    mask: closing ? emptyInput : null
+    Region { id: emptyInput }
+
+    Theme.MotionPreference { id: motionPreference }
+    readonly property bool reduceMotion: motionPreference.reduceMotion
+    onReduceMotionChanged: {
+        if (!reduceMotion || !contentContainer) return;
+        enterAnimation?.stop();
+        exitAnimation?.stop();
+        if (closing) {
+            finishClose();
+        } else {
+            contentContainer.opacity = 1;
+            contentContainer.scale = 1;
+            if (carousel?.count > 0 && !carousel.dragging)
+                carousel.positionViewAtIndex(carousel.currentIndex, PathView.SnapPosition);
+        }
+    }
 
     property bool closing: false
     property var thumbnailKeys: ({})
     property bool thumbnailsComplete: false
     property var applyState: ApplyState.create(Date.now().toString(36) + "-" + Math.random().toString(36).slice(2))
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
-    readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")
     property string initialWallpaper: ""
     property bool initialWallpaperLoaded: false
     property bool rebuildingModel: false
-    property string themeMode: "dark"
-    property var paletteData: ({})
-    property string adaptiveText: ""
-    property int paletteGeneration: 0
-    property string nativePaletteRevision: ""
-    property bool paletteHashWanted: false
-    readonly property var adaptivePalette: ApplyState.adaptivePalette(adaptiveText, themeMode, nativePaletteRevision)
-    readonly property var palette: adaptivePalette || paletteData[themeMode] || ({})
-    readonly property real panelOpacity: adaptivePalette ? adaptivePalette.panelOpacity : 1
+    readonly property string themeMode: Theme.Tokens.mode
     property var previewState: ApplyState.createPreview(Date.now().toString(36) + "-preview-" + Math.random().toString(36).slice(2))
     readonly property var previewSwatches: previewState.phase === "ready" ? previewState.swatches
-        : [palette.mPrimary || "transparent", palette.mOnPrimary || "transparent",
-           palette.mSurfaceVariant || "transparent", palette.mSurface || "transparent", palette.mOnSurface || "transparent"]
+        : [Theme.Tokens.accent_focus.toString(), Theme.Tokens.accent.toString(),
+           Theme.Tokens.surface_low.toString(), Theme.Tokens.surface.toString(), Theme.Tokens.text_primary.toString()]
     onThemeModeChanged: schedulePreview()
 
-    function invalidatePaletteRevision() {
-        paletteGeneration += 1;
-        nativePaletteRevision = "";
-        paletteHashWanted = false;
-    }
-
-    function loadPalette() {
-        invalidatePaletteRevision();
-        try {
-            var next = JSON.parse(paletteFile.text());
-            for (var mode of ["dark", "light"])
-                for (var role of ["mPrimary", "mOutline", "mSurfaceVariant"])
-                    if (!next[mode] || !/^#[0-9a-fA-F]{6}$/.test(next[mode][role]))
-                        return;
-            paletteData = next;
-            paletteHashWanted = true;
-            Qt.callLater(pumpPaletteHash);
-        } catch (error) {
-            // Keep the last complete palette during atomic updates.
-        }
-    }
-
-    FileView {
-        id: paletteFile
-        path: root.configHome + "/rice/theme/matugen.json"
-        watchChanges: true
-        printErrors: false
-        onLoaded: root.loadPalette()
-        onLoadFailed: root.invalidatePaletteRevision()
-        onFileChanged: {
-            root.invalidatePaletteRevision();
-            reload();
-        }
-    }
-
-    function pumpPaletteHash() {
-        if (!paletteHashWanted || paletteHash.running || paletteHash.generation === paletteGeneration
-                || (paletteHash.generation >= 0 && (!paletteHash.outputReady || paletteHash.resultCode < 0))) return;
-        paletteHash.generation = paletteGeneration;
-        paletteHash.outputReady = false;
-        paletteHash.resultCode = -1;
-        paletteHash.command = ["sha256sum", "--zero", "--", paletteFile.path];
-        paletteHash.running = true;
-    }
-
-    function finishPaletteHash() {
-        if (!paletteHash.outputReady || paletteHash.resultCode < 0) return;
-        var revision = ApplyState.paletteRevision(paletteGeneration, paletteHash.generation,
-            paletteHash.output, paletteHash.resultCode, paletteHash.resultStatus);
-        if (revision) nativePaletteRevision = revision;
-        Qt.callLater(pumpPaletteHash);
-    }
-
-    // Hash the actual file bytes once per loaded generation, never the parsed object.
-    Process {
-        id: paletteHash
-        property int generation: -1
-        property bool outputReady: false
-        property string output: ""
-        property int resultCode: -1
-        property int resultStatus: -1
-        stdout: StdioCollector {
-            onStreamFinished: {
-                paletteHash.output = text;
-                paletteHash.outputReady = true;
-                root.finishPaletteHash();
-            }
-        }
-        onExited: (exitCode, exitStatus) => {
-            resultCode = exitCode;
-            resultStatus = exitStatus;
-            root.finishPaletteHash();
-        }
-    }
-
-    function loadAdaptiveTheme() {
-        var next = adaptiveFile.text();
-        adaptiveText = next;
-        try {
-            var mode = JSON.parse(next).mode;
-            if (mode === "dark" || mode === "light") themeMode = mode;
-        } catch (error) {
-            // Keep the last known mode if the transaction file is temporarily invalid.
-        }
-    }
-
-    // Optional, read-only transaction output; invalid or mismatched modes use native colors.
-    FileView {
-        id: adaptiveFile
-        path: root.stateHome + "/desktop-wallpaper/adaptive-theme.json"
-        watchChanges: true
-        printErrors: false
-        onLoaded: root.loadAdaptiveTheme()
-        onLoadFailed: root.adaptiveText = ""
-        onFileChanged: {
-            root.adaptiveText = "";
-            reload();
-        }
-    }
     readonly property real rowWidth: Math.min(width, 1920)
     readonly property real rowLeft: (width - rowWidth) / 2
     readonly property real selectedWidth: rowWidth * 0.40
@@ -160,7 +74,7 @@ PanelWindow {
     }
 
     function schedulePreview() {
-        if (closing || !previewState) return;
+        if (closing || !previewState || !pickerBar || !pickerBar.visible) return;
         previewState = ApplyState.selectPreview(previewState, applyState.selection, themeMode);
         previewDebounce.restart();
     }
@@ -301,7 +215,13 @@ PanelWindow {
         previewDebounce.stop();
         transition({type: "close"});
         enterAnimation.stop();
-        exitAnimation.start();
+        if (reduceMotion) finishClose();
+        else exitAnimation.start();
+    }
+
+    function finishClose(): void {
+        visible = false;
+        pumpApply();
     }
 
     // Navigation is independent of the active transaction; only explicit applies queue work.
@@ -451,13 +371,43 @@ PanelWindow {
         transition({type: "select", wallpaper: item ? item.filePath : ""});
     }
 
+    component PickerButton: Controls.Button {
+        id: button
+        property bool primary: false
+        readonly property color fill: Theme.Tokens.accent
+        readonly property color fillText: Theme.Tokens.on_accent
+        enabled: !root.closing
+        hoverEnabled: true
+        implicitHeight: Theme.Tokens.rowHeight
+        leftPadding: Theme.Tokens.spaceMd
+        rightPadding: Theme.Tokens.spaceMd
+        font.family: Theme.Tokens.fontFamily
+        font.pixelSize: Theme.Tokens.textBody
+        font.weight: primary ? Font.DemiBold : Font.Normal
+        palette.buttonText: primary ? fillText : Theme.Tokens.text_primary
+        Keys.onReturnPressed: event => { if (!event.isAutoRepeat) button.click(); }
+        Keys.onEnterPressed: event => { if (!event.isAutoRepeat) button.click(); }
+
+        background: Rectangle {
+            radius: Theme.Tokens.controlRadius
+            color: button.primary ? Qt.tint(button.fill, Qt.alpha(button.fillText,
+                    button.down ? 0.12 : button.hovered ? 0.06 : 0))
+                : button.down ? Theme.Tokens.pressedFill
+                : button.hovered ? Theme.Tokens.hoverFill : "transparent"
+            opacity: button.enabled ? 1 : 0.4
+            border.width: button.visualFocus ? 2 : 0
+            border.color: button.primary ? button.fillText : (Theme.Tokens.focus_ring)
+        }
+    }
+
     // Khung chứa nội dung chính với hiệu ứng hiển thị mượt mà trên Render Thread
     Item {
         id: contentContainer
         anchors.fill: parent
-        opacity: 0.0
-        scale: 0.95
+        opacity: root.reduceMotion ? 1 : 0
+        scale: root.reduceMotion ? 1 : 0.95
         focus: true
+        enabled: !root.closing
 
         // Khóa input khi đang đóng
         Keys.enabled: !root.closing
@@ -493,7 +443,7 @@ PanelWindow {
 
         Component.onCompleted: {
             contentContainer.forceActiveFocus();
-            enterAnimation.start();
+            if (!root.reduceMotion) enterAnimation.start();
         }
 
         // A flat slanted ribbon, with a broad selected card like the reference.
@@ -509,7 +459,7 @@ PanelWindow {
             preferredHighlightBegin: 0.5
             preferredHighlightEnd: 0.5
             highlightRangeMode: PathView.StrictlyEnforceRange
-            highlightMoveDuration: 240
+            highlightMoveDuration: root.reduceMotion ? 0 : 240
             interactive: !root.closing
             onCurrentIndexChanged: root.syncSelection()
 
@@ -608,8 +558,8 @@ PanelWindow {
 
                         ShapePath {
                             strokeWidth: cardBorder.strokeW
-                            strokeColor: cardItem.selected ? (root.palette.mFocusRing || root.palette.mPrimary || "transparent") : (root.palette.mOutline || "transparent")
-                            fillColor: cardItem.selected || !root.palette.mSurfaceVariant ? "transparent" : Qt.alpha(root.palette.mSurfaceVariant, 0.26)
+                            strokeColor: cardItem.selected ? Theme.Tokens.focus_ring : Theme.Tokens.outline
+                            fillColor: cardItem.selected ? "transparent" : Qt.alpha(Theme.Tokens.surface_low, 0.26)
                             joinStyle: ShapePath.MiterJoin
                             startX: cardItem.slant + cardBorder.insetObtuse; startY: cardBorder.insetY
                             PathLine { x: cardItem.width - cardBorder.insetAcute; y: cardBorder.insetY }
@@ -690,48 +640,102 @@ PanelWindow {
         }
 
         Rectangle {
+            id: pickerBar
+            visible: root.statusText() !== ""
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.min(parent.height - height - 24, parent.height / 2 + root.selectedHeight / 2 + 24)
-            readonly property bool hasStatus: statusLabel.text !== ""
-            width: Math.min(parent.width - 32, Math.max(hasStatus ? statusLabel.implicitWidth : 0, previewRow.implicitWidth) + 24)
-            height: previewRow.height + (hasStatus ? statusLabel.implicitHeight + 14 : 12)
-            radius: 8
-            color: Qt.alpha(root.palette.mSurface || "transparent", root.panelOpacity)
+            y: Math.max(0, Math.min(parent.height - height - Theme.Tokens.spaceXl,
+                parent.height / 2 + root.selectedHeight / 2 + Theme.Tokens.spaceLg))
+            width: Math.max(0, Math.min(parent.width - 2 * Theme.Tokens.spaceLg, 480))
+            height: pickerContent.implicitHeight + 2 * Theme.Tokens.spaceMd
+            radius: Theme.Tokens.cardRadius
+            color: Qt.alpha(Theme.Tokens.panelFill, Theme.Tokens.panelOpacity)
+            border.width: 1
+            border.color: Qt.alpha(Theme.Tokens.panelLine, 0.66)
 
-            Column {
-                anchors.centerIn: parent
-                spacing: 6
+            ColumnLayout {
+                id: pickerContent
+                anchors.fill: parent
+                anchors.margins: Theme.Tokens.spaceMd
+                spacing: Theme.Tokens.spaceSm
 
-                Row {
-                    id: previewRow
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    spacing: 6
-                    Repeater {
-                        model: root.previewSwatches
-                        Rectangle {
-                            required property string modelData
-                            width: 16
-                            height: 16
-                            radius: 3
-                            color: modelData
-                            border.width: 1
-                            border.color: root.palette.mOutline || "transparent"
-                        }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.Tokens.spaceSm
+
+                    Text {
+                        id: fileTitle
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: carousel.currentIndex >= 0 && carousel.currentIndex < displayModel.count
+                            ? displayModel.get(carousel.currentIndex).fileName : "Wallpaper picker"
+                        color: Theme.Tokens.text_primary
+                        textFormat: Text.PlainText
+                        maximumLineCount: 1
+                        elide: Text.ElideMiddle
+                        font.family: Theme.Tokens.fontFamily
+                        font.pixelSize: Theme.Tokens.textSection
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                        Controls.ToolTip.text: fileTitle.text
+                        Controls.ToolTip.delay: 600
+                        Controls.ToolTip.visible: titleHover.hovered && fileTitle.truncated
+
+                        HoverHandler { id: titleHover }
+                    }
+
+                    PickerButton {
+                        text: "Close"
+                        onClicked: root.closeShell()
+                    }
+
+                    PickerButton {
+                        text: "Apply"
+                        primary: true
+                        enabled: !root.closing && !!carousel.currentItem
+                        onClicked: root.applyCurrent()
                     }
                 }
 
-                Text {
-                    id: statusLabel
-                    width: Math.min(implicitWidth, contentContainer.width - 56)
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideMiddle
-                    text: root.statusText()
-                    visible: text !== ""
-                    color: (root.applyState.phase === "failed" || root.applyState.phase === "rolled_back")
-                        ? (root.palette.mError || root.palette.mOnSurface || "transparent")
-                        : (root.palette.mOnSurface || root.palette.mPrimary || "transparent")
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.Tokens.spaceMd
+
+                    Row {
+                        spacing: Theme.Tokens.spaceXs
+                        Repeater {
+                            model: root.previewSwatches
+                            Rectangle {
+                                required property string modelData
+                                width: 16
+                                height: 16
+                                radius: 3
+                                color: modelData
+                                border.width: 1
+                                border.color: Theme.Tokens.panelLine
+                            }
+                        }
+                    }
+
+                    Text {
+                        id: statusLabel
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        readonly property string status: root.statusText()
+                        text: status || (pickerBar.width >= 320 ? "← → Browse · Enter Apply · Esc Close" : "")
+                        color: (root.applyState.phase === "failed" || root.applyState.phase === "rolled_back")
+                            ? Theme.Tokens.danger
+                            : Theme.Tokens.text_secondary
+                        visible: text !== ""
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        font.family: Theme.Tokens.fontFamily
+                        font.pixelSize: Theme.Tokens.textSmall
+                        Controls.ToolTip.text: statusLabel.text
+                        Controls.ToolTip.delay: 600
+                        Controls.ToolTip.visible: statusHover.hovered && statusLabel.truncated
+
+                        HoverHandler { id: statusHover }
+                    }
                 }
             }
         }
@@ -775,11 +779,6 @@ PanelWindow {
                 easing.type: Easing.InQuad
             }
         }
-        ScriptAction {
-            script: {
-                root.visible = false;
-                root.pumpApply();
-            }
-        }
+        ScriptAction { script: root.finishClose() }
     }
 }

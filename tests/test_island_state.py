@@ -72,7 +72,7 @@ console.log(JSON.stringify({
         result = subprocess.run(["node", "-e", script, str(STATE)], capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
         self.assertEqual(data["dashboard"], "dashboard")
-        self.assertEqual(data["dashboardDims"], {"width": 900, "height": 520, "radius": 24})
+        self.assertEqual(data["dashboardDims"], {"width": 1040, "height": 552, "radius": 24})
         self.assertEqual(data["idle"], "idle")
         self.assertEqual(data["media"], "media")
         self.assertEqual(data["preview"], "expanded")
@@ -95,8 +95,8 @@ console.log(JSON.stringify({viewports, scales}));
 """
         result = subprocess.run(["node", "-e", script, str(STATE)], capture_output=True, text=True, check=True)
         data = json.loads(result.stdout)
-        expected = [(1920,1080,900,520,True),(1280,720,900,520,False),
-                    (1080,720,900,520,False),(960,540,900,520,False),
+        expected = [(1920,1080,1040,552,True),(1280,720,1040,552,False),
+                    (1080,720,1040,552,False),(960,540,922,524,False),
                     (768,480,730,464,False),(640,360,602,344,False)]
         for (screen_width, screen_height, width, height, side_by_side), geometry in zip(expected, data["viewports"]):
             self.assertEqual((geometry["width"], geometry["height"], geometry["sideBySide"]),

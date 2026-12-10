@@ -158,57 +158,6 @@ send('stdout', {requestId: a.requestId, text: ack(a)});
 assert.equal(s.phase, 'applied'); assert.equal(s.applied, '/A');
 """)
 
-    def test_adaptive_palette_validation_and_native_fallback(self):
-        self.js(r"""
-const colors = Object.fromEntries(['background', 'surface_low', 'surface', 'surface_high',
-    'text_primary', 'text_secondary', 'accent', 'on_accent', 'outline', 'focus_ring', 'danger']
-    .map((role, i) => [role, '#' + (0x101010 + i).toString(16)]));
-const token = {schema_version: 1, mode: 'dark', colors,
-    materials: {panel: {opacity: 0.96}},
-    contrast: {satisfied: true},
-    source_palette_sha256: 'b'.repeat(64), wallpaper_sha256: 'c'.repeat(64)};
-const read = value => api.adaptivePalette(JSON.stringify(value), 'dark', 'b'.repeat(64));
-assert.equal(read(token).mPrimary, colors.accent);
-assert.equal(read(token).mOnSurface, colors.text_primary);
-assert.equal(read(token).panelOpacity, 0.96);
-assert.equal(api.adaptivePalette(JSON.stringify(token), 'dark', 'd'.repeat(64)), null);
-assert.equal(api.adaptivePalette(JSON.stringify(token), 'dark', null), null);
-for (const patch of [{schema_version: 2}, {mode: 'light'}, {mode: 'auto'},
-    {contrast: {satisfied: false}}, {contrast: {}}, {contrast: null},
-    {source_palette_sha256: 'bad'}, {colors: {...colors, danger: 'red'}},
-    {colors: {...colors, focus_ring: undefined}}, {materials: {}},
-    ...[-0.1, 1.1, '0.96', null].map(opacity => ({materials: {panel: {opacity}}}))])
-    assert.equal(read({...token, ...patch}), null);
-assert.equal(api.adaptivePalette('{bad', 'dark'), null);
-assert.equal(api.adaptivePalette('', 'dark'), null);
-""")
-
-    def test_palette_revision_accepts_real_digest_only_for_current_generation(self):
-        self.js(r"""
-const crypto = require('node:crypto');
-const digest = crypto.createHash('sha256').update('native palette bytes\n').digest('hex');
-const output = digest + '  /config space/matugen.json\0';
-assert.equal(api.paletteRevision(4, 4, output, 0, 0), digest);
-assert.equal(api.paletteRevision(5, 4, output, 0, 0), null);
-for (const [text, code, status] of [[output, 1, 0], [output, 0, 1], ['bad', 0, 0]])
-    assert.equal(api.paletteRevision(4, 4, text, code, status), null);
-""")
-
-    def test_hash_process_waits_for_old_stdout_before_reusing_generation(self):
-        qml = (CAROUSEL / 'shell.qml').read_text()
-        pump = re.search(r'    function pumpPaletteHash\(\) \{.*?\n    \}', qml, re.S).group()
-        self.js(pump + r"""
-let paletteHashWanted = true, paletteGeneration = 2;
-const paletteFile = {path: '/native palette Ảnh.json'};
-const paletteHash = {running: false, generation: 1, outputReady: false, resultCode: 0};
-pumpPaletteHash();
-assert.equal(paletteHash.generation, 1, 'exit alone must not reuse the collector');
-paletteHash.outputReady = true;
-pumpPaletteHash();
-assert.equal(paletteHash.generation, 2); assert.equal(paletteHash.running, true);
-assert.deepEqual(paletteHash.command, ['sha256sum', '--zero', '--', paletteFile.path]);
-""")
-
     def test_folder_and_thumbnail_urls_preserve_reserved_directory_characters(self):
         qml = (CAROUSEL / 'shell.qml').read_text()
         functions = '\n'.join(re.findall(
@@ -224,7 +173,7 @@ let applyState = s;
 let initialWallpaperLoaded = true, initialWallpaper = '', rebuildingModel = false;
 const FolderListModel = {Ready: 1};
 const folderModel = {status: FolderListModel.Ready, count: 1, get: (i, role) => ({fileName: 'picture.png',
-    filePath: home + '/Ảnh/Wallpaper/picture.png', fileUrl: 'file:///picture.png'})[role]};
+    filePath: home + '/Pictures/Wallpaper/picture.png', fileUrl: 'file:///picture.png'})[role]};
 const items = [];
 const displayModel = {get count() {return items.length;}, clear: () => {items.length = 0;},
     append: item => items.push(item), get: i => items[i]};
@@ -232,7 +181,7 @@ const carousel = {currentIndex: 0};
 const transition = event => {applyState = api.reduce(applyState, event);};
 const root = {localFileUrl};
 const decode = url => decodeURIComponent(new URL(url).pathname);
-""" + 'assert.equal(decode(' + folder_url + "), home + '/Ảnh/Wallpaper');\n" + r"""
+""" + 'assert.equal(decode(' + folder_url + "), home + '/Pictures/Wallpaper');\n" + r"""
 updateDisplayModel();
 assert.equal(decode(items[0].thumbUrl), cache + '/wallpaper-switcher-thumbs-v3/' + 'a'.repeat(32) + '.jpg');
 """)
@@ -299,7 +248,7 @@ class ThumbnailEnumerationTests(unittest.TestCase):
             with self.subTest(linked_root=linked_root), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp)
                 home = base / 'home'
-                wallpapers = home / 'Ảnh/Wallpaper'
+                wallpapers = home / 'Pictures/Wallpaper'
                 wallpapers.parent.mkdir(parents=True)
                 if linked_root:
                     library = base / 'library'
@@ -311,7 +260,8 @@ class ThumbnailEnumerationTests(unittest.TestCase):
                 image.write_bytes(b'P6\n1 1\n255\n' + bytes([69, 103, 137]))
                 (wallpapers / 'linked.png').symlink_to(image)
                 cache = base / 'cache'
-                env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(cache))
+                env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(cache),
+                           XDG_PICTURES_DIR=str(wallpapers.parent))
                 result = subprocess.run(['bash', str(CAROUSEL / 'generate-thumbs.sh'), '--notify'],
                                         env=env, capture_output=True, text=True, timeout=20)
                 key = hashlib.md5(b'linked.png').hexdigest()
@@ -375,8 +325,11 @@ sys.exit(int(os.environ['PREVIEW_STATUS']))
         self.assertEqual(config['config']['wallpaper'], {'set': False, 'command': ''})
         self.assertTrue(all(value.startswith(str(Path(record['config_path']).parent))
                             for value in record['xdg'].values()))
+        neutral = json.loads((ROOT / 'config/rice/theme/neutral.json').read_text())['dark']['neutral']
         self.assertEqual(json.loads(result.stdout), {'schema_version': 1, 'request_id': 'preview-42',
-                         'wallpaper': wallpaper, 'mode': 'dark', 'swatches': ['#123456'] * 5})
+                         'wallpaper': wallpaper, 'mode': 'dark',
+                         'swatches': [neutral[role] for role in
+                                      ('accent_focus', 'accent', 'surface_low', 'surface', 'text_primary')]})
 
     def test_failure_invalid_json_and_missing_roles_have_no_preview(self):
         bad_colors = json.dumps({'colors': {role: {'dark': {'color': 'red'}} for role in
@@ -556,56 +509,6 @@ ShellRoot {
                        WAYLAND_DISPLAY='', DISPLAY='')
             result = subprocess.run(['qs', '-p', str(base / 'shell.qml')], env=env,
                                     capture_output=True, text=True, timeout=15)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertNotIn('CAROUSEL_FAILURE', result.stdout + result.stderr)
-
-    @unittest.skipUnless(shutil.which('sha256sum'), 'sha256sum required for native revision check')
-    def test_offscreen_hash_process_rejects_obsolete_generation(self):
-        with tempfile.TemporaryDirectory(prefix='carousel-hash-') as temp:
-            base = Path(temp)
-            base.chmod(0o700)
-            native = base / 'native palette Ảnh.json'
-            native.write_bytes(b'{"native": "raw bytes, including whitespace"}\n')
-            expected = hashlib.sha256(native.read_bytes()).hexdigest()
-            source = '''
-import QtQuick
-import Quickshell
-import Quickshell.Io
-import "ApplyState.js" as ApplyState
-ShellRoot {
-    id: root
-    property bool gotOutput: false
-    property string output: ''
-    property int code: -1
-    property int status: -1
-    function check() {
-        if (!gotOutput || code < 0) return;
-        if (ApplyState.paletteRevision(2, 1, output, code, status) !== null)
-            console.error('CAROUSEL_FAILURE: obsolete hash accepted');
-        if (ApplyState.paletteRevision(2, 2, output, code, status) !== %s)
-            console.error('CAROUSEL_FAILURE: actual file digest mismatch');
-        Qt.callLater(Qt.quit);
-    }
-    Process {
-        command: ['sha256sum', '--zero', '--', %s]
-        running: true
-        stdout: StdioCollector {
-            onStreamFinished: { root.output = text; root.gotOutput = true; root.check(); }
-        }
-        onExited: (exitCode, exitStatus) => { root.code = exitCode; root.status = exitStatus; root.check(); }
-    }
-    Timer { interval: 3000; running: true; onTriggered: {
-        console.error('CAROUSEL_FAILURE: hash timeout'); Qt.quit();
-    } }
-}
-''' % (json.dumps(expected), json.dumps(str(native)))
-            (base / 'ApplyState.js').write_text((CAROUSEL / 'ApplyState.js').read_text())
-            (base / 'shell.qml').write_text(source)
-            env = dict(os.environ, QT_QPA_PLATFORM='offscreen', QT_QUICK_BACKEND='software',
-                       QT_QPA_PLATFORMTHEME='generic', QT_STYLE_OVERRIDE='Fusion',
-                       QML_DISABLE_DISK_CACHE='1', XDG_RUNTIME_DIR=temp, WAYLAND_DISPLAY='', DISPLAY='')
-            result = subprocess.run(['qs', '-p', str(base / 'shell.qml')], env=env,
-                                    capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertNotIn('CAROUSEL_FAILURE', result.stdout + result.stderr)
 

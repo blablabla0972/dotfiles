@@ -6,12 +6,14 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Bluetooth
-import "../theme"
+import "material"
 
 Item {
     id: root
     property bool settingsPage: false
     property bool compactMenu: false
+    property bool drawerOpen: true
+    readonly property bool discoveryVisible: drawerOpen && visible
 
     anchors.fill: settingsPage || compactMenu ? undefined : parent
     implicitWidth: 360
@@ -27,6 +29,21 @@ Item {
 
     signal closeRequested()
     signal requestSettings(string route)
+
+    function openConnectionDetails(key: string): void {
+        if (root.devices.some(device => device.key === key)) root.expandedDeviceKey = key;
+    }
+
+    function revealCompactRow(row: Item): void {
+        if (!compactMenu || !deviceList.visible || deviceList.height <= 0) return;
+        const top = row.mapToItem(deviceList.contentItem, 0, 0).y;
+        const bottom = top + row.height;
+        if (top < deviceList.contentY) {
+            deviceList.contentY = Math.max(0, top);
+        } else if (bottom > deviceList.contentY + deviceList.height) {
+            deviceList.contentY = Math.max(0, Math.min(top, bottom - deviceList.height));
+        }
+    }
 
     // The adapter override is a deterministic seam for isolated tests.
     property var adapterOverride: null
@@ -80,7 +97,9 @@ Item {
             root.isPowerPending = false;
             root.pendingPowerTarget = null;
         }
-        if (root.visible && root.isPowered) Qt.callLater(root.startScan);
+        if (root.discoveryVisible && root.isPowered) Qt.callLater(() => {
+            if (root.discoveryVisible) root.startScan();
+        });
     }
 
     onIsPoweredChanged: {
@@ -92,7 +111,7 @@ Item {
             } else if (root.isConnecting) {
                 root.finishDeviceAction("Bluetooth was turned off");
             }
-        } else if (root.visible && !root.isPowerPending && !root.isAdapterTransitioning) {
+        } else if (root.discoveryVisible && !root.isPowerPending && !root.isAdapterTransitioning) {
             root.startScan();
         }
     }
@@ -100,7 +119,7 @@ Item {
     onIsAdapterTransitioningChanged: {
         var wasPending = root.isPowerPending;
         root.observeAdapterPower();
-        if (!wasPending && !root.isAdapterTransitioning && root.isPowered && root.visible) {
+        if (!wasPending && !root.isAdapterTransitioning && root.isPowered && root.discoveryVisible) {
             root.startScan();
         }
     }
@@ -132,8 +151,8 @@ Item {
         root.observeForget();
     }
 
-    onVisibleChanged: {
-        if (root.visible) {
+    onDiscoveryVisibleChanged: {
+        if (root.discoveryVisible) {
             root.actionMessage = "";
             root.startScan();
         } else {
@@ -226,13 +245,11 @@ Item {
     }
 
     function compactStatusText(): string {
-        if (!root.btAdapter) return "Adapter unavailable";
-        if (root.isAdapterBlocked) return "Blocked";
+        if (!root.btAdapter) return qsTr("Adapter unavailable");
+        if (root.isAdapterBlocked) return qsTr("Blocked");
         if (root.isPowerPending || root.isAdapterTransitioning)
-            return root.powerTargetOn ? "Turning on…" : "Turning off…";
-        if (!root.isPowered) return "Off";
-        if (root.isScanning) return "Scanning…";
-        return String(root.deviceSections.connected.length) + " connected";
+            return root.powerTargetOn ? qsTr("Turning on…") : qsTr("Turning off…");
+        return "";
     }
 
     function compactEmptyStateVisible(): bool {
@@ -432,7 +449,7 @@ Item {
         root.isPowerPending = false;
         root.pendingPowerTarget = null;
         root.statusMessage = enabled ? "Bluetooth is on" : "Bluetooth is off";
-        if (enabled && root.visible) root.startScan();
+        if (enabled && root.discoveryVisible) root.startScan();
     }
 
     function observeDeviceAction(): void {
@@ -837,7 +854,7 @@ Item {
     }
 
     Component.onCompleted: {
-        if (root.visible) root.startScan();
+        if (root.discoveryVisible) root.startScan();
     }
 
     Component.onDestruction: {
@@ -870,7 +887,7 @@ Item {
         implicitHeight: showAsSwitch ? (root.compactMenu ? 22 : 24) : 34
         radius: root.settingsPage && !showAsSwitch ? 8 : height / 2
         color: showAsSwitch ? (root.compactMenu
-            ? (checked ? Tokens.menuSwitch : Tokens.menuSurface)
+            ? (checked ? Tokens.menuSwitch : Tokens.menuLine)
             : (checked ? Tokens.accent : Tokens.surface_high))
             : root.settingsPage && !danger ? (buttonHover.hovered ? Tokens.surface_high : Tokens.surface)
             : !actionButton.actionable
@@ -884,6 +901,7 @@ Item {
                         : (buttonHover.hovered ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.9) : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.58))
         border.color: actionButton.activeFocus
             ? Tokens.accent
+            : root.compactMenu && showAsSwitch ? "transparent"
             : actionButton.danger
                 ? Qt.rgba(Tokens.danger.r, Tokens.danger.g, Tokens.danger.b, 0.65)
                 : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.45)
@@ -926,12 +944,19 @@ Item {
             objectName: root.compactMenu ? "bluetoothPowerSwitchThumb" : ""
             width: root.compactMenu ? 16 : 18
             height: width
-            x: actionButton.checked ? parent.width - width - 3 : 3
+            id: switchThumb
+            readonly property real targetX: actionButton.checked ? parent.width - width - 3 : 3
+            x: targetX
             anchors.verticalCenter: parent.verticalCenter
             radius: width / 2
             color: actionButton.checked ? Tokens.on_accent
                 : root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary
-            Behavior on x { NumberAnimation { duration: root.compactMenu ? 160 : 0; easing.type: Easing.OutCubic } }
+            Behavior on x {
+                enabled: root.compactMenu && !Tokens.reduceMotion
+                onEnabledChanged: if (!enabled && animation?.running)
+                    switchThumb.x = Qt.binding(() => switchThumb.targetX)
+                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+            }
         }
 
         Text {
@@ -962,10 +987,10 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: root.settingsPage ? Math.max(68, radioControls.implicitHeight + 20)
-                : root.compactMenu ? Math.max(50, radioControls.implicitHeight + 12) : Math.max(0, radioControls.implicitHeight)
-            radius: root.compactMenu ? 11 : 10
-            color: root.compactMenu ? Qt.tint(Tokens.menuSurface, Qt.alpha(Tokens.menuAccent, 0.06))
-                : root.settingsPage ? Tokens.surface_low : "transparent"
+                : root.compactMenu ? Math.max(Tokens.rowHeight, radioControls.implicitHeight + 4)
+                : Math.max(0, radioControls.implicitHeight)
+            radius: 10
+            color: root.settingsPage ? Tokens.surface_low : "transparent"
             border.width: root.settingsPage ? 1 : 0
             border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.5)
 
@@ -976,32 +1001,16 @@ Item {
                 anchors.rightMargin: anchors.leftMargin
                 spacing: 8
 
-                Rectangle {
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
-                    visible: root.compactMenu
-                    radius: 9
-                    color: root.isPowered ? Tokens.menuSelected : Tokens.menuSurface
-                    Accessible.ignored: true
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: root.isPowered ? "󰂯" : "󰂲"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 17
-                        color: root.isPowered ? Tokens.menuAccent : Tokens.menuMuted
-                    }
-                }
-
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     spacing: 3
 
                     Text {
+                        Layout.fillWidth: root.compactMenu
                         visible: root.settingsPage || root.compactMenu
                         text: root.compactMenu ? qsTr("Bluetooth") : qsTr("Bluetooth radio")
-                        font.pixelSize: root.compactMenu ? 15 : 15
+                        font.pixelSize: 15
                         font.weight: Font.DemiBold
                         color: root.compactMenu ? Tokens.menuText : Tokens.text_primary
                     }
@@ -1027,8 +1036,8 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        visible: root.compactMenu
-                        text: root.compactStatusText()
+                        visible: root.compactMenu && text.length > 0
+                        text: root.compactMenu ? root.compactStatusText() : ""
                         font.pixelSize: 12
                         color: Tokens.menuMuted
                         elide: Text.ElideRight
@@ -1036,6 +1045,7 @@ Item {
                 }
 
                 ActionButton {
+                    Layout.fillWidth: false
                     text: root.isPowerPending
                         || root.isAdapterTransitioning
                         ? (root.powerTargetOn ? "Turning on" : "Turning off")
@@ -1102,18 +1112,16 @@ Item {
 
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: root.compactMenu ? 2 : 7
-                        visible: root.compactMenu ? root.deviceSections.connected.length > 0
-                            : !root.settingsPage && root.devices.length > 0
+                        spacing: 7
+                        visible: !root.compactMenu && !root.settingsPage && root.devices.length > 0
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: root.compactMenu ? 8 : 0
                             Text {
-                                text: root.compactMenu ? qsTr("Connected") : "CONNECTED"
-                                font.pixelSize: root.compactMenu ? 12 : 10
+                                text: "CONNECTED"
+                                font.pixelSize: 10
                                 font.weight: Font.DemiBold
-                                color: root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary
+                                color: Tokens.text_secondary
                             }
                             Item { Layout.fillWidth: true }
                             Text {
@@ -1125,7 +1133,7 @@ Item {
                         }
 
                         Repeater {
-                            model: root.settingsPage ? [] : root.deviceSections.connected
+                            model: root.settingsPage || root.compactMenu ? [] : root.deviceSections.connected
                             delegate: deviceCard
                         }
 
@@ -1148,7 +1156,9 @@ Item {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: root.compactMenu ? 2 : 7
-                        visible: root.compactMenu ? root.deviceSections.paired.length > 0 : root.devices.length > 0
+                        visible: root.compactMenu
+                            ? root.deviceSections.connected.length + root.deviceSections.paired.length > 0
+                            : root.devices.length > 0
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -1171,7 +1181,8 @@ Item {
                         }
 
                         Repeater {
-                            model: root.settingsPage ? root.deviceSections.connected.concat(root.deviceSections.paired)
+                            model: root.settingsPage || root.compactMenu
+                                ? root.deviceSections.connected.concat(root.deviceSections.paired)
                                 : root.deviceSections.paired
                             delegate: deviceCard
                         }
@@ -1314,9 +1325,8 @@ Item {
                 id: compactAction
                 required property string modelData
                 readonly property bool opensSettings: modelData === "settings"
-                readonly property string glyph: opensSettings ? "󰒓" : "󰍉"
                 Layout.fillWidth: true
-                implicitHeight: 33
+                implicitHeight: Tokens.rowHeight
                 leftPadding: 8
                 rightPadding: 8
                 hoverEnabled: true
@@ -1335,13 +1345,6 @@ Item {
 
                 contentItem: RowLayout {
                     spacing: 9
-                    Text {
-                        text: compactAction.glyph
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 13
-                        color: Tokens.menuMuted
-                        Accessible.ignored: true
-                    }
                     Text {
                         Layout.fillWidth: true
                         text: compactAction.text
@@ -1364,7 +1367,10 @@ Item {
                     color: compactAction.hovered && compactAction.enabled ? Tokens.menuHover : "transparent"
                     border.width: compactAction.visualFocus ? 2 : 0
                     border.color: Tokens.menuAccent
-                    Behavior on color { ColorAnimation { duration: 120 } }
+                    Behavior on color {
+                        enabled: !Tokens.reduceMotion
+                        ColorAnimation { duration: Tokens.fastMotion }
+                    }
                 }
             }
         }
@@ -1390,12 +1396,13 @@ Item {
             id: card
             required property var modelData
             property bool expanded: root.expandedDeviceKey === modelData.key
+            readonly property string connectionDetailsKey: modelData.key
             readonly property bool working: root.isConnecting && root.activeDeviceMac === modelData.mac
             readonly property bool canActivate: root.isPowered && !root.isConnecting && !root.isPowerPending
                 && !root.isForgetPending && !modelData.blocked
             readonly property string actionLabel: modelData.connected ? qsTr("Disconnect")
                 : modelData.paired ? qsTr("Connect") : qsTr("Pair")
-            implicitHeight: root.compactMenu ? cardContent.implicitHeight + 4
+            implicitHeight: root.compactMenu ? Math.max(Tokens.rowHeight, cardContent.implicitHeight + Tokens.spaceXs)
                 : cardContent.implicitHeight + (root.settingsPage ? 24 : 0)
             Layout.fillWidth: true
             objectName: "bluetoothDevice_" + modelData.mac.replace(/:/g, "_")
@@ -1404,10 +1411,11 @@ Item {
             Accessible.description: root.compactMenu && card.canActivate ? card.actionLabel : ""
             Accessible.onPressAction: card.activateCompact()
             activeFocusOnTab: true
+            onActiveFocusChanged: if (activeFocus) root.revealCompactRow(card)
             Keys.onPressed: (event) => {
                 if (root.compactMenu && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                         || event.key === Qt.Key_Space)) {
-                    card.activateCompact();
+                    if (!event.isAutoRepeat) card.activateCompact();
                     event.accepted = true;
                 }
             }
@@ -1425,13 +1433,16 @@ Item {
                 height: deviceHeader.height
                 cursorShape: Qt.PointingHandCursor
                 z: 1
-                onClicked: card.activateCompact()
+                onClicked: {
+                    card.forceActiveFocus();
+                    card.activateCompact();
+                }
             }
 
             Rectangle {
                 anchors.fill: parent
-                radius: root.compactMenu ? 8 : root.settingsPage ? 9 : 12
-                color: root.compactMenu ? (card.expanded || modelData.connected
+                radius: root.compactMenu ? Tokens.controlRadius : root.settingsPage ? 9 : 12
+                color: root.compactMenu ? (card.expanded
                     ? Tokens.menuSelected
                     : rowHover.hovered
                         ? Tokens.menuHover : "transparent")
@@ -1445,8 +1456,14 @@ Item {
                     ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.42)
                     : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.22)
                 border.width: root.compactMenu ? (card.activeFocus ? 2 : 0) : root.settingsPage || modelData.connected ? 1 : 0
-                Behavior on color { ColorAnimation { duration: 120 } }
-                Behavior on border.color { ColorAnimation { duration: 120 } }
+                Behavior on color {
+                    enabled: !Tokens.reduceMotion
+                    ColorAnimation { duration: Tokens.fastMotion }
+                }
+                Behavior on border.color {
+                    enabled: !Tokens.reduceMotion
+                    ColorAnimation { duration: Tokens.fastMotion }
+                }
             }
 
             HoverHandler { id: rowHover }
@@ -1523,8 +1540,9 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            visible: !root.compactMenu || modelData.blocked
-                            text: root.compactMenu ? qsTr("Blocked") : root.deviceStatus(modelData)
+                            visible: !root.compactMenu || modelData.blocked || modelData.connected
+                            text: root.compactMenu ? (modelData.blocked ? qsTr("Blocked") : qsTr("Connected"))
+                                : root.deviceStatus(modelData)
                             font.pixelSize: root.compactMenu ? 11 : root.settingsPage ? 12 : 10
                             color: modelData.connected ? Tokens.accent : Tokens.text_secondary
                             elide: Text.ElideRight
@@ -1542,7 +1560,7 @@ Item {
                         }
                         Text {
                             text: "󰁹"
-                            font.family: "JetBrainsMono Nerd Font"
+                            font.family: Tokens.iconFamily
                             font.pixelSize: 14
                             color: root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary
                             Accessible.ignored: true
@@ -1622,6 +1640,14 @@ Item {
                     }
 
                     ActionButton {
+                        visible: root.compactMenu
+                        text: qsTr("Settings…")
+                        accessibleLabel: qsTr("Open details for %1 in Settings").arg(modelData.name)
+                        actionable: !root.isConnecting && !root.isPowerPending && !root.isForgetPending
+                        onActivated: root.requestSettings("bluetooth#bluetooth#" + encodeURIComponent(modelData.key))
+                    }
+
+                    ActionButton {
                         visible: modelData.paired
                         text: "Forget"
                         accessibleLabel: "Forget " + modelData.name
@@ -1641,7 +1667,7 @@ Item {
         id: deviceDialog
         anchors.fill: parent
         visible: root.forgetDialogOpen || root.pairingPromptType.length > 0
-        color: Qt.rgba(0, 0, 0, 0.58)
+        color: Qt.alpha(Tokens.scrim, 0.58)
         z: 10
         Accessible.role: Accessible.Dialog
         Accessible.focusable: true

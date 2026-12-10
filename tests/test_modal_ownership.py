@@ -38,6 +38,9 @@ Item {
     property var launcherInstances: [launcher]
     property var powerMenuInstances: [power]
     property var switcherInstances: [switcherA, switcherB]
+    property var connectivityMenuInstances: [networkMenu]
+    QtObject { id: clipboard; property bool presented: false; function dismiss() { presented = false; } }
+    QtObject { id: networkMenu; property bool opened: false; function close() { opened = false; } }
     QtObject { id: fakeHyprland; property var focusedMonitor: screenA }
     QtObject { id: screenA; property string name: "A" }
     QtObject { id: screenB; property string name: "B" }
@@ -88,6 +91,7 @@ Item {
     }
     QtObject {
         id: launcher
+        property bool closing: false
         property var targetScreen: screenA
         property bool visible: false
         function dismiss() { visible = false; }
@@ -96,9 +100,16 @@ Item {
     QtObject {
         id: power
         property var targetScreen: screenB
+        property bool opened: false
         property bool visible: false
-        function dismissMenu() { visible = false; }
-        function toggle() { visible = !visible; }
+        function dismissMenu(immediate) {
+            opened = false;
+            if (immediate) visible = false;
+        }
+        function toggle() {
+            if (opened) dismissMenu(false);
+            else { opened = true; visible = true; }
+        }
     }
 ''' + "\n".join(functions) + '''
     Timer {
@@ -107,18 +118,30 @@ Item {
             left.dashboardExpanded = true;
             right.isPinned = true;
             launcher.visible = true;
+            clipboard.presented = true;
+            networkMenu.opened = true;
             root.togglePowerMenu(screenB);
-            if (left.dashboardExpanded || right.isPinned || launcher.visible || !power.visible)
+            if (left.dashboardExpanded || right.isPinned || launcher.visible || clipboard.presented || networkMenu.opened || !power.visible)
                 throw new Error("opening Power did not dismiss the other modal owners");
             if (!root.hasInteractiveModal()) throw new Error("Power was not recognized as modal");
             root.togglePowerMenu(screenB);
-            if (power.visible) throw new Error("same-target Power toggle did not close");
+            if (power.opened || !power.visible || root.hasInteractiveModal())
+                throw new Error("Power exit did not release logical ownership");
+            launcher.visible = true;
+            launcher.closing = true;
+            if (root.hasInteractiveModal()) throw new Error("Closing Launcher intercepted modal routing");
+            launcher.closing = false;
+            root.togglePowerMenu(screenB);
+            if (!power.opened || launcher.visible)
+                throw new Error("Power did not reopen or take ownership during exit");
+            root.togglePowerMenu(screenB);
             root.toggleDashboard("Home", screenA);
             root.toggleDashboard("System", screenA);
             if (!left.dashboardExpanded || left.dashboardCurrentTab !== "System")
                 throw new Error("Dashboard tab switch closed or lost the target");
             root.toggleDashboard("System", screenA);
             if (left.dashboardExpanded) throw new Error("same-tab Dashboard toggle did not close");
+            power.opened = true;
             power.visible = true;
             root.toggleLauncher(screenA);
             if (power.visible || !launcher.visible) throw new Error("Launcher did not take modal ownership");

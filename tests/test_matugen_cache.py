@@ -44,12 +44,16 @@ class MatugenCacheTest(unittest.TestCase):
             manager.start()
             self.addCleanup(manager.stop)
 
+    def write_rendered(self, argv, content):
+        settings = tomllib.loads(Path(argv[argv.index('--config') + 1]).read_text())
+        for i, name in enumerate(theme.MATUGEN_OUTPUTS):
+            path = Path(settings['templates'][f'output{i}']['output_path'])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content(name))
+
     def generate(self, argv):
         self.calls += 1
-        for name in theme.MATUGEN_OUTPUTS:
-            path = self.config / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(f'{name}: render {self.calls}\r\n'.encode())
+        self.write_rendered(argv, lambda name: f'{name}: render {self.calls}\r\n'.encode())
         return ''
 
     def render(self, mode='dark'):
@@ -134,8 +138,7 @@ class MatugenCacheTest(unittest.TestCase):
                     stamp = path.stat()
                     path.write_bytes(original + b'changed during rendering')
                     self.generate(argv)
-                    for name in theme.MATUGEN_OUTPUTS:
-                        (self.config / name).write_bytes(b'palette for ' + path.read_bytes())
+                    self.write_rendered(argv, lambda _: b'palette for ' + path.read_bytes())
                     path.write_bytes(original)
                     os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
@@ -175,10 +178,7 @@ class MatugenCacheTest(unittest.TestCase):
                     alias.symlink_to(targets[1], target_is_directory=kind == 'directory')
                     rendered_config = tomllib.loads(Path(argv[argv.index('--config') + 1]).read_text())
                     template = Path(next(iter(rendered_config['templates'].values()))['input_path'])
-                    for name in theme.MATUGEN_OUTPUTS:
-                        output = self.config / name
-                        output.parent.mkdir(parents=True, exist_ok=True)
-                        output.write_bytes(template.read_bytes())
+                    self.write_rendered(argv, lambda _: template.read_bytes())
                     alias.unlink()
                     alias.symlink_to(targets[0], target_is_directory=kind == 'directory')
 
@@ -200,12 +200,13 @@ class MatugenClientTemplatesTest(unittest.TestCase):
             shutil.copytree(ROOT / 'config/matugen', config / 'matugen')
             image = root / 'wallpaper.png'
             image.write_bytes(b'cache fixture; Matugen receives a hex source')
+            other = root / 'other.png'
+            other.write_bytes(b'cache fixture; another Matugen source')
 
             def run_matugen(argv):
-                config_arg = argv[argv.index('--config') + 1]
-                mode = argv[argv.index('--mode') + 1]
+                seed = '#4675ac' if argv[2] == str(image) else '#b0404d'
                 result = subprocess.run(
-                    ['matugen', 'color', 'hex', '#4675ac', '--config', config_arg, '--mode', mode, '--quiet'],
+                    ['matugen', 'color', 'hex', seed, *argv[3:]],
                     capture_output=True, text=True, check=True)
                 return result.stdout
 
@@ -234,6 +235,31 @@ class MatugenClientTemplatesTest(unittest.TestCase):
                 lighter = {name: (config / name).read_text() for name in results}
                 self.assertNotEqual(lighter['kitty/themes/rice.conf'],
                                     results['kitty/themes/rice.conf'])
+
+                for mode in ('dark', 'light'):
+                    with self.subTest(mode=mode):
+                        theme.render_matugen(image, config, mode)
+                        native = [config / name for name in (*results, 'micro/colorschemes/adaptive.micro')]
+                        files = [(path.read_bytes(), path.stat().st_mtime_ns) for path in native]
+                        before = json.loads(theme.stage_adaptive_theme(image, config, mode)[0])
+                        theme.render_matugen(other, config, mode)
+                        after = json.loads(theme.stage_adaptive_theme(other, config, mode)[0])
+                        changed = [(path.read_bytes(), path.stat().st_mtime_ns) for path in native]
+                        self.assertNotEqual([row[0] for row in changed], [row[0] for row in files])
+                        terminal = tomllib.loads((config / 'alacritty/themes/rice.toml').read_text())
+                        previous_terminal = tomllib.loads(files[list(native).index(config / 'alacritty/themes/rice.toml')][0].decode())
+                        self.assertNotEqual(terminal['colors']['normal']['cyan'], previous_terminal['colors']['normal']['cyan'])
+                        if mode == 'dark':
+                            self.assertEqual(terminal['colors']['primary'], previous_terminal['colors']['primary'])
+                            self.assertEqual(before['colors'].pop('accent_focus'), after['colors'].pop('accent_focus'))
+                        else:
+                            self.assertNotEqual(terminal['colors']['primary'], previous_terminal['colors']['primary'])
+                            self.assertNotEqual(before['colors'].pop('accent_focus'), after['colors'].pop('accent_focus'))
+                        theme.render_matugen(other, config, mode)
+                        self.assertEqual([(path.read_bytes(), path.stat().st_mtime_ns) for path in native], changed)
+                        self.assertTrue(after['contrast']['satisfied'])
+                        self.assertEqual(before['colors'], after['colors'])
+                        self.assertEqual(before['materials'], after['materials'])
 
     def test_client_outputs_are_snapshot_protected(self):
         with tempfile.TemporaryDirectory() as directory:

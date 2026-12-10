@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from test_qml_input import environment
+from qml_fixture import offline_material, copy_component
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / 'config/quickshell/rice-shell'
@@ -30,22 +31,62 @@ class DashboardMotionTests(unittest.TestCase):
             (base / name).mkdir()
         for name in ('IslandShape.qml', 'IslandState.js', 'IslandContentMotion.qml', 'IslandSpring.qml'):
             shutil.copy2(SHELL / 'island' / name, base / 'island' / name)
-        # Only hardware-backed bodies and palette loading are replaced.
-        for name in ('System', 'Config', 'NotificationCenter', 'AudioDrawer', 'WifiDrawer', 'BluetoothDrawer', 'HotspotDrawer'):
+        offline_material(base)
+        # Keep real shape, spring, material and banner animations. Adapt only the
+        # Wayland/window and filesystem boundaries to an offscreen Qt window.
+        shape_path = base / 'island/IslandShape.qml'
+        shape_path.write_text(shape_path.read_text().replace('import Quickshell\n', '').replace('property ShellScreen wallpaperScreen', 'property var wallpaperScreen'))
+        glass_path = base / 'theme/GlassSurface.qml'
+        copy_component(base, 'theme/GlassSurface.qml')
+        for shader in ('glass-rim.vert.qsb', 'glass-rim.frag.qsb'):
+            copy_component(base, 'theme/' + shader)
+        glass_path.write_text(glass_path.read_text().replace('import Quickshell\n', '').replace('property ShellScreen wallpaperScreen', 'property var wallpaperScreen').replace('Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")', '""'))
+        with (base / 'theme/qmldir').open('a') as stream:
+            stream.write('GlassSurface 1.0 GlassSurface.qml\n')
+        banners = (SHELL / 'island/NotificationBanners.qml').read_text()
+        banners = banners.replace('import Quickshell\n', '').replace('import Quickshell.Wayland\n', '')
+        banners = banners.replace('PanelWindow {', 'Item {', 1).replace('required property ShellScreen targetScreen', 'required property var targetScreen')
+        banners = re.sub(r'^    (screen:|color:|anchors.top:|margins.top:|exclusionMode:|WlrLayershell\.).*\n', '', banners, flags=re.M)
+        banners = re.sub(r'^    mask: Region \{.*?^    \}\n', '', banners, flags=re.M | re.S)
+        banners = re.sub(r'^    component BannerRegion: Region \{.*?^    \}\n', '', banners, flags=re.M | re.S)
+        banners = banners.replace('margins.top', '40').replace('Quickshell.iconPath(icon, true)', '""')
+        banners = banners.replace('    id: stack', '''    id: stack
+    width: implicitWidth
+    height: implicitHeight
+    // Position away from the simulated Island input surface.
+    x: parent.width - width
+    y: 40
+    readonly property var probeCard: cards[0] ?? null
+    readonly property int probeActiveCount: activeCards.length
+    readonly property int probeCardCount: cards.length
+''', 1)
+        banners = banners.replace('            id: card', '            id: card\n            readonly property bool probeTimerRunning: expiry.running\n            readonly property int probeTimeout: expiry.interval', 1)
+        (base / 'island/NotificationBanners.qml').write_text(banners)
+        # Hardware-backed page bodies are isolated; the Dashboard still uses its
+        # production layout, Loader, focus, drawer and motion implementations.
+        for name in ('System', 'Config', 'NotificationCenter', 'AudioDrawer', 'WifiDrawer', 'BluetoothDrawer', 'HotspotDrawer', 'DesktopControlDrawer', 'Power'):
             body = ('import QtQuick\nItem { property string currentPage: ""; signal requestSideDrawer(string type); '
-                    'signal closeRequested(); signal pageSelected(string page); function handleEscape() { return false; } '
+                    'signal closeRequested(); signal pageSelected(string page); signal requestSettings(string route); signal openRequested(int notificationId); function handleEscape() { return false; } property bool compactMenu: false; property bool nightLight: false; '
                     'property bool wifiLoaded: currentPage === "wifi" || currentPage === ""; '
                     'property bool bluetoothLoaded: currentPage === "bluetooth"; property bool drawerOpen: false; '
                     + ('TextInput { objectName: "wifiPassword"; text: "password" }'
                        if name == 'WifiDrawer' else '') + ' }\n')
             (base / f'dashboard/{name}.qml').write_text(body)
         connectivity = (SHELL / 'dashboard/ConnectivityCenter.qml').read_text()
-        connectivity = connectivity.replace(
-            'Accessible.name: qsTr("Close %1 menu").arg(root.pageTitle)',
-            'objectName: "connectivityClose"\n'
-            '                Accessible.name: qsTr("Close %1 menu").arg(root.pageTitle)')
+        connectivity = connectivity.replace('import Quickshell.Io\n', '')
+        connectivity = re.sub(r'^    Process \{.*?^    \}\n',
+                              '    QtObject { id: vpnReader; property bool running: false }\n',
+                              connectivity, flags=re.M | re.S)
+        for relative in ('dashboard/DrawerHeader.qml', 'dashboard/RoundedButton.qml'):
+            copy_component(base, relative)
+        header = base / 'dashboard/DrawerHeader.qml'
+        header.write_text(header.read_text().replace('id: closeButton', 'id: closeButton\n        objectName: "connectivityClose"', 1))
         (base / 'dashboard/ConnectivityCenter.qml').write_text(connectivity)
         shutil.copy2(SHELL / 'dashboard/Home.qml', base / 'dashboard/Home.qml')
+        home = base / 'dashboard/Home.qml'
+        home.write_text(home.read_text().replace('id: root', 'id: root\n    readonly property real probeContentHeight: homeViewport.contentHeight\n    readonly property bool probeInteractive: homeViewport.interactive', 1))
+        for name in ('SystemSummary', 'PowerSummary'):
+            (base / f'dashboard/{name}.qml').write_text('import QtQuick\nItem { implicitHeight: 142; signal detailsRequested() }\n')
         for name, width, height in (
                 ('ProfileCard', 200, 95), ('CalendarCard', 200, 210),
                 ('ClockCard', 280, 95), ('PlayerCard', 280, 220)):
@@ -54,15 +95,10 @@ class DashboardMotionTests(unittest.TestCase):
         (base / 'dashboard/QuickSettings.qml').write_text(
             'import QtQuick\nRectangle { implicitWidth: 220; implicitHeight: 310; '
             'signal requestSideDrawer(string type) }\n')
-        (base / 'theme/qmldir').write_text('singleton Tokens 1.0 Tokens.qml\n')
-        colors = ('surface', 'surface_high', 'outline', 'accent', 'on_accent',
-                  'text_primary', 'text_secondary', 'danger')
-        (base / 'theme/Tokens.qml').write_text('pragma Singleton\nimport QtQuick\n'
-            'QtObject { property real panelOpacity: 0.92; property string mode: "dark"\n' + ''.join(
-                f'property color {name}: "#8899aa"\n' for name in colors) + '}\n')
         # Test the real shared Island geometry and Dashboard content in one Qt window.
         (base / 'services/qmldir').write_text(
-            'singleton Media 1.0 Media.qml\nsingleton Audio 1.0 Audio.qml\n')
+            'singleton Media 1.0 Media.qml\nsingleton Audio 1.0 Audio.qml\nsingleton DesktopControls 1.0 DesktopControls.qml\n')
+        (base / 'services/DesktopControls.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject { signal notificationActivationRequested(int notificationId); function requestNotificationAction(notificationId, actionId) {} }\n')
         (base / 'services/Media.qml').write_text('''pragma Singleton
 import QtQuick
 QtObject {
@@ -84,12 +120,14 @@ QtObject {
         property bool positionSupported: true
         property real position: 0
         property real length: 0
+        signal trackChanged()
         property int tickCount: 0
         onPositionChanged: tickCount += 1
     }
     property string trackTitle: ""
     property string trackArtist: ""
     property string trackArtUrl: ""
+    property string trackAlbum: ""
     property bool canToggle: false
     property bool canPrev: false
     property bool canNext: false
@@ -128,8 +166,8 @@ QtObject {
     property bool dashboardActiveFocus: dashboardWindow.activeFocus
     property real contentWidth: cardContent.width
     property real contentHeight: cardContent.height
-    property real contentY: cardContent.y
-    property real contentOpacity: cardContent.opacity
+    property real contentY: bodyTranslation.y
+    property real contentOpacity: tabStage.opacity
     property real contentScale: cardContent.scale
     property bool viewportClips: cardContent.parent.clip
     property real drawerWidth: sideDrawerContainer.width
@@ -140,30 +178,39 @@ QtObject {
     property bool homeLoaded: homeLoader.item !== null
     property real homeContentHeight: homeLoader.item ? homeLoader.item.implicitHeight : 0
     property int homeLayoutColumns: homeLoader.item ? homeLoader.item.layoutColumns : 0
-    property real tabContentHeight: tabScroll.contentHeight
+    property real tabContentHeight: homeLoader.item ? homeLoader.item.probeContentHeight : tabScroll.contentHeight
     property real tabViewportHeight: tabScroll.height
     property real tabContentWidth: tabScroll.contentWidth
-    property bool tabScrollInteractive: tabScroll.interactive
+    property bool tabScrollInteractive: homeLoader.item ? homeLoader.item.probeInteractive : tabScroll.interactive
+    property var probeTabProgressSamples: []
+    onTabEntranceProgressChanged: probeTabProgressSamples = probeTabProgressSamples.concat([tabEntranceProgress])
     property real tabOpacity: tabStage.opacity
-    property real tabOffset: dashboardWindow.tabEntranceOffset
+    property real tabOffset: bodyTranslation.y
     property bool tabInputEnabled: tabStage.enabled
     property bool drawerHitTest: dashboardWindow.containsDrawer(
         sideDrawerContainer.x + 5, sideDrawerContainer.y + 50)
 '''
         dashboard_source = dashboard_source.replace('id: dashboardWindow',
             'id: dashboardWindow\n' + dashboard_observations, 1)
+        dashboard_source = dashboard_source.replace('transform: Translate {\n                            y: -14', 'transform: Translate {\n                            id: bodyTranslation\n                            y: -14', 1)
         (base / 'dashboard/Dashboard.qml').write_text(dashboard_source)
         source = (SHELL / 'island/Island.qml').read_text()
         source = source.replace('import Quickshell\n', 'import QtQuick.Window\n')
         source = source.replace('import Quickshell.Wayland\n', '')
         source = source.replace('import Quickshell.Services.Mpris\n', '')
+        # Keep the Qt harness focused on the content window.
+        source = re.sub(r'^    PanelWindow \{\n.*?^    \}\n', '', source, flags=re.M | re.S)
         source = source.replace('PanelWindow {', 'Window {', 1)
         source = re.sub(r'^    (?:required property ShellScreen targetScreen|'
-                        r'screen: targetScreen|implicitHeight:.*|exclusionMode:.*|WlrLayershell\..*)'
+                        r'screen: targetScreen|implicit(?:Width|Height):.*|anchors\.(?:top|left):.*|margins\.left:.*|'
+                        r'exclusionMode:.*|WlrLayershell\..*)'
                         r'(?:\n        : .*?)?\n',
                         '', source, flags=re.M)
         source = re.sub(r'    anchors \{.*?\n    \}\n', '', source, count=1, flags=re.S)
         source = re.sub(r'    mask: Region \{.*?\n    \}\n', '', source, count=1, flags=re.S)
+        source = source.replace('id: progressBarTrack', 'id: progressBarTrack\n                                objectName: "mediaSeekTimeline"', 1) if 'objectName: "mediaSeekTimeline"' not in source else source
+        source = source.replace('id: playerControls', 'id: playerControls\n                        readonly property Item probeTimeline: progressBarTrack', 1)
+        source = source.replace('id: progressBarTrack', 'id: progressBarTrack\n                                readonly property real probeSeekValue: valueAt(position)', 1)
         observations = '''
     width: 1920; height: 1080
     property var targetScreen: QtObject {
@@ -178,8 +225,11 @@ QtObject {
     property real panelWidth: islandShape.pillWidth
     property real panelHeight: islandShape.pillHeight
     property real panelY: islandContainer.y
-    property real layerHeightBudget: islandWindow.requestedLayerHeight
+    property real layerHeightBudget: islandWindow.retainedLayerHeight
     property bool shapeAnimating: islandShape.morphing
+    property bool contracting: islandShape.contracting
+    property real globalCenter: layerLeftMargin + islandContainer.x + islandContainer.width / 2
+    property bool mediaControlsReady: expandedMediaContent.status === Loader.Ready
     property real drawerProgressValue: dashboard.drawerProgress
     property bool drawerAnimating: dashboard.drawerProgress !== (dashboard.sideDrawerOpen ? 1 : 0)
     property bool viewportClips: dashboard.viewportClips
@@ -201,6 +251,8 @@ QtObject {
     property real tabContentWidth: dashboard.tabContentWidth
     property bool tabScrollInteractive: dashboard.tabScrollInteractive
     property real tabOpacity: dashboard.tabOpacity
+    readonly property string tabProgressTrace: JSON.stringify(dashboard.probeTabProgressSamples)
+    function resetTabProgressTrace() { dashboard.probeTabProgressSamples = []; }
     property real tabOffset: dashboard.tabOffset
     property bool tabInputEnabled: dashboard.tabInputEnabled
     property bool drawerHitTest: dashboard.drawerHitTest
@@ -217,21 +269,95 @@ QtObject {
     property bool pinned: isPinned
     property bool hoverActive: hoverPreview
     property bool hoverPointer: hoverHandler.hovered
-    property bool alertTimerRunning: dismissTimer.running
-    property int alertTimeout: dismissTimer.interval
+    readonly property bool hoverDwellRunning: hoverDwell.running
+    readonly property bool hoverGraceRunning: hoverGrace.running
+    readonly property int hoverDwellInterval: hoverDwell.interval
+    readonly property int hoverGraceInterval: hoverGrace.interval
+    property real probeDwellStart: 0
+    property real probeGraceStart: 0
+    property real probeDwellElapsed: 0
+    property real probeGraceElapsed: 0
+    property int probeDwellArm: 0
+    property int probeDwellFiredArm: 0
+    property int probeDwellFires: 0
+    property int probeGraceArm: 0
+    property int probeGraceFiredArm: 0
+    property int probeGraceFires: 0
+    Connections {
+        target: hoverDwell
+        function onRunningChanged() {
+            if (!hoverDwell.running) return;
+            islandWindow.probeDwellStart = Date.now();
+            islandWindow.probeDwellArm++;
+        }
+        function onTriggered() {
+            islandWindow.probeDwellFiredArm = islandWindow.probeDwellArm;
+            islandWindow.probeDwellFires++;
+        }
+    }
+    Connections {
+        target: hoverGrace
+        function onRunningChanged() {
+            if (!hoverGrace.running) return;
+            islandWindow.probeGraceStart = Date.now();
+            islandWindow.probeGraceArm++;
+        }
+        function onTriggered() {
+            islandWindow.probeGraceFiredArm = islandWindow.probeGraceArm;
+            islandWindow.probeGraceFires++;
+        }
+    }
+    Connections {
+        target: islandWindow
+        function onHoverPreviewChanged() {
+            if (islandWindow.hoverPreview)
+                islandWindow.probeDwellElapsed = Date.now() - islandWindow.probeDwellStart;
+            else
+                islandWindow.probeGraceElapsed = Date.now() - islandWindow.probeGraceStart;
+        }
+    }
+    property bool alertTimerRunning: dismissTimer.running || inlineOsdTimer.running
+        || (notificationBanners.probeCard?.probeTimerRunning ?? false)
+    property int alertTimeout: notificationBanners.latest ? notificationBanners.probeCard.probeTimeout
+        : inlineOsdTimer.running ? inlineOsdTimer.interval : dismissTimer.interval
+    property string notificationText: notificationBanners.probeCard?.notice.summary ?? ""
+    property real notificationOpacity: notificationBanners.probeCard?.opacity ?? 0
+    property real notificationY: notificationBanners.probeCard?.visualY ?? 0
+    property bool notificationEnabled: !!notificationBanners.probeCard && notificationBanners.probeCard.enabled
+    property bool notificationTimerRunning: notificationBanners.probeCard?.probeTimerRunning ?? false
+    property real olderNotificationOffset: notificationBanners.cards[1]?.offset ?? 0
+    property int notificationCount: notificationBanners.probeActiveCount
+    property int retainedNotificationCount: notificationBanners.probeCardCount
+    property int notificationActionsCount: notificationBanners.probeCard?.notice.actions.length ?? 0
+    property real notificationCardHeight: notificationBanners.probeCard?.height ?? 0
+    property bool inlineOsdActive: inlineOsdTimer.running
+    property real drawerOffsetValue: dashboard.drawerOffset
     property int positionTickCount: Media.activePlayer.tickCount
     property real expandedTargetWidth: IslandState.targetDimensions(IslandState.State.EXPANDED).width
     property real expandedTargetHeight: IslandState.targetDimensions(IslandState.State.EXPANDED).height
     property real expandedContentWidth: expandedMediaContent.width
-    property real expandedArtworkWidth: expandedArtwork.width
-    property real expandedArtworkHeight: expandedArtwork.height
-    property real expandedArtworkX: expandedArtwork.mapToItem(expandedMediaContent, 0, 0).x
-    property real expandedArtworkRight: expandedArtwork.mapToItem(
-        expandedMediaContent, expandedArtwork.width, 0).x
-    property real expandedDetailsX: expandedMediaDetails.x
-    property real expandedDetailsWidth: expandedMediaDetails.width
-    property real expandedTimelineLocalX: progressBarTrack.x
-    property real expandedTimelineX: expandedMediaDetails.x + progressBarTrack.x
+    property real expandedArtworkWidth: mediaIdentity.artSize
+    property real expandedArtworkHeight: mediaIdentity.artSize
+    property real expandedArtworkX: 0
+    property real expandedArtworkRight: 0
+    property real expandedArtworkBottom: 0
+    property real expandedDetailsX: 0
+    property real expandedDetailsWidth: 0
+    property real expandedTimelineLocalX: 0
+    property real expandedTimelineX: 0
+    property real expandedTimelineY: 0
+    readonly property real seekPreviewValue: expandedPlayer?.probeTimeline.probeSeekValue ?? 0
+    function refreshProbeGeometry() {
+        expandedArtworkX = artwork.mapToItem(islandContainer, 0, 0).x;
+        expandedArtworkRight = artwork.mapToItem(islandContainer, artwork.width, 0).x;
+        expandedArtworkBottom = artwork.mapToItem(islandContainer, 0, artwork.height).y;
+        expandedDetailsX = trackMetadata.mapToItem(islandContainer, 0, 0).x;
+        expandedDetailsWidth = trackMetadata.width;
+        const timeline = expandedPlayer?.probeTimeline;
+        expandedTimelineLocalX = timeline?.x ?? 0;
+        expandedTimelineX = timeline?.mapToItem(islandContainer, 0, 0).x ?? 0;
+        expandedTimelineY = timeline?.mapToItem(islandContainer, 0, 0).y ?? 0;
+    }
     property real mediaPosition: Media.position
     property int mediaSeekCalls: Media.seekCalls
     property int mediaPreviousCalls: Media.previousCalls
@@ -241,13 +367,14 @@ QtObject {
     property string osdType: osdKind
     function toggle(tab) { toggleDashboard(tab); }
     function dismiss() { dismissDashboard(); }
-    function notify(summary) { triggerNotification(summary, "Body", "Test", ""); }
+    function notify(summary) { triggerNotification(summary, "Body", "Test", "", 1, []); }
     function notifyWithActions(summary) {
-        triggerNotification(summary, "Body", "Test", "", 1, [{text: "Open", id: "open"}]);
+        triggerNotification(summary, "Body", "Test", "", 2, [{text: "Open", id: "open"}]);
     }
     function notifyWithInvalidActions(summary) {
-        triggerNotification(summary, "Body", "Test", "", 1, "[sai]");
+        triggerNotification(summary, "Body", "Test", "", 2, "[sai]");
     }
+    function retireFixtureNotification() { retireNotification(2); }
     function osd() { triggerOsd("vol", 0.5); }
     function osdVolume125() { triggerOsd("vol", 1.25); }
     function osdVolume150() { triggerOsd("vol", 1.5); }
@@ -302,7 +429,9 @@ QtObject {
     }
     function clearAlert() {
         dismissTimer.stop();
-        activeAlert = null;
+        osdAlert = null;
+        inlineOsdTimer.stop();
+        notificationBanners.dismissAll();
     }
 '''
         source = source.replace('id: islandWindow', 'id: islandWindow\n' + observations, 1)
@@ -334,6 +463,7 @@ int main(int argc, char **argv) {
     auto w = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     QJsonObject results;
     auto snapshot = [&](const char *name) {
+        QMetaObject::invokeMethod(w, "refreshProbeGeometry");
         QJsonObject row;
         for (auto key : {"contentWidth", "contentHeight", "contentY", "contentOpacity", "contentScale",
                          "panelWidth", "panelHeight", "panelY", "layerHeightBudget", "drawerWidth", "drawerOpacity", "drawerX", "morphX", "drawerProgressValue",
@@ -342,34 +472,41 @@ int main(int argc, char **argv) {
                          "expandedTargetWidth", "expandedTargetHeight", "expandedContentWidth",
                          "expandedArtworkWidth", "expandedArtworkHeight", "expandedArtworkX",
                          "expandedArtworkRight", "expandedDetailsX", "expandedDetailsWidth",
-                         "expandedTimelineLocalX", "expandedTimelineX", "mediaPosition",
-                         "tabViewportHeight", "tabContentWidth"})
+                         "expandedTimelineLocalX", "expandedTimelineX", "expandedTimelineY", "expandedArtworkBottom", "seekPreviewValue", "mediaPosition", "globalCenter", "notificationY", "notificationCardHeight", "drawerOffsetValue",
+                         "tabViewportHeight", "tabContentWidth", "probeDwellElapsed", "probeGraceElapsed",
+                         "hoverDwellInterval", "hoverGraceInterval"})
             row[key] = w->property(key).toDouble();
         for (auto key : {"dashboardVisible", "expanded", "viewportClips", "sideDrawerOpen",
                          "dashboardActiveFocus", "scrimInteractive", "pinned", "hoverActive", "hoverPointer",
                          "wifiLoaded", "bluetoothLoaded", "homeLoaded",
                          "alertTimerRunning", "tabInputEnabled", "drawerHitTest", "drawerOverlay",
-                         "tabScrollInteractive", "drawerVisible", "contracting", "shapeAnimating", "drawerAnimating"})
+                         "tabScrollInteractive", "drawerVisible", "contracting", "shapeAnimating", "drawerAnimating", "inlineOsdActive",
+                         "hoverDwellRunning", "hoverGraceRunning"})
             row[key] = w->property(key).toBool();
-        for (auto key : {"alertType", "alertSummary", "mode", "tabName"})
+        for (auto key : {"alertType", "alertSummary", "mode", "tabName", "tabProgressTrace"})
             row[key] = w->property(key).toString();
+        for (auto key : {"probeDwellArm", "probeDwellFiredArm", "probeDwellFires",
+                         "probeGraceArm", "probeGraceFiredArm", "probeGraceFires"})
+            row[key] = w->property(key).toInt();
         row["alertTimeout"] = w->property("alertTimeout").toInt();
         row["positionTickCount"] = w->property("positionTickCount").toInt();
         row["osdValue"] = w->property("osdValue").toDouble();
         row["osdFillValue"] = w->property("osdFillValue").toDouble();
         row["osdType"] = w->property("osdType").toString();
-        auto compactMedia = w->findChild<QQuickItem *>("compactMediaContent");
+        auto compactMedia = w->findChild<QQuickItem *>("islandMediaIdentity");
         row["compactMediaOpacity"] = compactMedia ? compactMedia->opacity() : -1;
         auto osdReadout = w->findChild<QQuickItem *>("feedbackOsdReadout");
         row["osdReadout"] = osdReadout ? osdReadout->property("text").toString() : QString();
         auto osdRing = w->findChild<QQuickItem *>("feedbackOsdRing");
-        row["osdRingProgress"] = osdRing ? osdRing->property("progress").toDouble() : -1;
-        auto notification = w->findChild<QQuickItem *>("notificationIslandSummary");
-        auto notificationCard = notification ? notification->parentItem()->parentItem() : nullptr;
-        row["notificationText"] = notification ? notification->property("text").toString() : QString();
-        row["notificationOpacity"] = notificationCard ? notificationCard->opacity() : -1;
-        row["notificationScale"] = notificationCard ? notificationCard->scale() : -1;
-        row["notificationEnabled"] = notificationCard && notificationCard->isEnabled();
+        row["osdRingProgress"] = osdRing ? osdRing->property("displayedProgress").toDouble() : -1;
+        row["notificationText"] = w->property("notificationText").toString();
+        row["notificationOpacity"] = w->property("notificationOpacity").toDouble();
+        row["notificationEnabled"] = w->property("notificationEnabled").toBool();
+        row["notificationTimerRunning"] = w->property("notificationTimerRunning").toBool();
+        row["olderNotificationOffset"] = w->property("olderNotificationOffset").toDouble();
+        row["notificationCount"] = w->property("notificationCount").toInt();
+        row["retainedNotificationCount"] = w->property("retainedNotificationCount").toInt();
+        row["notificationActionsCount"] = w->property("notificationActionsCount").toInt();
         row["mediaSeekCalls"] = w->property("mediaSeekCalls").toInt();
         row["mediaPreviousCalls"] = w->property("mediaPreviousCalls").toInt();
         row["mediaNextCalls"] = w->property("mediaNextCalls").toInt();
@@ -406,7 +543,8 @@ int main(int argc, char **argv) {
                 return !w->property("shapeAnimating").toBool()
                     && !w->property("drawerAnimating").toBool()
                     && !w->property("dashboardClosing").toBool()
-                    && w->property("panelY").toDouble() == w->property("targetTopGap").toDouble();
+                    && w->property("panelY").toDouble() == w->property("targetTopGap").toDouble()
+                    && (!w->property("expanded").toBool() || w->property("contentOpacity").toDouble() >= 0.999);
             }, 1600)) {
             fprintf(stderr, "Spring did not settle: y=%g targetY=%g height=%g shape=%d drawer=%d\n",
                 w->property("panelY").toDouble(), w->property("targetTopGap").toDouble(),
@@ -415,6 +553,8 @@ int main(int argc, char **argv) {
             qFatal("Island or drawer spring did not settle");
         }
     };
+    auto capsulePoint = [&]() { return QPoint(qRound(w->property("capsuleCenterX").toDouble()), 16); };
+    QTest::qWait(100);
     if (!toggle()) return 3;
     QTest::qWait(45); snapshot("opening45");
     QTest::qWait(55); snapshot("opening100");
@@ -476,8 +616,14 @@ int main(int argc, char **argv) {
     }
     results["narrowOpenPeakBottom"] = QJsonObject{{"bottom", peakBottom}};
     w->setWidth(1920); w->setHeight(1080); settle();
+    QMetaObject::invokeMethod(w, "resetTabProgressTrace");
     QMetaObject::invokeMethod(w, "toggle", Q_ARG(QVariant, QVariant("System")));
-    QTest::qWait(30); snapshot("systemTabEntering");
+    // Observe the actual transition instead of assuming a particular frame at 30ms.
+    if (!QTest::qWaitFor([&] {
+            const auto opacity = w->property("tabOpacity").toDouble();
+            return opacity > 0 && opacity < 1;
+        }, 500)) qFatal("Tab never entered a partially visible state");
+    snapshot("systemTabEntering");
     QTest::qWaitFor([&] { return !w->property("drawerVisible").toBool()
         && w->property("tabOpacity").toDouble() >= 1; }, 1000); snapshot("systemTabSettled");
     QMetaObject::invokeMethod(w, "toggleSideDrawer", Q_ARG(QString, QString("unknown")));
@@ -527,10 +673,14 @@ int main(int argc, char **argv) {
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Before dashboard")));
     snapshot("notificationReplacesOsd");
     QMetaObject::invokeMethod(w, "osdMicMuted"); snapshot("notificationWinsOverOsd");
-    settle(); snapshot("notificationBeforeDismiss");
+    QTest::qWait(260); settle(); snapshot("notificationBeforeDismiss");
     QMetaObject::invokeMethod(w, "clearAlert"); snapshot("notificationDismissStart");
-    QTest::qWait(35); snapshot("notificationExiting");
-    settle(); snapshot("notificationDismissed");
+    if (!QTest::qWaitFor([&] {
+            auto opacity = w->property("notificationOpacity").toDouble();
+            return opacity > 0 && opacity < results["notificationDismissStart"].toObject()["notificationOpacity"].toDouble();
+        }, 500)) qFatal("Notification never entered a partial fade");
+    snapshot("notificationExiting");
+    QTest::qWait(180); settle(); snapshot("notificationDismissed");
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Before dashboard")));
     toggle(); snapshot("dashboardClearsAlert");
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("During dashboard")));
@@ -546,19 +696,30 @@ int main(int argc, char **argv) {
     QMetaObject::invokeMethod(w, "unpin"); snapshot("unpinnedRestoresMedia");
     settle();
     QTest::mouseMove(w, QPoint(100, 500));
-    QTest::mouseMove(w, QPoint(960, 16));
-    QTest::qWait(70); snapshot("hoverBeforeDwell");
-    QTest::qWait(170); snapshot("hoverAfterDwell");
+    QTest::mouseMove(w, capsulePoint());
+    if (!QTest::qWaitFor([&] { return w->property("hoverDwellRunning").toBool(); }, 500))
+        qFatal("Hover entry did not arm dwell");
+    snapshot("hoverBeforeDwell");
+    if (!QTest::qWaitFor([&] { return w->property("hoverActive").toBool(); }, 500))
+        qFatal("Hover dwell did not expand media");
+    snapshot("hoverAfterDwell");
     QTest::mouseMove(w, QPoint(100, 500));
-    QTest::qWait(100); snapshot("hoverDuringGrace");
-    QTest::mouseMove(w, QPoint(960, 16));
-    QTest::qWait(40); snapshot("hoverReentered");
+    if (!QTest::qWaitFor([&] { return w->property("hoverGraceRunning").toBool(); }, 500))
+        qFatal("Hover exit did not arm grace");
+    snapshot("hoverDuringGrace");
+    QTest::mouseMove(w, capsulePoint());
+    if (!QTest::qWaitFor([&] { return w->property("hoverPointer").toBool()
+            && !w->property("hoverGraceRunning").toBool(); }, 500)) qFatal("Reentry did not cancel grace");
+    QTest::qWait(w->property("hoverGraceInterval").toInt() + 60);
+    snapshot("hoverReentered");
     QTest::mouseMove(w, QPoint(100, 500));
-    QTest::qWait(270); snapshot("hoverAfterGrace");
-    QTest::mouseMove(w, QPoint(960, 16));
+    if (!QTest::qWaitFor([&] { return !w->property("hoverActive").toBool(); }, 600))
+        qFatal("Hover grace never expired");
+    snapshot("hoverAfterGrace");
+    QTest::mouseMove(w, capsulePoint());
     QTest::qWait(200); settle();
     snapshot("hoverSettledBeforePin");
-    auto pinButton = w->findChild<QQuickItem*>("mediaPinButton");
+    auto pinButton = w->findChild<QQuickItem*>("islandMediaTrack");
     if (!pinButton) return 6;
     auto pinCenter = pinButton->mapToScene(QPointF(pinButton->width() / 2, pinButton->height() / 2));
     QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, pinCenter.toPoint());
@@ -567,13 +728,13 @@ int main(int argc, char **argv) {
     QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, QPoint(100, 500));
     QTest::qWait(300); snapshot("hoverDismissedInPlace");
     QTest::qWait(1130); snapshot("unpinnedMediaNoTicks");
-    QTest::mouseMove(w, QPoint(960, 16));
+    QTest::mouseMove(w, capsulePoint());
     QTest::qWait(240); snapshot("hoverReopenedAfterExit");
     QMetaObject::invokeMethod(w, "pin");
     QMetaObject::invokeMethod(w, "unpin");
     QTest::qWait(310); snapshot("hoverDismissedUnderPointer");
     QTest::mouseMove(w, QPoint(100, 500));
-    QTest::mouseMove(w, QPoint(960, 16));
+    QTest::mouseMove(w, capsulePoint());
     QTest::qWait(240); snapshot("hoverRearmedAfterExplicitDismiss");
     QTest::mouseMove(w, QPoint(100, 500));
     QTest::qWait(300);
@@ -584,13 +745,39 @@ int main(int argc, char **argv) {
     QTest::qWait(3300); snapshot("notificationBeforeExpiry");
     QTest::qWait(1000); snapshot("notificationAfterExpiry");
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Notification 88")));
-    settle(); snapshot("notification88");
+    QTest::qWait(260); settle(); snapshot("notification88");
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Superseded")));
     QMetaObject::invokeMethod(w, "notifyWithActions", Q_ARG(QVariant, QVariant("Notification 120")));
     snapshot("notificationReplacementStart");
-    settle(); snapshot("notification120");
+    QTest::qWait(300); settle(); snapshot("notification120");
+    QMetaObject::invokeMethod(w, "clearAlert");
+    if (!QTest::qWaitFor([&] { return w->property("retainedNotificationCount").toInt() == 0; }, 500))
+        qFatal("Previous notifications failed to retire");
+    QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Motion preference old")));
+    QMetaObject::invokeMethod(w, "notifyWithActions", Q_ARG(QVariant, QVariant("Motion preference new")));
+    if (!QTest::qWaitFor([&] {
+        const auto opacity = w->property("notificationOpacity").toDouble();
+        const auto olderOffset = w->property("olderNotificationOffset").toDouble();
+        return opacity > 0 && opacity < 1 && olderOffset > 0 && olderOffset < 112;
+    }, 500)) qFatal("Notification burst had no active entrance and reflow");
+    w->setProperty("reduceMotion", true);
+    snapshot("notificationMotionReduced");
+    w->setProperty("reduceMotion", false);
+    QMetaObject::invokeMethod(w, "clearAlert");
+    if (!QTest::qWaitFor([&] {
+        const auto opacity = w->property("notificationOpacity").toDouble();
+        return opacity > 0 && opacity < 1;
+    }, 500)) qFatal("Notification burst had no active exit");
+    w->setProperty("reduceMotion", true);
+    snapshot("notificationExitReduced");
+    w->setProperty("reduceMotion", false);
+    QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Notification 88")));
+    QMetaObject::invokeMethod(w, "notifyWithActions", Q_ARG(QVariant, QVariant("Notification 120")));
+    settle();
     QMetaObject::invokeMethod(w, "notifyWithInvalidActions", Q_ARG(QVariant, QVariant("Invalid actions")));
     settle(); snapshot("notificationInvalidActions");
+    QMetaObject::invokeMethod(w, "retireFixtureNotification");
+    QTest::qWait(180);
     QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Notification 88 again")));
     settle(); snapshot("notification88Again");
     QMetaObject::invokeMethod(w, "clearAlert"); settle();
@@ -598,26 +785,33 @@ int main(int argc, char **argv) {
     QTest::qWait(2500); snapshot("osdAfterExpiry");
     QTest::mouseMove(w, QPoint(100, 500));
     QMetaObject::invokeMethod(w, "osd");
-    QTest::mouseMove(w, QPoint(960, 16));
+    QTest::mouseMove(w, capsulePoint());
     QTest::qWait(250); snapshot("hoverDuringAlert");
-    QTest::qWait(2200);
-    QTest::qWait(240); snapshot("hoverAfterAlert");
-    QMetaObject::invokeMethod(w, "osd"); snapshot("hoverInterruptedByAlert");
+    if (!QTest::qWaitFor([&] { return w->property("hoverActive").toBool(); }, 3000))
+        qFatal("Hover did not rearm after OSD expiry");
+    snapshot("hoverAfterAlert");
+    QMetaObject::invokeMethod(w, "osd"); snapshot("inlineOsdDuringHover");
+    QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Interrupt hover")));
+    snapshot("hoverInterruptedByAlert");
     QMetaObject::invokeMethod(w, "clearAlert");
-    QTest::qWait(90); snapshot("hoverAfterInterruptionBeforeDwell");
-    QTest::qWait(180); snapshot("hoverAfterInterruptionDwell");
+    if (!QTest::qWaitFor([&] { return w->property("hoverDwellRunning").toBool(); }, 500))
+        qFatal("Clearing the alert did not start a fresh dwell");
+    snapshot("hoverAfterInterruptionBeforeDwell");
+    if (!QTest::qWaitFor([&] { return w->property("hoverActive").toBool(); }, 500))
+        qFatal("Fresh dwell did not expand media");
+    snapshot("hoverAfterInterruptionDwell");
     QTest::mouseMove(w, QPoint(100, 500));
     QTest::qWait(320);
     QMetaObject::invokeMethod(w, "simulatePausedUntitledMedia");
     settle(); snapshot("pausedUntitledMedia");
     QMetaObject::invokeMethod(w, "simulateMedia");
     QMetaObject::invokeMethod(w, "pin");
-    settle(); snapshot("spotifyExpanded");
+    settle(); QTest::qWaitFor([&] { return w->property("mediaControlsReady").toBool(); }, 1000); snapshot("spotifyExpanded");
     QMetaObject::invokeMethod(w, "unpin");
     settle();
     QMetaObject::invokeMethod(w, "simulateYoutubeMedia");
     QMetaObject::invokeMethod(w, "pin");
-    settle(); snapshot("youtubeExpanded");
+    settle(); QTest::qWaitFor([&] { return w->property("mediaControlsReady").toBool(); }, 1000); snapshot("youtubeExpanded");
     if (auto back = w->findChild<QQuickItem *>("mediaPreviousButton")) {
         auto center = back->mapToScene(QPointF(back->width() / 2, back->height() / 2));
         QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, center.toPoint());
@@ -629,10 +823,17 @@ int main(int argc, char **argv) {
     }
     snapshot("youtubeSeekForward");
     if (auto track = w->findChild<QQuickItem *>("mediaSeekTimeline")) {
-        auto start = track->mapToScene(QPointF(track->width() * 0.25, track->height() / 2));
-        auto end = track->mapToScene(QPointF(track->width() * 0.75, track->height() / 2));
+        const double left = track->property("leftPadding").toDouble();
+        const double available = track->property("availableWidth").toDouble();
+        auto handle = qvariant_cast<QQuickItem *>(track->property("handle"));
+        if (!handle) return 7;
+        const double half = handle->width() / 2;
+        const double travel = available - 2 * half;
+        auto start = track->mapToScene(QPointF(left + half + travel * 0.25, track->height() / 2));
+        auto end = track->mapToScene(QPointF(left + half + travel * 0.75, track->height() / 2));
         QTest::mousePress(w, Qt::LeftButton, Qt::NoModifier, start.toPoint());
         QTest::mouseEvent(QTest::MouseMove, w, Qt::LeftButton, Qt::NoModifier, end.toPoint(), 30);
+        snapshot("youtubeSeekBeforeRelease");
         QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, end.toPoint());
     }
     snapshot("youtubeSeekDrag");
@@ -658,6 +859,7 @@ int main(int argc, char **argv) {
         if os.environ.get('DASHBOARD_MOTION_EVIDENCE'):
             Path(os.environ['DASHBOARD_MOTION_EVIDENCE']).write_text(
                 json.dumps(cls.rows, indent=2) + '\n')
+            Path(os.environ['DASHBOARD_MOTION_EVIDENCE'] + '.stderr').write_text(cls.stderr)
 
     def test_connectivity_menus_bounce_gently_and_unload_after_closing(self):
         for kind in ('wifi', 'bluetooth', 'hotspot'):
@@ -679,15 +881,17 @@ int main(int argc, char **argv) {
         for name in ('opening45', 'opening100', 'opening200', 'closing45'):
             with self.subTest(frame=name):
                 self.assertEqual((self.rows[name]['contentWidth'], self.rows[name]['contentHeight']),
-                                 (900, 520), self.rows[name])
+                                 (1040, 552), self.rows[name])
                 self.assertTrue(self.rows[name]['viewportClips'], self.rows[name])
 
     def test_expanded_capsule_is_horizontal_and_uses_seek_fallback(self):
         expanded = self.rows["youtubeExpanded"]
         self.assertEqual((expanded["expandedTargetWidth"], expanded["expandedTargetHeight"]), (420, 160))
-        self.assertEqual(expanded["expandedContentWidth"], 380)
-        self.assertEqual((expanded["expandedArtworkWidth"], expanded["expandedArtworkHeight"]), (100, 100))
-        self.assertGreaterEqual(expanded["expandedTimelineX"], expanded["expandedArtworkRight"] + 8, expanded)
+        self.assertEqual(expanded["expandedContentWidth"], 388)
+        self.assertEqual((expanded["expandedArtworkWidth"], expanded["expandedArtworkHeight"]), (54, 54))
+        self.assertGreaterEqual(expanded["expandedDetailsX"], expanded["expandedArtworkRight"] + 8, expanded)
+        self.assertGreaterEqual(expanded["expandedTimelineY"], expanded["expandedArtworkBottom"], expanded)
+        self.assertGreaterEqual(expanded["expandedTimelineX"], 0, expanded)
         self.assertEqual(expanded["previousActionLabel"], "−10s")
         self.assertEqual(expanded["nextActionLabel"], "+10s")
         self.assertTrue(expanded["previousEnabled"])
@@ -698,7 +902,10 @@ int main(int argc, char **argv) {
         self.assertEqual(self.rows["youtubeSeekForward"]["mediaPreviousCalls"], 0)
         self.assertEqual(self.rows["youtubeSeekForward"]["mediaNextCalls"], 0)
         self.assertAlmostEqual(self.rows["youtubeSeekDrag"]["mediaPosition"], 225, delta=1)
-        self.assertEqual(self.rows["youtubeSeekDrag"]["mediaSeekCalls"], 4)
+        self.assertEqual(self.rows["youtubeSeekBeforeRelease"]["mediaSeekCalls"], 2)
+        self.assertEqual(self.rows["youtubeSeekBeforeRelease"]["mediaPosition"], 42)
+        self.assertEqual(self.rows["youtubeSeekDrag"]["mediaSeekCalls"], 3)
+        self.assertEqual(self.rows["youtubeSeekDrag"]["mediaPosition"], self.rows["youtubeSeekBeforeRelease"]["seekPreviewValue"])
         spotify = self.rows["spotifyExpanded"]
         self.assertEqual(spotify["previousActionLabel"], "󰒮")
         self.assertEqual(spotify["nextActionLabel"], "󰒭")
@@ -708,16 +915,26 @@ int main(int argc, char **argv) {
     def test_reveal_moves_and_fades_before_final_geometry(self):
         first, middle, opened = (self.rows[name] for name in ('opening45', 'opening100', 'opened'))
         self.assertLess(first['panelHeight'], middle['panelHeight'])
-        self.assertLess(middle['panelHeight'], 520)
+        self.assertLess(middle['panelHeight'], 552)
         self.assertLess(first['contentY'], 0, first)
         self.assertLess(first['contentY'], middle['contentY'])
         self.assertLess(first['contentOpacity'], middle['contentOpacity'])
         self.assertEqual((opened['panelWidth'], opened['panelHeight'], opened['panelY']),
-                         (900, 520, 18))
+                         (1040, 552, 18))
         self.assertEqual((opened['contentY'], opened['contentOpacity']), (0, 1))
         self.assertNotIn('ReferenceError', self.stderr)
         self.assertNotIn('TypeError', self.stderr)
         self.assertNotIn('Binding loop', self.stderr)
+
+    def test_horizontal_center_during_open_close_and_reversal(self):
+        for key in ('opening45', 'opening100', 'opening200', 'opened', 'closeStart',
+                    'closing45', 'closing100', 'closed230', 'closedSettled',
+                    'beforeReopen', 'afterReopen', 'reopened'):
+            row = self.rows[key]
+            self.assertAlmostEqual(row['globalCenter'], 960, delta=0.5, msg=key)
+        for key in ('springDrawer_wifi', 'drawerOpened', 'closedSpringDrawer_wifi'):
+            row = self.rows[key]
+            self.assertAlmostEqual(row['globalCenter'] + row['drawerOffsetValue'], 960, delta=0.5, msg=key)
 
     def test_close_keeps_modal_visible_until_spring_settles(self):
         self.assertTrue(self.rows['closing45']['dashboardVisible'])
@@ -746,7 +963,7 @@ int main(int argc, char **argv) {
                 self.assertLessEqual(row['panelY'], 18)
                 self.assertGreaterEqual(row['layerHeightBudget'], row['panelY'] + row['panelHeight'])
                 progress = min(1, max(0, (row['panelHeight'] - 32) / (160 - 32)))
-                expected_y = 6 + 12 * progress
+                expected_y = 6 + 12 * progress * progress * (3 - 2 * progress)
                 self.assertAlmostEqual(row['panelY'], expected_y, delta=0.15)
         self.assertLess(self.rows['closed230']['panelY'], self.rows['closing100']['panelY'])
         self.assertEqual(self.rows['closedSettled']['panelY'], 6)
@@ -774,18 +991,20 @@ int main(int argc, char **argv) {
                                self.rows['afterReopen']['panelHeight'], delta=1)
         self.assertTrue(self.rows['reopened']['dashboardVisible'], self.rows['reopened'])
         self.assertTrue(self.rows['reopened']['expanded'], self.rows['reopened'])
-        self.assertEqual(self.rows['reopened']['panelHeight'], 520)
+        self.assertEqual(self.rows['reopened']['panelHeight'], 552)
 
-    def test_content_fade_and_scale_retarget_without_reset(self):
+    def test_content_fade_and_translation_retarget_without_reset(self):
         middle = self.rows['opening100']
         self.assertGreater(middle['contentOpacity'], 0)
         self.assertLess(middle['contentOpacity'], 1)
-        self.assertGreater(middle['contentScale'], 0.94)
-        self.assertLess(middle['contentScale'], 1)
+        self.assertEqual(middle['contentScale'], 1)
+        self.assertGreater(middle['contentY'], -14)
+        self.assertLess(middle['contentY'], 0)
         for before, after in (('opened', 'closeStart'), ('beforeReopen', 'afterReopen')):
-            for key in ('contentOpacity', 'contentScale'):
+            for key in ('contentOpacity', 'contentY', 'contentScale'):
                 self.assertAlmostEqual(self.rows[before][key], self.rows[after][key], delta=0.001)
         self.assertEqual(self.rows['reopened']['contentScale'], 1)
+        self.assertEqual(self.rows['reopened']['contentY'], 0)
 
     def test_notification_payload_survives_fade_without_retaining_input(self):
         shown = self.rows['notificationBeforeDismiss']
@@ -797,22 +1016,35 @@ int main(int argc, char **argv) {
         self.assertEqual(start['notificationOpacity'], shown['notificationOpacity'])
         self.assertGreater(exiting['notificationOpacity'], 0)
         self.assertLess(exiting['notificationOpacity'], start['notificationOpacity'])
-        self.assertGreater(exiting['notificationScale'], 0.94)
-        self.assertLess(exiting['notificationScale'], 1)
+        self.assertGreater(exiting['notificationY'], 0)
+        self.assertLess(exiting['notificationY'], start['notificationY'])
+        self.assertEqual(start['notificationCount'], 0)
+        self.assertEqual(start['retainedNotificationCount'], 1)
         self.assertFalse(start['notificationEnabled'])
         self.assertEqual(self.rows['notificationDismissed']['notificationOpacity'], 0)
 
-    def test_notification_burst_keeps_outgoing_layout_then_shows_latest(self):
+    def test_notification_burst_retains_previous_card_and_animates_latest(self):
         original = self.rows['notification88']
         replacing = self.rows['notificationReplacementStart']
-        self.assertEqual(replacing['notificationText'], original['notificationText'])
-        self.assertEqual(replacing['notificationOpacity'], original['notificationOpacity'])
-        self.assertFalse(replacing['notificationEnabled'])
         latest = self.rows['notification120']
-        self.assertEqual(latest['notificationText'], 'Notification 120')
+        self.assertEqual(original['notificationText'], 'Notification 88')
+        self.assertEqual(replacing['notificationCount'], 2)
+        self.assertEqual(replacing['retainedNotificationCount'], 2)
+        self.assertEqual(replacing['notificationText'], 'Notification 120')
+        self.assertLess(replacing['notificationOpacity'], latest['notificationOpacity'])
         self.assertEqual(latest['notificationOpacity'], 1)
         self.assertTrue(latest['notificationEnabled'])
-        self.assertEqual(self.rows['notificationInvalidActions']['panelHeight'], 88)
+        self.assertEqual(latest['notificationCount'], 2)
+
+    def test_reduced_motion_settles_active_banner_entrance_reflow_and_exit(self):
+        shown = self.rows["notificationMotionReduced"]
+        self.assertEqual(shown["notificationOpacity"], 1, shown)
+        self.assertEqual(shown["olderNotificationOffset"], 112, shown)
+        self.assertEqual(shown["notificationCount"], 2, shown)
+        self.assertTrue(shown["notificationTimerRunning"], shown)
+        retired = self.rows["notificationExitReduced"]
+        self.assertEqual(retired["retainedNotificationCount"], 0, retired)
+        self.assertFalse(retired["notificationEnabled"], retired)
 
     def test_dismiss_cancels_pending_open(self):
         self.assertFalse(self.rows['earlyDismiss']['expanded'], self.rows['earlyDismiss'])
@@ -821,7 +1053,7 @@ int main(int argc, char **argv) {
 
     def test_media_restored_after_dashboard(self):
         self.assertEqual(self.rows['mediaRest']['panelWidth'], 232)
-        self.assertEqual(self.rows['mediaDashboard']['panelWidth'], 900)
+        self.assertEqual(self.rows['mediaDashboard']['panelWidth'], 1040)
         self.assertEqual(self.rows['mediaReturn']['panelWidth'], 232)
         self.assertEqual(self.rows['mediaReturn']['panelHeight'], 32)
         self.assertFalse(self.rows['mediaReturn']['dashboardVisible'])
@@ -830,7 +1062,7 @@ int main(int argc, char **argv) {
         row = self.rows['drawerOpened']
         self.assertTrue(row['sideDrawerOpen'], row)
         self.assertEqual(row['drawerWidth'], 360)
-        self.assertEqual((row['contentWidth'], row['contentHeight']), (900, 520))
+        self.assertEqual((row['contentWidth'], row['contentHeight']), (1040, 552))
 
     def test_unknown_drawer_is_ignored_and_non_home_drawer_returns_home(self):
         unknown = self.rows['unknownDrawerIgnored']
@@ -848,13 +1080,22 @@ int main(int argc, char **argv) {
         entering = self.rows['systemTabEntering']
         settled = self.rows['systemTabSettled']
         self.assertEqual(entering['tabName'], 'System')
-        self.assertGreater(entering['tabOffset'], 0.5, entering)
+        self.assertGreater(entering['tabOffset'], 0, entering)
+        self.assertLess(entering['tabOffset'], 1, entering)
         self.assertGreater(entering['tabOpacity'], 0, entering)
-        self.assertLess(entering['tabOpacity'], 0.9, entering)
-        self.assertFalse(entering['tabInputEnabled'], entering)
+        self.assertLess(entering['tabOpacity'], 1, entering)
+        self.assertAlmostEqual(entering['tabOffset'], 4 * (1 - entering['tabOpacity']), delta=0.01)
+        self.assertEqual(entering['tabInputEnabled'], entering['tabOpacity'] >= 0.8, entering)
+        samples = json.loads(settled['tabProgressTrace'])
+        self.assertGreaterEqual(len(samples), 3, samples)
+        self.assertAlmostEqual(samples[0], 0.84, delta=0.001)
+        self.assertTrue(all(0.84 <= value <= 1 for value in samples), samples)
+        self.assertTrue(all(a <= b for a, b in zip(samples, samples[1:])), samples)
+        self.assertTrue(any(0.84 < value < 1 for value in samples), samples)
+        self.assertEqual(samples[-1], 1)
         self.assertEqual((settled['tabOffset'], settled['tabOpacity']), (0, 1))
         self.assertTrue(settled['tabInputEnabled'], settled)
-        self.assertEqual((settled['contentWidth'], settled['contentHeight']), (900, 520))
+        self.assertEqual((settled['contentWidth'], settled['contentHeight']), (1040, 552))
         self.assertEqual(self.rows['homeTabRestored']['tabName'], 'Home')
         self.assertEqual(self.rows['homeTabRestored']['tabOpacity'], 1)
 
@@ -883,12 +1124,28 @@ int main(int argc, char **argv) {
         self.assertTrue(self.rows['hoverAfterAlert']['hoverActive'])
 
     def test_alert_interrupts_media_hover_and_requires_fresh_dwell(self):
-        self.assertEqual(self.rows['hoverInterruptedByAlert']['mode'], 'volume')
+        self.assertEqual(self.rows['inlineOsdDuringHover']['mode'], 'expanded')
+        self.assertTrue(self.rows['inlineOsdDuringHover']['inlineOsdActive'])
+        self.assertTrue(self.rows['inlineOsdDuringHover']['hoverActive'])
+        self.assertEqual(self.rows['hoverInterruptedByAlert']['alertType'], 'notification')
         self.assertFalse(self.rows['hoverInterruptedByAlert']['hoverActive'])
         self.assertEqual(self.rows['hoverAfterInterruptionBeforeDwell']['mode'], 'media')
         self.assertFalse(self.rows['hoverAfterInterruptionBeforeDwell']['hoverActive'])
         self.assertEqual(self.rows['hoverAfterInterruptionDwell']['mode'], 'expanded')
         self.assertTrue(self.rows['hoverAfterInterruptionDwell']['hoverActive'])
+        before = self.rows['hoverAfterInterruptionBeforeDwell']
+        after = self.rows['hoverAfterInterruptionDwell']
+        self.assertTrue(before['hoverDwellRunning'])
+        self.assertEqual(before['hoverDwellInterval'], 100)
+        self.assertFalse(after['hoverDwellRunning'])
+        interrupted = self.rows['hoverInterruptedByAlert']
+        self.assertFalse(interrupted['hoverDwellRunning'], interrupted)
+        # Assert the native Timer's interval and the actual arm that fired. Its
+        # animation-clock ticks need not match Date.now in an offscreen replay.
+        self.assertGreater(before['probeDwellArm'], interrupted['probeDwellArm'])
+        self.assertEqual(before['probeDwellFires'], interrupted['probeDwellFires'])
+        self.assertEqual(after['probeDwellFires'], before['probeDwellFires'] + 1)
+        self.assertEqual(after['probeDwellFiredArm'], before['probeDwellArm'])
 
     def test_paused_player_without_title_remains_accessible(self):
         self.assertEqual(self.rows['pausedUntitledMedia']['mode'], 'media')
@@ -902,7 +1159,7 @@ int main(int argc, char **argv) {
 
     def test_drawer_uses_overlay_at_1080px(self):
         row = self.rows['drawer1080Viewport']
-        self.assertEqual(row['contentWidth'], 900)
+        self.assertEqual(row['contentWidth'], 1040)
         self.assertTrue(row['drawerOverlay'])
         self.assertEqual(row['drawerWidth'], row['dashboardCardWidth'])
         self.assertGreaterEqual(row['drawerX'], 0)
@@ -911,10 +1168,10 @@ int main(int argc, char **argv) {
     def test_responsive_dashboard_geometry_at_narrow_viewports(self):
         self.assertLessEqual(self.rows["narrowOpenPeakBottom"]["bottom"], 536)
         for name, screen_width, width, height, overlay in (
-                ('drawer1280Viewport', 1280, 900, 520, True),
-                ('drawer960Viewport', 960, 900, 520, True),
-                ('drawer768Viewport', 768, 730, 520, True),
-                ('drawer640Viewport', 640, 602, 520, True),
+                ('drawer1280Viewport', 1280, 1040, 552, True),
+                ('drawer960Viewport', 960, 922, 552, True),
+                ('drawer768Viewport', 768, 730, 552, True),
+                ('drawer640Viewport', 640, 602, 552, True),
                 ('drawer640x360Viewport', 640, 602, 344, True)):
             row = self.rows[name]
             self.assertEqual((row['dashboardCardWidth'], row['dashboardCardHeight']), (width, height), row)
@@ -927,16 +1184,16 @@ int main(int argc, char **argv) {
 
         normal = self.rows['drawer1280Viewport']
         self.assertEqual(normal['homeLayoutColumns'], 3, normal)
-        self.assertLessEqual(normal['homeContentHeight'], normal['tabViewportHeight'], normal)
+        self.assertEqual(normal['tabScrollInteractive'], normal['tabContentHeight'] > normal['tabViewportHeight'], normal)
         narrow = self.rows['drawer768Viewport']
         self.assertEqual(narrow['homeLayoutColumns'], 2, narrow)
-        self.assertEqual(narrow['homeContentHeight'], 520, narrow)
+        self.assertGreater(narrow['homeContentHeight'], normal['homeContentHeight'], narrow)
         self.assertLessEqual(narrow['tabContentWidth'], narrow['contentWidth'], narrow)
         self.assertGreater(narrow['tabContentHeight'], narrow['tabViewportHeight'], narrow)
         self.assertTrue(narrow['tabScrollInteractive'], narrow)
 
     def test_home_content_unloads_when_dashboard_closes(self):
-        self.assertTrue(self.rows['opening45']['homeLoaded'])
+        self.assertTrue(self.rows['opened']['homeLoaded'])
         self.assertTrue(self.rows['closing45']['homeLoaded'])
         self.assertFalse(self.rows['closedSettled']['homeLoaded'])
         self.assertTrue(self.rows['reopened']['homeLoaded'])
@@ -997,10 +1254,15 @@ int main(int argc, char **argv) {
         self.assertFalse(self.rows['osdAfterExpiry']['alertTimerRunning'])
         self.assertEqual(self.rows['osdAfterExpiry']['mode'], 'media')
 
-    def test_notification_action_height_retargets_without_stale_mode_geometry(self):
-        self.assertEqual(self.rows['notification88']['panelHeight'], 88)
-        self.assertEqual(self.rows['notification120']['panelHeight'], 120)
-        self.assertEqual(self.rows['notification88Again']['panelHeight'], 88)
+    def test_notification_actions_do_not_resize_capsule_or_banner(self):
+        for key, actions in (('notification88', 0), ('notification120', 1),
+                             ('notificationInvalidActions', 0), ('notification88Again', 0)):
+            with self.subTest(frame=key):
+                row = self.rows[key]
+                self.assertEqual(row['panelHeight'], 32)
+                self.assertEqual(row['notificationCardHeight'], 104)
+                self.assertEqual(row['notificationActionsCount'], actions)
+        self.assertEqual(self.rows['notification88Again']['notificationText'], 'Notification 88 again')
 
     def test_notifications_do_not_resurface_after_modal_close(self):
         for name in ('dashboardClearsAlert', 'notificationWhileDashboard',
@@ -1008,7 +1270,10 @@ int main(int argc, char **argv) {
                      'pinnedSuppressesAlerts', 'unpinnedRestoresMedia'):
             with self.subTest(frame=name):
                 self.assertEqual(self.rows[name]['alertType'], '', self.rows[name])
-                self.assertFalse(self.rows[name]['alertTimerRunning'], self.rows[name])
+                if name == 'pinnedSuppressesAlerts':
+                    self.assertTrue(self.rows[name]['inlineOsdActive'])
+                else:
+                    self.assertFalse(self.rows[name]['alertTimerRunning'], self.rows[name])
         self.assertEqual(self.rows['dashboardClosedWithoutStaleAlert']['mode'], 'media')
         self.assertEqual(self.rows['unpinnedRestoresMedia']['mode'], 'media')
 
@@ -1031,6 +1296,21 @@ int main(int argc, char **argv) {
             with self.subTest(frame=name):
                 self.assertEqual(self.rows[name]['hoverPointer'], pointer, self.rows[name])
                 self.assertEqual(self.rows[name]['hoverActive'], preview, self.rows[name])
+        before, after = self.rows['hoverBeforeDwell'], self.rows['hoverAfterDwell']
+        grace, reentry, expired = (self.rows[n] for n in ('hoverDuringGrace', 'hoverReentered', 'hoverAfterGrace'))
+        self.assertTrue(before['hoverDwellRunning'])
+        self.assertEqual(before['hoverDwellInterval'], 100)
+        self.assertFalse(after['hoverDwellRunning'])
+        self.assertEqual(after['probeDwellFires'], before['probeDwellFires'] + 1)
+        self.assertEqual(after['probeDwellFiredArm'], before['probeDwellArm'])
+        self.assertTrue(grace['hoverGraceRunning'])
+        self.assertEqual(grace['hoverGraceInterval'], 220)
+        self.assertFalse(reentry['hoverGraceRunning'])
+        self.assertFalse(expired['hoverGraceRunning'])
+        self.assertEqual(reentry['probeGraceFires'], grace['probeGraceFires'])
+        self.assertGreater(expired['probeGraceArm'], grace['probeGraceArm'])
+        self.assertEqual(expired['probeGraceFires'], reentry['probeGraceFires'] + 1)
+        self.assertEqual(expired['probeGraceFiredArm'], expired['probeGraceArm'])
 
     def test_media_pin_outside_dismiss_and_hover_rearms_after_exit(self):
         self.assertEqual(self.rows['hoverSettledBeforePin']['panelHeight'], 160)

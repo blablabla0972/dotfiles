@@ -181,8 +181,9 @@ assert.equal(source(), 'file:///thumb.jpg');
 class ThumbnailTests(IsolatedHome):
     def setUp(self):
         super().setUp()
-        self.wallpapers = self.home / "Ảnh/Wallpaper"
+        self.wallpapers = self.home / "Pictures/Wallpaper"
         self.wallpapers.mkdir(parents=True)
+        self.env["XDG_PICTURES_DIR"] = str(self.wallpapers.parent)
         self.cache = self.home / "cache/wallpaper-switcher-thumbs-v3"
 
     def image(self, name, color="red"):

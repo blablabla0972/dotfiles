@@ -79,29 +79,24 @@ fi
 # Nếu đang ở workspace màn hình trống (10) -> quay trở lại workspace cũ
 if [ "$cur_ws" = "$DESKTOP_WS" ]; then
     target_ws="previous"
-    restore_special=""
-    state_content=""
+    saved_special=""
     if [ -f "$STATE" ]; then
         mapfile -d '' -t saved < "$STATE"
         saved_ws="${saved[0]:-}"
         saved_special="${saved[1]:-}"
         if [ "${#saved[@]}" -lt 2 ]; then
             # Restore an in-flight toggle written by the previous script version.
-            state_content="$saved_ws"
-            saved_ws="${state_content%%|*}"
-            saved_special="${state_content#*|}"
-            [ "$saved_special" != "$state_content" ] || saved_special=""
+            saved_special="${saved_ws#*|}"
+            [ "$saved_special" != "$saved_ws" ] || saved_special=""
+            saved_ws="${saved_ws%%|*}"
         fi
         if [ -n "$saved_ws" ] && [ "$saved_ws" != "$DESKTOP_WS" ]; then
             target_ws="$saved_ws"
         fi
-        if [ -n "$saved_special" ]; then
-            restore_special="1"
-        fi
     fi
     
     batch_cmds="dispatch hl.dsp.focus({ workspace = $(lua_string "$target_ws") })"
-    if [ -n "$restore_special" ]; then
+    if [ -n "$saved_special" ]; then
         batch_cmds="$batch_cmds ; $(toggle_special "${saved_special#special:}")"
     fi
     

@@ -10,7 +10,7 @@ QtObject {
     property bool watching: false
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
     readonly property string path: configHome + "/rice-settings/preferences.json"
-    property var values: ({ reduceMotion: false, compactRows: false })
+    property var values: ({ reduceMotion: false, compactRows: false, automaticSessionRestore: false })
     property var draft: null
     property var importPreview: null
     property string revision: ""
@@ -33,7 +33,7 @@ QtObject {
     }
 
     function propose(key: string, value: bool): void {
-        if (!writable || !["reduceMotion", "compactRows"].includes(key)) return;
+        if (!writable || !["reduceMotion", "compactRows", "automaticSessionRestore"].includes(key)) return;
         draft = { [key]: value };
         retry();
     }
@@ -91,7 +91,8 @@ QtObject {
                 : qsTr("Could not save the preferences copy.");
         } else if (result && ["ok", "applied"].includes(result.status)
                 && typeof result.values?.reduceMotion === "boolean"
-                && typeof result.values?.compactRows === "boolean") {
+                && typeof result.values?.compactRows === "boolean"
+                && typeof result.values?.automaticSessionRestore === "boolean") {
             values = result.values;
             revision = result.revision;
             status = "ok";

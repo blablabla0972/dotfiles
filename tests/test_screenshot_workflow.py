@@ -18,24 +18,23 @@ class ScreenshotWorkflowTests(unittest.TestCase):
     def test_fullscreen_binding_stays_separate(self):
         source = BINDINGS.read_text()
         fullscreen_line = next(line for line in source.splitlines() if 'mainMod .. " + Print"' in line)
-        self.assertIn("grim - | wl-copy", fullscreen_line)
-        self.assertNotIn("screenshot-region.sh", fullscreen_line)
+        self.assertIn("screenshot-region.sh full", fullscreen_line)
+        self.assertIn('if [[ $mode == full ]]; then\n    grim -l 0 "$tmp/capture.png"\n    preview\n    exit', SCRIPT.read_text())
 
     def test_region_script_has_cancel_and_cleanup_guards(self):
         source = SCRIPT.read_text()
         subprocess.run(["bash", "-n", str(SCRIPT)], check=True, capture_output=True, text=True)
         for fragment in (
             'flock -n 9 || exit 0',
-            'for command in hyprpicker hyprctl jq slurp grim satty xdg-user-dir',
-            'notify-send "Ảnh chụp màn hình" "Thiếu lệnh $command."',
+            'region) tools=(grim wl-copy hyprpicker hyprctl jq slurp)',
+            'notify-send "Ảnh chụp màn hình" "Thiếu lệnh $tool."',
             'hyprpicker -r -z -d',
             'sleep 0.08',
             '> "$tmp/geometry" &',
-            'wait "$selector" || exit 0',
-            'trap cleanup EXIT',
-            '--copy-command "wl-copy --type image/png"',
+            'wait "$selector" && read -r geometry < "$tmp/geometry" && [[ -n $geometry ]] || exit 0',
+            'rm -rf -- "$tmp"',
+            'wl-copy --type image/png < "$output"',
             '--actions-on-enter save-to-clipboard',
-            '--actions-on-escape exit',
         ):
             self.assertIn(fragment, source)
         self.assertNotIn('--auto-copy', source)

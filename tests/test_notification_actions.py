@@ -26,7 +26,8 @@ class NotificationActionTests(unittest.TestCase):
 
     def test_both_surfaces_request_actions_once(self):
         center = CENTER.read_text()
-        island = ISLAND.read_text()
+        island = ISLAND.with_name("NotificationBanners.qml").read_text()
+        self.assertIn("NotificationBanners", ISLAND.read_text())
         for source in (center, island):
             self.assertIn("requestNotificationAction", source)
             self.assertIn("actions", source)

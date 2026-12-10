@@ -3,6 +3,7 @@ import json
 import math
 import os
 import platform
+import subprocess
 import sys
 import time
 
@@ -36,7 +37,7 @@ def gib(value):
     return f"{value / (1024**3):.1f} GiB" if value is not None else None
 
 
-def get_telemetry():
+def get_telemetry(include_processes=True):
     # Measure busy CPU time, not the number of runnable tasks.
     cpu_pct = None
     try:
@@ -71,27 +72,24 @@ def get_telemetry():
         with open("/proc/meminfo") as f:
             for line in f:
                 parts = line.split(":")
-                if len(parts) == 2:
-                    try:
-                        value = int(parts[1].split()[0])
-                        if value >= 0:
-                            mem[parts[0].strip()] = value
-                    except (ValueError, IndexError):
-                        continue
+                if len(parts) != 2 or (key := parts[0].strip()) not in ("MemTotal", "MemAvailable"):
+                    continue
+                try:
+                    value = int(parts[1].split()[0])
+                    if value >= 0:
+                        mem[key] = value
+                except (ValueError, IndexError):
+                    continue
     except OSError:
         pass
-    total_kb = mem.get("MemTotal")
-    if not total_kb:
-        total_kb = None
+    total_kb = mem.get("MemTotal") or None
     avail_kb = mem.get("MemAvailable")
     if total_kb is not None and avail_kb is not None:
         avail_kb = min(total_kb, avail_kb)
         used_kb = total_kb - avail_kb
         ram_pct = max(0, min(100, round((used_kb / total_kb) * 100)))
     else:
-        avail_kb = None
-        used_kb = None
-        ram_pct = None
+        avail_kb = used_kb = ram_pct = None
 
     # 3. Disk Usage (Root filesystem /)
     try:
@@ -107,10 +105,7 @@ def get_telemetry():
         disk_free_gb = gib(disk_free)
         disk_total_gb = gib(disk_total)
     except (OSError, ValueError, TypeError, OverflowError):
-        disk_pct = None
-        disk_used_gb = None
-        disk_free_gb = None
-        disk_total_gb = None
+        disk_pct = disk_used_gb = disk_free_gb = disk_total_gb = None
 
     # 4. CPU Model
     cpu_model = "Linux Processor"
@@ -140,7 +135,7 @@ def get_telemetry():
     except OSError:
         os_name = "Linux"
 
-    return {
+    sample = {
         "cpu_pct": cpu_pct,
         "cpu_load": load_str,
         "cpu_model": cpu_model,
@@ -161,18 +156,46 @@ def get_telemetry():
         "disk_pct": disk_pct,
         "uptime": uptime_str
     }
+    if include_processes:
+        sample["processes"] = top_processes()
+    return sample
 
-def watch_telemetry(period=5.0):
-    """Stream snapshots from one process while the System tab is visible."""
+def top_processes():
+    try:
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,pcpu=,rss=,comm=", "--sort=-pcpu"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env={**os.environ, "LC_ALL": "C"}, check=True, timeout=1,
+        )
+        processes = []
+        for row in result.stdout.splitlines():
+            pid, cpu, rss, name = row.split(None, 3)
+            pid = int(pid)
+            if pid == os.getpid() or name == "ps":
+                continue
+            processes.append({"pid": pid, "name": name, "cpu": float(cpu), "mib": round(int(rss) / 1024)})
+            if len(processes) == 3:
+                break
+        return processes
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+
+
+def watch_telemetry(period=5.0, *, include_processes=True):
+    """Stream snapshots at the configured cadence."""
     period = max(0.25, period)
     while True:
         started = time.monotonic()
-        print(json.dumps(get_telemetry(), allow_nan=False), flush=True)
+        print(json.dumps(get_telemetry(include_processes), allow_nan=False), flush=True)
         time.sleep(max(0, period - (time.monotonic() - started)))
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 2 and sys.argv[1] == "--watch":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--watch-summary":
+        watch_telemetry(include_processes=False)
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--processes":
+        print(json.dumps(top_processes(), allow_nan=False))
+    elif len(sys.argv) >= 2 and sys.argv[1] == "--watch":
         watch_telemetry(float(sys.argv[2]) if len(sys.argv) > 2 else 5.0)
     else:
         print(json.dumps(get_telemetry(), allow_nan=False))

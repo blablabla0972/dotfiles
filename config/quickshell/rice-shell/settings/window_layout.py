@@ -45,12 +45,15 @@ def decode(content):
     return values
 
 
-def getoption(key, value_type):
-    reply = parse(command("hyprctl", "-j", "getoption", key))
+def option_value(reply, key, value_type):
     if not isinstance(reply, dict) or reply.get("option") != key or type(reply.get(value_type)) is not {
             "css": str, "int": int, "bool": bool}[value_type]:
         raise Invalid("option_unavailable")
     return reply[value_type]
+
+
+def getoption(key, value_type):
+    return option_value(parse(command("hyprctl", "-j", "getoption", key)), key, value_type)
 
 
 def current():
@@ -69,6 +72,14 @@ def effects():
         ("rounding", "decoration:rounding", "int"), ("blur", "decoration:blur:enabled", "bool"),
         ("shadows", "decoration:shadow:enabled", "bool"), ("animation", "animations:enabled", "bool"),
     )
+    try:
+        query = ";".join(f"getoption {option}" for _, option, _ in specs)
+        replies = command("hyprctl", "-j", "--batch", query).split("\n\n")
+        return {flag: option_value(parse(reply), option, kind)
+                for (flag, option, kind), reply in zip(specs, replies, strict=True)}
+    except ValueError:
+        # Older compositors and partial replies use the same per-option checks as before.
+        pass
     values = {}
     for flag, option, kind in specs:
         try:

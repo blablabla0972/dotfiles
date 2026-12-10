@@ -4,7 +4,9 @@ local file = assert(io.open(config_home .. "/hypr/colors.conf", "r"))
 local colors = {}
 for line in file:lines() do
     local name, value = line:match("^%$([%w_]+)%s*=%s*(rgba%(%x+%))")
-    if name == "primary" or name == "shadow" then colors[name] = value end
+    if name == "primary" or name == "shadow" or name == "wallpaper_accent" then
+        colors[name] = value
+    end
 end
 file:close()
 

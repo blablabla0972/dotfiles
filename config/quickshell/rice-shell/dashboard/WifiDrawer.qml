@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Quickshell.Networking
 import "../services"
-import "../theme"
+import "material"
 
 Item {
     id: root
@@ -28,6 +28,17 @@ Item {
 
     signal closeRequested()
     signal requestSettings(string route)
+
+    function revealCompactRow(row: Item): void {
+        if (!compactMenu || !pageFlick.visible || pageFlick.height <= 0) return;
+        const top = row.mapToItem(pageFlick.contentItem, 0, 0).y;
+        const bottom = top + row.height;
+        if (top < pageFlick.contentY) {
+            pageFlick.contentY = Math.max(0, top);
+        } else if (bottom > pageFlick.contentY + pageFlick.height) {
+            pageFlick.contentY = Math.max(0, Math.min(top, bottom - pageFlick.height));
+        }
+    }
     signal hotspotPageRequested()
 
     readonly property var wifiDevices: {
@@ -149,6 +160,7 @@ Item {
     property string passwordText: ""
     property string statusMessage: ""
     property bool showPassword: false
+    readonly property bool editingPassword: compactMenu && selectedNetwork !== null
     property bool operationPending: false
     property bool operationTimedOut: false
     property var scanOwnedDevice: null
@@ -515,8 +527,8 @@ Item {
             return;
         }
 
-        root.selectedNetwork = null;
         var secret = withPassword ? root.passwordText : "";
+        root.selectedNetwork = null;
         root.clearPassword();
         root.beginOperation(network, "connect");
         root.statusMessage = "Connecting to " + (network.name || "network") + "…";
@@ -550,6 +562,21 @@ Item {
             network.disconnect();
         } catch (error) {
             root.statusMessage = "Could not cancel the connection request.";
+        }
+    }
+
+    function connectionKey(device, network): string {
+        return JSON.stringify([device?.name || "", network.name, Number(network.security)]);
+    }
+
+    function openConnectionDetails(key: string): void {
+        for (const device of root.wifiDevices) {
+            const network = Array.from(device.networks.values).find(item => root.connectionKey(device, item) === key);
+            if (network) {
+                if (device !== root.wifiDevice) root.selectedWifiDevice = device;
+                if (root.canBrowseNetworks) root.detailsNetwork = network;
+                return;
+            }
         }
     }
 
@@ -675,12 +702,11 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: root.compactMenu ? Math.max(50, radioControls.implicitHeight + 12)
+            implicitHeight: root.compactMenu ? Math.max(Tokens.rowHeight, radioControls.implicitHeight + 4)
                 : root.settingsPage ? Math.max(68, radioControls.implicitHeight + 20)
                 : Math.max(38, radioControls.implicitHeight)
-            radius: root.compactMenu ? 11 : 10
-            color: root.compactMenu ? Qt.tint(Tokens.menuSurface, Qt.alpha(Tokens.menuAccent, 0.06))
-                : root.settingsPage ? Tokens.surface_low : "transparent"
+            radius: 10
+            color: root.settingsPage ? Tokens.surface_low : "transparent"
             border.width: root.settingsPage ? 1 : 0
             border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.5)
 
@@ -691,23 +717,6 @@ Item {
                 anchors.rightMargin: anchors.leftMargin
                 spacing: root.compactMenu ? 8 : 10
 
-                Rectangle {
-                    Layout.preferredWidth: 30
-                    Layout.preferredHeight: 30
-                    visible: root.compactMenu
-                    radius: 9
-                    color: Networking.wifiEnabled ? Tokens.menuSelected : Tokens.menuSurface
-                    Accessible.ignored: true
-
-                    Text {
-                        anchors.centerIn: parent
-                        text: Networking.wifiEnabled ? "󰤨" : "󰤭"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 17
-                        color: Networking.wifiEnabled ? Tokens.menuAccent : Tokens.menuMuted
-                    }
-                }
-
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -715,22 +724,21 @@ Item {
                     spacing: 3
                     Text {
                         objectName: root.compactMenu ? "wifiCompactTitle" : ""
+                        Layout.fillWidth: root.compactMenu
                         visible: root.settingsPage || root.compactMenu
                         text: root.compactMenu ? qsTr("Wi-Fi") : qsTr("Wi-Fi radio")
-                        font.pixelSize: root.compactMenu ? 15 : 15
+                        font.pixelSize: 15
                         font.weight: Font.DemiBold
                         color: root.compactMenu ? Tokens.menuText : Tokens.text_primary
                     }
                     Text {
                         objectName: root.compactMenu ? "wifiCompactSubtitle" : ""
                         Layout.fillWidth: true
-                        visible: root.compactMenu
+                        visible: root.compactMenu && text.length > 0
                         elide: Text.ElideRight
                         text: !root.wifiDevice || !Networking.wifiHardwareEnabled ? qsTr("Unavailable")
                             : root.hotspotBlocksSelectedWifi ? qsTr("Unavailable while Hotspot is active")
-                            : Networking.wifiEnabled
-                                ? (root.connectedNetwork ? qsTr("Connected") : qsTr("On · not connected"))
-                                : qsTr("Off")
+                            : Networking.wifiEnabled && !root.connectedNetwork ? qsTr("Not connected") : ""
                         font.pixelSize: 12
                         color: Tokens.menuMuted
                     }
@@ -756,7 +764,8 @@ Item {
 
                 Item {
                     Layout.preferredWidth: root.compactMenu ? 44 : root.settingsPage ? (refreshButton.visible ? 153 : 44) : 84
-                    Layout.preferredHeight: root.compactMenu ? 28 : 30
+                    Layout.fillWidth: false
+                    Layout.preferredHeight: root.compactMenu ? Tokens.rowHeight : 30
                     Layout.alignment: Qt.AlignVCenter
 
                     Row {
@@ -766,8 +775,8 @@ Item {
                         Switch {
                             id: wifiSwitch
                             objectName: root.compactMenu ? "wifiCompactSwitch" : ""
-                            width: root.compactMenu ? 38 : 44
-                            height: root.compactMenu ? 22 : 24
+                            width: 44
+                            height: root.compactMenu ? Tokens.rowHeight : 24
                             implicitWidth: width
                             implicitHeight: height
                             anchors.verticalCenter: parent.verticalCenter
@@ -784,22 +793,34 @@ Item {
                                 implicitHeight: root.compactMenu ? 22 : 24
                                 width: implicitWidth
                                 height: implicitHeight
+                                x: root.compactMenu ? wifiSwitch.width - width : (wifiSwitch.width - width) / 2
+                                y: (wifiSwitch.height - height) / 2
                                 radius: height / 2
                                 color: wifiSwitch.checked
                                     ? (root.compactMenu ? Tokens.menuSwitch : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.85))
                                     : (root.compactMenu ? Tokens.menuLine : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35))
                                 border.color: wifiSwitch.activeFocus ? (root.compactMenu ? Tokens.menuAccent : Tokens.accent) : "transparent"
                                 border.width: 1
-                                Behavior on color { ColorAnimation { duration: 160 } }
+                                Behavior on color {
+                                    enabled: !Tokens.reduceMotion
+                                    ColorAnimation { duration: Tokens.fastMotion }
+                                }
 
                                 Rectangle {
                                     width: root.compactMenu ? 16 : 18
                                     height: width
                                     radius: width / 2
                                     y: (parent.height - height) / 2
-                                    x: wifiSwitch.checked ? parent.width - width - 3 : 3
+                                    id: switchThumb
+                                    readonly property real targetX: wifiSwitch.checked ? parent.width - width - 3 : 3
+                                    x: targetX
                                     color: wifiSwitch.checked ? Tokens.on_accent : (root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary)
-                                    Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                    Behavior on x {
+                                        enabled: !Tokens.reduceMotion
+                                        onEnabledChanged: if (!enabled && animation.running)
+                                            switchThumb.x = Qt.binding(() => switchThumb.targetX)
+                                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
                                 }
                             }
                             contentItem: Item {}
@@ -838,7 +859,7 @@ Item {
                                     to: 360
                                     duration: 1000
                                     loops: Animation.Infinite
-                                    running: root.isScanning && !root.settingsPage
+                                    running: root.isScanning && !root.settingsPage && !Tokens.reduceMotion
                                 }
                             }
 
@@ -979,9 +1000,9 @@ Item {
                     color: Networking.connectivity === NetworkConnectivity.Full
                         ? Tokens.accent
                         : (Networking.connectivity === NetworkConnectivity.Limited
-                            ? Qt.rgba(0.95, 0.77, 0.48, 1.0)
+                            ? Tokens.warning
                             : (Networking.connectivity === NetworkConnectivity.Portal
-                                ? Qt.rgba(0.95, 0.77, 0.48, 1.0)
+                                ? Tokens.warning
                                 : Tokens.text_secondary))
                 }
 
@@ -1026,10 +1047,10 @@ Item {
                     Layout.fillWidth: true
                     Layout.leftMargin: root.compactMenu ? 8 : 0
                     Layout.rightMargin: root.compactMenu ? 8 : 0
-                    visible: root.connectedNetwork !== null
+                    visible: !root.compactMenu && root.connectedNetwork !== null
 
                     Text {
-                        text: root.compactMenu ? qsTr("Current Network") : "Current connection"
+                        text: "Current connection"
                         font.capitalization: root.settingsPage || root.compactMenu ? Font.MixedCase : Font.AllUppercase
                         font.letterSpacing: root.settingsPage || root.compactMenu ? 0 : 1.1
                         font.pixelSize: root.settingsPage ? 15 : root.compactMenu ? 12 : 10
@@ -1050,7 +1071,8 @@ Item {
                 }
 
                 Repeater {
-                    model: root.connectedNetwork ? [root.connectedNetwork] : []
+                    model: root.editingPassword ? [root.selectedNetwork]
+                        : root.connectedNetwork ? [root.connectedNetwork] : []
                     delegate: networkRowDelegate
                 }
 
@@ -1073,7 +1095,7 @@ Item {
                     Layout.topMargin: root.compactMenu && root.connectedNetwork ? 5 : 0
                     text: root.compactMenu ? qsTr("Known Networks")
                         : root.settingsPage ? qsTr("Saved networks") : "Saved & in range"
-                    visible: root.knownNetworks.length > 0
+                    visible: root.knownNetworks.length > 0 && !root.editingPassword
                     font.capitalization: root.settingsPage || root.compactMenu ? Font.MixedCase : Font.AllUppercase
                     font.letterSpacing: root.settingsPage || root.compactMenu ? 0 : 1.1
                     font.pixelSize: root.settingsPage ? 15 : root.compactMenu ? 12 : 10
@@ -1082,7 +1104,7 @@ Item {
                 }
 
                 Repeater {
-                    model: root.knownNetworks
+                    model: root.editingPassword ? [] : root.knownNetworks
                     delegate: networkRowDelegate
                 }
 
@@ -1090,7 +1112,7 @@ Item {
                     id: otherNetworksToggle
                     objectName: root.compactMenu ? "wifiCompactOtherNetworks" : ""
                     Layout.fillWidth: true
-                    visible: root.compactMenu && root.canBrowseNetworks
+                    visible: root.compactMenu && root.canBrowseNetworks && !root.editingPassword
                     Layout.topMargin: root.connectedNetwork || root.knownNetworks.length > 0 ? 3 : 0
                     implicitHeight: 31
                     leftPadding: 8
@@ -1098,11 +1120,7 @@ Item {
                     Accessible.name: root.otherNetworksExpanded ? qsTr("Hide other networks") : qsTr("Show other networks")
                     Accessible.expandable: true
                     Accessible.expanded: root.otherNetworksExpanded
-                    onClicked: {
-                        if (root.otherNetworksExpanded && root.selectedNetwork
-                                && root.nearbyNetworks.includes(root.selectedNetwork)) root.cancelPassword();
-                        root.otherNetworksExpanded = !root.otherNetworksExpanded;
-                    }
+                    onClicked: root.otherNetworksExpanded = !root.otherNetworksExpanded
                     Keys.onReturnPressed: otherNetworksToggle.clicked()
                     contentItem: RowLayout {
                         Text {
@@ -1131,7 +1149,10 @@ Item {
                         color: otherNetworksToggle.hovered ? Tokens.menuHover : "transparent"
                         border.color: otherNetworksToggle.visualFocus ? Tokens.menuAccent : "transparent"
                         border.width: otherNetworksToggle.visualFocus ? 2 : 0
-                        Behavior on color { ColorAnimation { duration: 120 } }
+                        Behavior on color {
+                            enabled: !Tokens.reduceMotion
+                            ColorAnimation { duration: Tokens.fastMotion }
+                        }
                     }
                 }
 
@@ -1158,7 +1179,7 @@ Item {
                 }
 
                 Repeater {
-                    model: !root.compactMenu || root.otherNetworksExpanded ? root.nearbyNetworks : []
+                    model: !root.editingPassword && (!root.compactMenu || root.otherNetworksExpanded) ? root.nearbyNetworks : []
                     delegate: networkRowDelegate
                 }
 
@@ -1168,13 +1189,13 @@ Item {
                     Layout.rightMargin: root.compactMenu ? 12 : 0
                     visible: root.wifiDevice !== null && Networking.wifiEnabled
                         && !root.hotspotBlocksSelectedWifi && root.isScanning
-                        && (!root.compactMenu || root.otherNetworksExpanded)
+                        && (!root.compactMenu || (root.otherNetworksExpanded && !root.editingPassword))
                     spacing: 8
 
                     BusyIndicator {
                         objectName: root.compactMenu ? "wifiCompactScanIndicator" : ""
                         visible: !root.compactMenu
-                        running: visible
+                        running: visible && !Tokens.reduceMotion
                         implicitWidth: 20
                         implicitHeight: 20
                     }
@@ -1201,7 +1222,8 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     Layout.leftMargin: 8
-                    visible: root.compactMenu && root.otherNetworksExpanded && !root.isScanning && root.nearbyNetworks.length === 0
+                    visible: root.compactMenu && root.otherNetworksExpanded && !root.editingPassword
+                        && !root.isScanning && root.nearbyNetworks.length === 0
                     text: qsTr("No nearby networks found")
                     color: Tokens.menuMuted
                     font.pixelSize: 12
@@ -1213,55 +1235,58 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            visible: root.compactMenu
+            visible: root.compactMenu && !root.editingPassword
             implicitHeight: 1
             color: Tokens.menuLine
         }
 
-        ItemDelegate {
-            id: wifiSettingsLink
-            objectName: root.compactMenu ? "wifiCompactSettings" : ""
-            Layout.fillWidth: true
-            visible: root.compactMenu
-            implicitHeight: 33
-            leftPadding: 8
-            rightPadding: 8
-            Accessible.name: qsTr("Open Wi-Fi Settings")
-            Keys.onReturnPressed: wifiSettingsLink.clicked()
-            onClicked: root.requestSettings("network#wifi")
-            HoverHandler { cursorShape: Qt.PointingHandCursor }
-            contentItem: RowLayout {
-                spacing: 9
-                Text {
-                    text: "󰒓"
-                    font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 13
-                    color: Tokens.menuMuted
-                    Accessible.ignored: true
+        Repeater {
+            model: [
+                { name: "wifiCompactSettings", label: qsTr("Wi-Fi Settings"), route: "network#wifi" },
+                { name: "wifiCompactHotspotSettings", label: qsTr("Hotspot Settings"), route: "network#hotspot" }
+            ]
+            delegate: ItemDelegate {
+                id: settingsLink
+                required property var modelData
+                objectName: root.compactMenu ? modelData.name : ""
+                Layout.fillWidth: true
+                visible: root.compactMenu && !root.editingPassword
+                implicitHeight: Tokens.rowHeight
+                leftPadding: 8
+                rightPadding: 8
+                Accessible.name: qsTr("Open %1").arg(modelData.label)
+                Keys.onReturnPressed: settingsLink.clicked()
+                onClicked: root.requestSettings(modelData.route)
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                contentItem: RowLayout {
+                    spacing: 9
+                    Text {
+                        Layout.fillWidth: true
+                        text: settingsLink.modelData.label
+                        font.pixelSize: 13
+                        color: settingsLink.hovered || settingsLink.visualFocus
+                            ? Tokens.menuAccent : Tokens.menuText
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    Text {
+                        objectName: root.compactMenu && settingsLink.modelData.route === "network#wifi"
+                            ? "wifiCompactFooterArrow" : ""
+                        text: "›"
+                        font.pixelSize: 15
+                        color: Tokens.menuMuted
+                        Accessible.ignored: true
+                    }
                 }
-                Text {
-                    Layout.fillWidth: true
-                    text: qsTr("Wi-Fi Settings")
-                    font.pixelSize: 13
-                    color: wifiSettingsLink.hovered || wifiSettingsLink.visualFocus
-                        ? Tokens.menuAccent : Tokens.menuText
-                    verticalAlignment: Text.AlignVCenter
+                background: Rectangle {
+                    radius: 10
+                    color: settingsLink.hovered ? Tokens.menuHover : "transparent"
+                    border.color: settingsLink.visualFocus ? Tokens.menuAccent : "transparent"
+                    border.width: settingsLink.visualFocus ? 2 : 0
+                    Behavior on color {
+                        enabled: !Tokens.reduceMotion
+                        ColorAnimation { duration: Tokens.fastMotion }
+                    }
                 }
-                Text {
-                    objectName: root.compactMenu ? "wifiCompactFooterArrow" : ""
-                    text: "›"
-                    font.pixelSize: 15
-                    color: Tokens.menuMuted
-                    Accessible.ignored: true
-                }
-            }
-            background: Rectangle {
-                radius: 10
-                color: wifiSettingsLink.hovered
-                        ? Tokens.menuHover : "transparent"
-                border.color: wifiSettingsLink.visualFocus ? Tokens.menuAccent : "transparent"
-                border.width: wifiSettingsLink.visualFocus ? 2 : 0
-                Behavior on color { ColorAnimation { duration: 120 } }
             }
         }
     }
@@ -1275,21 +1300,19 @@ Item {
             required property var modelData
 
             property var network: modelData
+            readonly property string connectionDetailsKey: root.connectionKey(root.wifiDevice, network)
             readonly property bool isCurrent: network.connected
             readonly property bool passwordPrompt: root.selectedNetwork === network
             readonly property bool showingDetails: root.detailsNetwork === network
             readonly property bool confirmingForget: root.forgetConfirmationNetwork === network
             readonly property bool ownOperation: root.operationPending && root.pendingNetwork === network
+            readonly property bool connecting: ownOperation && root.pendingAction === "connect"
 
             Layout.fillWidth: true
-            implicitHeight: root.compactMenu ? Math.max(networkRow.isCurrent ? 41 : 34, rowContents.implicitHeight + 8)
+            implicitHeight: root.compactMenu ? Math.max(Tokens.rowHeight, rowContents.implicitHeight + Tokens.spaceSm)
                 : rowContents.implicitHeight + (root.settingsPage ? 26 : 14)
-            radius: root.compactMenu ? 8 : root.settingsPage ? 9 : 12
-            color: root.compactMenu ? (networkRow.isCurrent
-                ? Tokens.menuSelected
-                : rowHover.hovered
-                    ? Tokens.menuHover
-                    : "transparent")
+            radius: root.compactMenu ? Tokens.controlRadius : root.settingsPage ? 9 : 12
+            color: root.compactMenu ? (passwordPrompt ? Tokens.cardFill : rowHover.hovered ? Tokens.menuHover : "transparent")
                 : root.settingsPage ? (rowHover.hovered ? Tokens.surface : Tokens.surface_low) : isCurrent
                 ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)
                 : (rowHover.hovered
@@ -1301,8 +1324,14 @@ Item {
                 : (networkRow.activeFocus ? Tokens.accent
                     : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.20))
             border.width: networkRow.activeFocus ? 2 : root.compactMenu ? 0 : 1
-            Behavior on color { ColorAnimation { duration: 120 } }
-            Behavior on border.color { ColorAnimation { duration: 120 } }
+            Behavior on color {
+                enabled: !Tokens.reduceMotion
+                ColorAnimation { duration: Tokens.fastMotion }
+            }
+            Behavior on border.color {
+                enabled: !Tokens.reduceMotion
+                ColorAnimation { duration: Tokens.fastMotion }
+            }
 
             HoverHandler { id: rowHover; cursorShape: root.compactMenu ? Qt.PointingHandCursor : Qt.ArrowCursor }
             Accessible.role: root.compactMenu ? Accessible.Button : Accessible.ListItem
@@ -1311,11 +1340,12 @@ Item {
                 + (network.security !== WifiSecurityType.Open && network.security !== WifiSecurityType.None
                     ? ", secured" : "")
             activeFocusOnTab: root.compactMenu
+            onActiveFocusChanged: if (activeFocus) root.revealCompactRow(networkRow)
             Accessible.onPressAction: networkRow.activateCompact()
             Keys.onPressed: (event) => {
                 if (root.compactMenu && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                         || event.key === Qt.Key_Space) && !networkRow.passwordPrompt) {
-                    networkRow.activateCompact();
+                    if (!event.isAutoRepeat) networkRow.activateCompact();
                     event.accepted = true;
                 }
             }
@@ -1336,7 +1366,10 @@ Item {
                 height: networkHeader.height
                 cursorShape: Qt.PointingHandCursor
                 z: 1
-                onClicked: networkRow.activateCompact()
+                onClicked: {
+                    networkRow.forceActiveFocus();
+                    networkRow.activateCompact();
+                }
             }
 
             ColumnLayout {
@@ -1381,8 +1414,8 @@ Item {
                             color: networkRow.isCurrent ? Tokens.menuAccent : Tokens.menuHover
                             Text {
                                 anchors.centerIn: parent
-                                text: root.signalGlyph(networkRow.network)
-                                font.family: "JetBrainsMono Nerd Font"
+                                text: networkRow.isCurrent ? "󰖩" : root.signalGlyph(networkRow.network)
+                                font.family: Tokens.iconFamily
                                 font.pixelSize: 14
                                 color: networkRow.isCurrent ? Tokens.on_accent : Tokens.menuMuted
                                 Accessible.ignored: true
@@ -1396,9 +1429,14 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: networkRow.network.name || "Hidden network"
-                            font.pixelSize: root.compactMenu ? 13 : root.settingsPage ? 14 : 13
-                            font.weight: root.settingsPage || networkRow.isCurrent ? Font.DemiBold : Font.Normal
+                            id: networkName
+                            text: networkRow.network.name || qsTr("Hidden network")
+                            font.family: Tokens.fontFamily
+                            font.pixelSize: root.settingsPage ? Tokens.textSection : Tokens.textBody
+                            ToolTip.visible: root.compactMenu && networkName.truncated && rowHover.hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: networkName.text
+                            font.weight: root.settingsPage || networkRow.isCurrent || networkRow.passwordPrompt ? Font.DemiBold : Font.Normal
                             color: root.compactMenu ? Tokens.menuText : Tokens.text_primary
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
@@ -1406,16 +1444,15 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            visible: !root.compactMenu || networkRow.isCurrent || networkRow.ownOperation
+                            objectName: root.compactMenu ? "wifiCompactNetworkStatus" : ""
+                            visible: !root.compactMenu || networkRow.isCurrent || networkRow.connecting
                             text: root.compactMenu
-                                ? (networkRow.ownOperation && root.pendingAction === "connect"
-                                    ? qsTr("Connecting… · Click to cancel")
-                                    : qsTr("%1% signal").arg(root.signalPercent(networkRow.network)))
+                                ? (networkRow.connecting ? qsTr("Connecting… · Click to cancel") : qsTr("Connected"))
                                 : root.securityLabel(networkRow.network)
                                     + (!root.settingsPage && networkRow.network.known ? " · Saved" : "")
                                     + (networkRow.isCurrent ? " · Connected" : "")
                             font.pixelSize: root.settingsPage ? 12 : 10
-                            color: root.compactMenu ? (networkRow.isCurrent ? Tokens.menuAccent : Tokens.menuMuted) : !root.settingsPage && networkRow.isCurrent ? Tokens.accent : Tokens.text_secondary
+                            color: root.compactMenu ? Tokens.menuMuted : !root.settingsPage && networkRow.isCurrent ? Tokens.accent : Tokens.text_secondary
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
                         }
@@ -1426,25 +1463,15 @@ Item {
                             && networkRow.network.security !== WifiSecurityType.None
                             && !networkRow.isCurrent
                         text: "󰌾"
-                        font.family: "JetBrainsMono Nerd Font"
+                        font.family: Tokens.iconFamily
                         font.pixelSize: 14
                         color: Tokens.menuMuted
                         Accessible.name: "Secured network"
                     }
 
-                    Text {
-                        objectName: root.compactMenu ? "wifiCompactSelectionMark" : ""
-                        visible: root.compactMenu && networkRow.isCurrent
-                        text: "✓"
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        color: Tokens.menuAccent
-                        Accessible.name: qsTr("Connected")
-                    }
-
                     ToolButton {
                         id: compactWifiDetails
-                        visible: root.compactMenu && networkRow.isCurrent
+                        visible: root.compactMenu && !root.editingPassword
                         implicitWidth: 28
                         implicitHeight: 28
                         Accessible.name: (networkRow.showingDetails ? qsTr("Hide details for %1")
@@ -1499,7 +1526,7 @@ Item {
                             font.weight: Font.Medium
                             color: !connectBtn.enabled ? Tokens.text_secondary
                                 : root.settingsPage ? Tokens.text_primary
-                                : (networkRow.isCurrent ? Qt.rgba(0.95, 0.45, 0.47, 1.0) : (connectBtn.down ? Tokens.text_primary : Tokens.accent))
+                                : (networkRow.isCurrent ? Tokens.danger : (connectBtn.down ? Tokens.text_primary : Tokens.accent))
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
@@ -1508,15 +1535,18 @@ Item {
                             color: root.settingsPage ? (connectBtn.hovered ? Tokens.surface_high : Tokens.surface)
                                 : !connectBtn.enabled ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.2)
                                 : (networkRow.isCurrent
-                                    ? (connectBtn.hovered ? Qt.rgba(0.92, 0.38, 0.4, 0.22) : Qt.rgba(0.92, 0.38, 0.4, 0.12))
+                                    ? (connectBtn.hovered ? Qt.alpha(Tokens.danger, 0.22) : Qt.alpha(Tokens.danger, 0.12))
                                     : (connectBtn.hovered ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.24) : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)))
                             border.color: root.settingsPage ? (connectBtn.visualFocus ? Tokens.focus_ring : Tokens.outline)
                                 : !connectBtn.enabled ? Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.2)
                                 : (networkRow.isCurrent
-                                    ? Qt.rgba(0.92, 0.38, 0.4, 0.45)
+                                    ? Qt.alpha(Tokens.danger, 0.45)
                                     : (connectBtn.hovered ? Tokens.accent : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.38)))
                             border.width: 1
-                            Behavior on color { ColorAnimation { duration: 120 } }
+                            Behavior on color {
+                                enabled: !Tokens.reduceMotion
+                                ColorAnimation { duration: Tokens.fastMotion }
+                            }
                         }
                     }
 
@@ -1540,7 +1570,10 @@ Item {
                             color: rowMoreBtn.hovered ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.6) : "transparent"
                             border.color: rowMoreBtn.hovered ? Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.3) : "transparent"
                             border.width: 1
-                            Behavior on color { ColorAnimation { duration: 120 } }
+                            Behavior on color {
+                                enabled: !Tokens.reduceMotion
+                                ColorAnimation { duration: Tokens.fastMotion }
+                            }
                         }
 
                         ActionMenu {
@@ -1584,61 +1617,89 @@ Item {
                         color: Tokens.text_secondary
                         textFormat: Text.PlainText
                     }
+
+                    RoundedButton {
+                        visible: root.compactMenu
+                        text: qsTr("Settings…")
+                        enabled: !root.operationPending && !root.editingPassword
+                        Accessible.name: qsTr("Open details for %1 in Settings")
+                            .arg(networkRow.network.name || qsTr("Wi-Fi network"))
+                        onClicked: root.requestSettings("network#wifi#" + encodeURIComponent(networkRow.connectionDetailsKey))
+                    }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true
+                    Layout.margins: root.compactMenu ? Tokens.spaceXs : 0
                     visible: networkRow.passwordPrompt
-                    spacing: 7
+                    spacing: root.compactMenu ? Tokens.spaceSm : 7
 
-                    RowLayout {
+                    Rectangle {
                         Layout.fillWidth: true
-                        spacing: 6
+                        implicitHeight: passwordControls.implicitHeight
+                        radius: Tokens.controlRadius
+                        color: root.compactMenu ? Tokens.menuSurfaceTop : "transparent"
+                        border.width: root.compactMenu ? 1 : 0
+                        border.color: passwordField.activeFocus ? Tokens.focus_ring : Tokens.menuLine
 
-                        TextField {
-                            id: passwordField
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 90
-                            implicitHeight: 34
-                            placeholderText: "Wi-Fi password"
-                            echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
-                            text: root.passwordText
-                            Accessible.name: "Password for " + (networkRow.network.name || "network")
-                            onTextChanged: root.passwordText = text
-                            onAccepted: root.connectNetwork(networkRow.network, true)
-                            onVisibleChanged: {
-                                if (visible) forceActiveFocus();
-                            }
-                            background: Rectangle {
-                                radius: 14
-                                color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.8)
-                                border.color: passwordField.activeFocus ? Tokens.accent : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
-                                border.width: passwordField.activeFocus ? 2 : 1
-                            }
-                            color: Tokens.text_primary
-                            selectionColor: Tokens.accent
-                        }
+                        RowLayout {
+                            id: passwordControls
+                            anchors.fill: parent
+                            spacing: root.compactMenu ? 0 : 6
 
-                        ToolButton {
-                            id: showPassBtn
-                            implicitWidth: 50
-                            implicitHeight: 34
-                            text: root.showPassword ? "Hide" : "Show"
-                            Accessible.name: root.showPassword ? "Hide password" : "Show password"
-                            onClicked: root.showPassword = !root.showPassword
-                            contentItem: Text {
-                                text: showPassBtn.text
-                                font.pixelSize: 11
-                                font.weight: Font.Medium
-                                color: showPassBtn.hovered ? Tokens.text_primary : Tokens.text_secondary
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+                            TextField {
+                                id: passwordField
+                                objectName: root.compactMenu ? "wifiCompactPasswordField" : ""
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 90
+                                implicitHeight: 34
+                                placeholderText: qsTr("Wi-Fi password")
+                                echoMode: root.showPassword ? TextInput.Normal : TextInput.Password
+                                text: root.passwordText
+                                Accessible.name: qsTr("Password for %1").arg(networkRow.network.name || qsTr("network"))
+                                onTextChanged: root.passwordText = text
+                                onAccepted: root.connectNetwork(networkRow.network, true)
+                                Component.onCompleted: if (visible && root.compactMenu) forceActiveFocus()
+                                onVisibleChanged: if (visible) forceActiveFocus()
+                                background: Rectangle {
+                                    visible: !root.compactMenu
+                                    radius: 14
+                                    color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.8)
+                                    border.color: passwordField.activeFocus ? Tokens.accent : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
+                                    border.width: passwordField.activeFocus ? 2 : 1
+                                }
+                                color: Tokens.text_primary
+                                selectionColor: Tokens.accent
+                                selectedTextColor: Tokens.on_accent
+                                Binding { target: passwordField; property: "font.pixelSize"; value: Tokens.textBody; when: root.compactMenu }
                             }
-                            background: Rectangle {
-                                radius: 14
-                                color: showPassBtn.hovered ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.7) : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.35)
-                                border.color: showPassBtn.hovered ? Tokens.outline : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.25)
-                                border.width: 1
+
+                            ToolButton {
+                                id: showPassBtn
+                                objectName: root.compactMenu ? "wifiCompactPasswordVisibility" : ""
+                                implicitWidth: root.compactMenu ? 30 : 50
+                                implicitHeight: root.compactMenu ? 28 : 34
+                                Layout.rightMargin: root.compactMenu ? 3 : 0
+                                text: root.showPassword ? qsTr("Hide") : qsTr("Show")
+                                Accessible.name: root.showPassword ? qsTr("Hide password") : qsTr("Show password")
+                                onClicked: root.showPassword = !root.showPassword
+                                contentItem: Text {
+                                    text: root.compactMenu ? (root.showPassword ? "󰈉" : "󰈈") : showPassBtn.text
+                                    font.family: root.compactMenu ? Tokens.iconFamily : Tokens.fontFamily
+                                    font.pixelSize: root.compactMenu ? 16 : 11
+                                    font.weight: root.compactMenu ? Font.Normal : Font.Medium
+                                    color: showPassBtn.hovered || showPassBtn.visualFocus ? Tokens.text_primary : Tokens.text_secondary
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                                background: Rectangle {
+                                    radius: root.compactMenu ? 6 : 14
+                                    color: root.compactMenu ? (showPassBtn.hovered ? Tokens.menuHover : "transparent")
+                                        : Qt.alpha(Tokens.surface_high, showPassBtn.hovered ? 0.7 : 0.35)
+                                    border.color: showPassBtn.visualFocus ? Tokens.focus_ring
+                                        : showPassBtn.hovered ? Tokens.outline : Qt.alpha(Tokens.outline, 0.25)
+                                    border.width: root.compactMenu && !showPassBtn.visualFocus ? 0 : 1
+                                }
                             }
                         }
                     }
@@ -1649,45 +1710,51 @@ Item {
 
                         RoundedButton {
                             id: cancelPassBtn
-                            text: "Cancel"
-                            implicitHeight: 28
+                            text: qsTr("Cancel")
+                            implicitHeight: root.compactMenu ? 30 : 28
                             implicitWidth: 64
                             enabled: !root.operationPending
                             onClicked: root.cancelPassword()
                             contentItem: Text {
                                 text: cancelPassBtn.text
-                                font.pixelSize: 11
-                                color: cancelPassBtn.hovered ? Tokens.text_primary : Tokens.text_secondary
+                                font.pixelSize: root.compactMenu ? Tokens.textSmall : 11
+                                color: root.compactMenu || cancelPassBtn.hovered ? Tokens.text_primary : Tokens.text_secondary
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
                             background: Rectangle {
-                                radius: 14
-                                color: cancelPassBtn.hovered ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.6) : "transparent"
-                                border.color: cancelPassBtn.hovered ? Tokens.outline : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.25)
-                                border.width: 1
+                                radius: root.compactMenu ? 7 : 14
+                                color: cancelPassBtn.hovered ? Qt.alpha(Tokens.surface_high, 0.6) : "transparent"
+                                border.color: cancelPassBtn.visualFocus ? Tokens.focus_ring
+                                    : cancelPassBtn.hovered ? Tokens.outline : Qt.alpha(Tokens.outline, 0.25)
+                                border.width: root.compactMenu && !cancelPassBtn.visualFocus ? 0 : 1
                             }
                         }
 
                         RoundedButton {
                             id: submitPassBtn
-                            text: "Connect"
-                            implicitHeight: 28
+                            objectName: root.compactMenu ? "wifiCompactPasswordSubmit" : ""
+                            text: root.compactMenu ? qsTr("Join") : qsTr("Connect")
+                            implicitHeight: root.compactMenu ? 30 : 28
                             implicitWidth: 72
+                            opacity: root.compactMenu || enabled ? 1 : 0.5
                             enabled: root.passwordText.length > 0 && !root.operationPending
                                 && !root.hotspotBlocksSelectedWifi
                             onClicked: root.connectNetwork(networkRow.network, true)
                             contentItem: Text {
                                 text: submitPassBtn.text
-                                font.pixelSize: 11
+                                font.pixelSize: root.compactMenu ? Tokens.textSmall : 11
                                 font.weight: Font.Medium
                                 color: submitPassBtn.enabled ? Tokens.on_accent : Tokens.text_secondary
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
                             background: Rectangle {
-                                radius: 14
-                                color: submitPassBtn.enabled ? (submitPassBtn.hovered ? Qt.darker(Tokens.accent, 1.1) : Tokens.accent) : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.2)
+                                radius: root.compactMenu ? 7 : 14
+                                color: submitPassBtn.enabled ? (submitPassBtn.hovered ? Qt.darker(Tokens.accent, 1.1) : Tokens.accent)
+                                    : root.compactMenu ? Tokens.menuLine : Qt.alpha(Tokens.surface_high, 0.2)
+                                border.width: root.compactMenu && submitPassBtn.visualFocus ? 1 : 0
+                                border.color: Tokens.focus_ring
                             }
                         }
                     }
@@ -1739,16 +1806,16 @@ Item {
                             text: confirmForgetBtn.text
                             font.pixelSize: 11
                             font.weight: Font.Medium
-                            color: confirmForgetBtn.enabled ? Qt.rgba(0.95, 0.45, 0.47, 1.0) : Tokens.text_secondary
+                            color: confirmForgetBtn.enabled ? Tokens.danger : Tokens.text_secondary
                             horizontalAlignment: Text.AlignHCenter
                             verticalAlignment: Text.AlignVCenter
                         }
                         background: Rectangle {
                             radius: 14
                             color: confirmForgetBtn.enabled
-                                ? (confirmForgetBtn.hovered ? Qt.rgba(0.82, 0.25, 0.27, 0.28) : Qt.rgba(0.82, 0.25, 0.27, 0.16))
+                                ? (confirmForgetBtn.hovered ? Qt.alpha(Tokens.danger, 0.28) : Qt.alpha(Tokens.danger, 0.16))
                                 : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.2)
-                            border.color: confirmForgetBtn.enabled ? Qt.rgba(0.92, 0.38, 0.4, 0.75) : Tokens.outline
+                            border.color: confirmForgetBtn.enabled ? Qt.alpha(Tokens.danger, 0.75) : Tokens.outline
                             border.width: 1
                         }
                     }

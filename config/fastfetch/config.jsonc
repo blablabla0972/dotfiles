@@ -9,9 +9,9 @@
       "3": "magenta"
     },
     "padding": {
-      "top": 2,
+      "top": 1,
       "left": 1,
-      "right": 3
+      "right": 2
     }
   },
   "display": {
@@ -44,7 +44,7 @@
     },
     {
       "type": "os",
-      "key": "  Distro   ",
+      "key": "󰣇  Distro   ",
       "keyColor": "blue"
     },
     {

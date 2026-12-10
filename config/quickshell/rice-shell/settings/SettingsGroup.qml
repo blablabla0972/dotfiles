@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import "../theme"
 
 Item {
     id: group
@@ -14,7 +15,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: 10
+        radius: Tokens.cardRadius
         color: group.surface
         border.color: group.rule
     }

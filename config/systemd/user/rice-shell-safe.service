@@ -1,0 +1,12 @@
+[Unit]
+Description=Rice Shell Safe Mode
+PartOf=graphical-session.target
+After=graphical-session.target rice-shell.service
+Conflicts=rice-shell.service
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=-/usr/bin/hyprctl notify -1 12000 "rgb(e9a253)" "Rice Safe Mode | Super+Enter for terminal | Super+Ctrl+Shift+R to restart Rice"
+Slice=session.slice

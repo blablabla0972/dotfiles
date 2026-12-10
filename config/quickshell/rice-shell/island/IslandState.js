@@ -10,8 +10,8 @@ var State = {
 };
 
 var Dashboard = {
-    width: 900,
-    height: 520,
+    width: 1040,
+    height: 552,
     radius: 24,
     drawerWidth: 360
 };
@@ -23,7 +23,7 @@ function normalizeDashboardTab(tab) {
 function normalizeSideDrawer(type) {
     if (typeof type !== "string") return "";
     var drawer = type.trim().toLowerCase();
-    return drawer === "wifi" || drawer === "bluetooth" || drawer === "hotspot" || drawer === "audio" ? drawer : "";
+    return ["wifi", "bluetooth", "hotspot", "audio", "dnd", "night-light"].includes(drawer) ? drawer : "";
 }
 
 function resolveState(currentAlert, hasMedia, isHovered, isPinned, dashboardOpen) {
@@ -44,12 +44,11 @@ function dashboardGeometry(screenWidth, screenHeight, antiCornerRadius) {
         ? Math.max(0, antiCornerRadius) : 7;
     var margin = 12;
     var cardWidth = Math.min(Dashboard.width, Math.max(1, width - 2 * margin - 2 * anti));
-    var cardHeight = Math.min(Dashboard.height, Math.max(1, height - 16));
     var drawerWidth = Math.min(Dashboard.drawerWidth, cardWidth);
     var sideBySide = width >= cardWidth + drawerWidth + 12 + 2 * margin + 2 * anti;
     return {
         width: cardWidth,
-        height: cardHeight,
+        height: Math.min(Dashboard.height, Math.max(1, height - 16)),
         radius: Dashboard.radius,
         sideBySide: sideBySide,
         drawerOverlay: !sideBySide,
@@ -60,8 +59,6 @@ function dashboardGeometry(screenWidth, screenHeight, antiCornerRadius) {
 
 function targetDimensions(state, details) {
     switch (state) {
-        case State.IDLE:
-            return { width: 138, height: 32, radius: 16 };
         case State.MEDIA:
             return { width: 232, height: 32, radius: 16 };
         case State.OSD:

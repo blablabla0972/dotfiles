@@ -45,7 +45,13 @@ class IslandMonitorDispatchTest(unittest.TestCase):
 Item {
     id: root
     property var islandInstances: [left, right]
-    property QtObject audio: QtObject { signal osdRequested(string icon, real progress) }
+    property QtObject audio: QtObject {
+        signal osdRequested(string icon, real progress)
+        signal volumeChanged()
+        signal micMuteChangedByBackend(bool muted)
+    }
+    QtObject { id: launcherVolume; function acknowledge() {} }
+    QtObject { id: presentationState; property bool blocked: false; function allowsOsd(kind) { return !blocked; } }
     QtObject {
         id: fakeHyprland
         property var focusedMonitor: ({ name: "DP-2" })
@@ -58,7 +64,8 @@ Item {
         property real lastProgress: -1
         property string lastKind: ""
         function triggerOsd(icon, progress, kind) { osds++; lastProgress = progress; lastKind = kind; }
-        function triggerNotification(summary, body, app, icon) { alerts++; }
+        function hasNotification(notificationId) { return false; }
+        function triggerNotification(summary, body, app, icon, notificationId, actions) { alerts++; }
     }
     QtObject {
         id: right
@@ -68,7 +75,8 @@ Item {
         property real lastProgress: -1
         property string lastKind: ""
         function triggerOsd(icon, progress, kind) { osds++; lastProgress = progress; lastKind = kind; }
-        function triggerNotification(summary, body, app, icon) { alerts++; }
+        function hasNotification(notificationId) { return false; }
+        function triggerNotification(summary, body, app, icon, notificationId, actions) { alerts++; }
     }
 """ + instance_fn + """
     QtObject {
@@ -84,9 +92,13 @@ Item {
         check(left.osds === 0 && right.osds === 1, "Audio signal did not target focused monitor once");
         check(right.lastProgress === 1.25 && right.lastKind === "volume", "Audio OSD data was altered");
 
+        presentationState.blocked = true;
+        audio.osdRequested("volume", 0.8);
+        check(right.osds === 1, "Presentation mode must suppress OSD");
+        presentationState.blocked = false;
         riceIpc.islandOsd("brightness", 0.65);
         riceIpc.islandNotify("Error", "details");
-        riceIpc.islandNotification("Hello", "body", "app", "icon");
+        riceIpc.islandNotification(42, "Hello", "body", "app", "icon", "[]");
         check(left.osds === 0 && left.alerts === 0, "unfocused monitor received feedback");
         check(right.osds === 2 && right.alerts === 2, "focused monitor missed feedback");
 
@@ -96,7 +108,7 @@ Item {
         check(left.lastProgress === 0.3 && left.lastKind === "volume", "switched Audio OSD targeted wrong state");
 
         riceIpc.islandOsd("volume", 0.3);
-        riceIpc.islandNotification("Hello", "body", "app", "icon");
+        riceIpc.islandNotification(42, "Hello", "body", "app", "icon", "[]");
         check(left.osds === 2 && left.alerts === 1, "focus switch failed");
         check(right.osds === 2 && right.alerts === 2, "previous monitor received feedback");
 
@@ -105,7 +117,7 @@ Item {
         check(left.alerts === 2 && right.alerts === 2, "fallback must target one monitor");
         root.islandInstances = [];
         riceIpc.islandOsd("brightness", 0.9);
-        riceIpc.islandNotification("None", "body", "app", "icon");
+        riceIpc.islandNotification(43, "None", "body", "app", "icon", "[]");
         check(left.osds === 2 && right.osds === 2, "detached monitors received feedback");
         Qt.exit(73);
     });

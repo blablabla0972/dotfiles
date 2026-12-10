@@ -65,11 +65,13 @@ class TelemetryScriptTest(unittest.TestCase):
         shell_dir = SYSTEM_QML.parents[1]
         with tempfile.TemporaryDirectory(prefix="rice-system-stale-test-") as directory:
             isolated = Path(directory)
-            for relative in ("dashboard/System.qml", "theme/Tokens.qml", "theme/qmldir"):
+            for relative in ("services/SystemTelemetry.qml",):
                 destination = isolated / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(shell_dir / relative, destination)
-            system_path = isolated / "dashboard/System.qml"
+            system_path = isolated / "services/SystemTelemetry.qml"
+            (isolated / "services/qmldir").write_text("singleton SystemTelemetry 1.0 SystemTelemetry.qml\n")
+            (isolated / "dashboard").mkdir()
             source = system_path.read_text()
             self.assertEqual(source.count("interval: 12000"), 1)
             system_path.write_text(source.replace("interval: 12000", "interval: 500"))
@@ -81,22 +83,19 @@ class TelemetryScriptTest(unittest.TestCase):
             (isolated / "shell.qml").write_text('''
 import QtQuick
 import Quickshell
-import "./dashboard"
+import "./services"
 ShellRoot {
-    FloatingWindow {
-        width: 800; height: 480; visible: true
-        System { id: system; visible: true }
-    }
+    Component.onCompleted: SystemTelemetry.start()
     Timer {
         interval: 350; running: true; repeat: false
         onTriggered: {
-            if (!system.sampleHealthy) console.error("SYSTEM_STALE_FAIL: initial sample missing");
+            if (!SystemTelemetry.sampleHealthy) console.error("SYSTEM_STALE_FAIL: initial sample missing");
         }
     }
     Timer {
         interval: 1300; running: true; repeat: false
         onTriggered: {
-            if (system.sampleHealthy) console.error("SYSTEM_STALE_FAIL: hung stream still shown live");
+            if (SystemTelemetry.sampleHealthy) console.error("SYSTEM_STALE_FAIL: hung stream still shown live");
             else console.log("SYSTEM_STALE_PASS");
             Qt.quit();
         }
@@ -121,12 +120,14 @@ ShellRoot {
         with tempfile.TemporaryDirectory(prefix="rice-system-recovery-test-") as directory:
             isolated = Path(directory)
             for relative in (
-                "dashboard/System.qml", "theme/Tokens.qml", "theme/qmldir",
+                "services/SystemTelemetry.qml",
             ):
                 destination = isolated / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(shell_dir / relative, destination)
-            system_path = isolated / "dashboard/System.qml"
+            system_path = isolated / "services/SystemTelemetry.qml"
+            (isolated / "services/qmldir").write_text("singleton SystemTelemetry 1.0 SystemTelemetry.qml\n")
+            (isolated / "dashboard").mkdir()
             source = system_path.read_text()
             self.assertEqual(source.count("interval: 1500"), 1)
             # Exercise the real restart cadence rather than a shortened timer.
@@ -142,16 +143,13 @@ ShellRoot {
             (isolated / "shell.qml").write_text('''
 import QtQuick
 import Quickshell
-import "./dashboard"
+import "./services"
 ShellRoot {
-    FloatingWindow {
-        width: 800; height: 480; visible: true
-        System { id: system; visible: true }
-    }
+    Component.onCompleted: SystemTelemetry.start()
     Timer {
         interval: 300; running: true; repeat: false
         onTriggered: {
-            if (!system.sampleHealthy || system.cpuAvailable || system.ramPct !== null || system.diskPct !== null)
+            if (!SystemTelemetry.sampleHealthy || SystemTelemetry.validPercent(SystemTelemetry.sample.cpu_pct) || SystemTelemetry.sample.ram_pct !== null || SystemTelemetry.sample.disk_pct !== null)
                 console.error("SYSTEM_RECOVERY_FAIL: partial snapshot marked stale or unavailable metrics became values");
             else console.log("SYSTEM_PARTIAL_PASS");
         }
@@ -159,7 +157,7 @@ ShellRoot {
     Timer {
         interval: 2900; running: true; repeat: false
         onTriggered: {
-            if (!system.sampleHealthy || !system.cpuAvailable || system.cpuPct !== 42)
+            if (!SystemTelemetry.sampleHealthy || !SystemTelemetry.validPercent(SystemTelemetry.sample.cpu_pct) || SystemTelemetry.sample.cpu_pct !== 42)
                 console.error("SYSTEM_RECOVERY_FAIL: process did not restart with a fresh CPU sample");
             else console.log("SYSTEM_RECOVERY_PASS");
             Qt.quit();
@@ -190,11 +188,13 @@ ShellRoot {
         shell_dir = SYSTEM_QML.parents[1]
         with tempfile.TemporaryDirectory(prefix="rice-system-bad-json-test-") as directory:
             isolated = Path(directory)
-            for relative in ("dashboard/System.qml", "theme/Tokens.qml", "theme/qmldir"):
+            for relative in ("services/SystemTelemetry.qml",):
                 destination = isolated / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(shell_dir / relative, destination)
-            system_path = isolated / "dashboard/System.qml"
+            system_path = isolated / "services/SystemTelemetry.qml"
+            (isolated / "services/qmldir").write_text("singleton SystemTelemetry 1.0 SystemTelemetry.qml\n")
+            (isolated / "dashboard").mkdir()
             source = system_path.read_text()
             self.assertIn("interval: 12000", source)
             self.assertIn("interval: 1500", source)
@@ -214,17 +214,14 @@ ShellRoot {
             (isolated / "shell.qml").write_text('''
 import QtQuick
 import Quickshell
-import "./dashboard"
+import "./services"
 ShellRoot {
-    FloatingWindow {
-        width: 800; height: 480; visible: true
-        System { id: system; visible: true }
-    }
+    Component.onCompleted: SystemTelemetry.start()
     Timer {
         interval: 2000; running: true; repeat: false
         onTriggered: {
-            if (!system.sampleHealthy || system.cpuPct !== 61)
-                console.error("SYSTEM_CORRUPT_FAIL: malformed stream suppressed recovery; healthy=" + system.sampleHealthy + " cpu=" + system.cpuPct);
+            if (!SystemTelemetry.sampleHealthy || SystemTelemetry.sample.cpu_pct !== 61)
+                console.error("SYSTEM_CORRUPT_FAIL: malformed stream suppressed recovery; healthy=" + SystemTelemetry.sampleHealthy + " cpu=" + SystemTelemetry.sample.cpu_pct);
             else console.log("SYSTEM_CORRUPT_PASS");
             Qt.quit();
         }
@@ -241,71 +238,80 @@ ShellRoot {
         self.assertIn("SYSTEM_CORRUPT_PASS", output, output[-1200:])
 
     def test_native_system_view_streams_and_stops_when_hidden(self):
-        shell_dir = SYSTEM_QML.parents[1]
+        # System is a lazy-loaded page, not the owner of the persistent summary stream.
+        from qml_fixture import status_dependencies, isolated_qs_env
         with tempfile.TemporaryDirectory(prefix="rice-system-qml-test-") as directory:
             isolated = Path(directory)
-            for relative in (
-                "dashboard/System.qml", "dashboard/telemetry.py",
-                "theme/Tokens.qml", "theme/qmldir",
-            ):
-                destination = isolated / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(shell_dir / relative, destination)
-            (isolated / "shell.qml").write_text('''
-import QtQuick
+            status_dependencies(isolated)
+            service = isolated / "services/SystemTelemetry.qml"
+            service.write_text(service.read_text().replace("id: root", "id: root\n    property int probeProcessStarts: 0", 1)
+                               .replace("id: processReader", "id: processReader\n        onRunningChanged: if (running) root.probeProcessStarts++", 1))
+            path = isolated / "dashboard/System.qml"
+            path.write_text(path.read_text().replace("id: root", "id: root\n    readonly property int probeColumns: metricsGrid.columns", 1))
+            (isolated / "dashboard/telemetry.py").write_text(
+                "import json, sys, time\n"
+                "if '--processes' in sys.argv:\n"
+                "    print(json.dumps([{'pid': 41, 'name': 'fixture', 'cpu': 1, 'mib': 2}]), flush=True)\n"
+                "else:\n"
+                "    while True:\n"
+                "        print(json.dumps({'cpu_pct': 37, 'ram_pct': 40, 'disk_pct': 50}), flush=True); time.sleep(.05)\n"
+            )
+            (isolated / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import "./dashboard"
+import "./services"
 ShellRoot {
+    Component.onCompleted: SystemTelemetry.start()
     FloatingWindow {
         width: 800; height: 480; visible: true
-        System { id: system; visible: true }
+        Loader { id: page; active: false; sourceComponent: System { width: 724 } }
+    }
+    property int phase: 0
+    property int idleCount: 0
+    property int viewCount: 0
+    property int startsAtClose: 0
+    function check(ok, message) {
+        if (!ok) { console.error("SYSTEM_NATIVE_FAIL: " + message); Qt.exit(1); throw new Error(message); }
     }
     Timer {
-        interval: 900; running: true; repeat: false
+        interval: 120; running: true; repeat: true
         onTriggered: {
-            if (!system.sampleHealthy) console.error("SYSTEM_NATIVE_FAIL: no sample");
-            if (system.layoutColumns !== 2 || system.implicitHeight !== 370)
-                console.error("SYSTEM_LAYOUT_FAIL: normal viewport did not retain two columns");
-            system.width = 680;
-            if (system.layoutColumns !== 1 || system.implicitHeight !== 600)
-                console.error("SYSTEM_LAYOUT_FAIL: narrow viewport did not stack and grow");
-            system.width = 724;
-            if (system.layoutColumns !== 2 || system.implicitHeight !== 370)
-                console.error("SYSTEM_LAYOUT_FAIL: restored viewport did not return to normal");
-            system.visible = false;
-        }
-    }
-    Timer {
-        interval: 1200; running: true; repeat: false
-        onTriggered: {
-            if (system.sampleHealthy) console.error("SYSTEM_NATIVE_FAIL: hidden process active");
-            if (system.cpuHistory.length !== 0) console.error("SYSTEM_NATIVE_FAIL: hidden CPU history retained");
-            system.visible = true;
-        }
-    }
-    Timer {
-        interval: 2100; running: true; repeat: false
-        onTriggered: {
-            if (!system.sampleHealthy) console.error("SYSTEM_NATIVE_FAIL: restart did not sample");
-            else console.log("SYSTEM_NATIVE_PASS");
-            Qt.quit();
+            if (phase === 0) {
+                if (!SystemTelemetry.sampleHealthy || SystemTelemetry.history.length < 3) return;
+                check(!SystemTelemetry.processesRequested && SystemTelemetry.processes.length === 0 && SystemTelemetry.probeProcessStarts === 0, "idle requested processes");
+                idleCount = SystemTelemetry.history.length;
+                page.active = true; phase++;
+            } else if (phase === 1) {
+                if (!page.item || SystemTelemetry.processes.length === 0) return;
+                check(SystemTelemetry.processViews === 1 && SystemTelemetry.processesRequested, "loaded System did not request processes");
+                check(page.item.probeColumns === 3 && page.item.implicitHeight === 444, "normal viewport");
+                page.item.width = 680;
+                check(page.item.probeColumns === 1 && page.item.implicitHeight === 770, "narrow viewport");
+                page.item.width = 724;
+                check(page.item.probeColumns === 3 && page.item.implicitHeight === 444, "restored viewport");
+                check(SystemTelemetry.history.length >= idleCount, "history reset on opening");
+                viewCount = SystemTelemetry.history.length;
+                page.active = false; startsAtClose = SystemTelemetry.probeProcessStarts; phase++;
+            } else if (phase === 2) {
+                if (SystemTelemetry.processViews !== 0 || SystemTelemetry.history.length <= viewCount) return;
+                check(SystemTelemetry.sampleHealthy && !SystemTelemetry.processesRequested, "closing stopped summary or retained process ownership");
+                check(SystemTelemetry.probeProcessStarts === startsAtClose, "process polling continued after unloading");
+                page.active = true; phase++;
+            } else if (phase === 3) {
+                if (!page.item || SystemTelemetry.processViews !== 1 || SystemTelemetry.probeProcessStarts <= startsAtClose) return;
+                check(page.item.cpuPct === 37 && SystemTelemetry.history.length > viewCount, "reopen lost summary");
+                console.log("SYSTEM_NATIVE_PASS"); Qt.quit();
+            }
         }
     }
 }
-''', encoding="utf-8")
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software")
-            try:
-                result = subprocess.run(
-                    ["quickshell", "--path", str(isolated / "shell.qml"), "--no-color"],
-                    capture_output=True, text=True, timeout=8, env=env,
-                )
-            except FileNotFoundError:
-                self.skipTest("quickshell binary unavailable")
+''')
+            result = subprocess.run(["quickshell", "--path", str(isolated / "shell.qml"), "--no-color"],
+                                    capture_output=True, text=True, timeout=8, env=isolated_qs_env(isolated))
         output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, output[-1300:])
-        self.assertNotIn("SYSTEM_NATIVE_FAIL", output, output[-1300:])
-        self.assertNotIn("SYSTEM_LAYOUT_FAIL", output, output[-1300:])
-        self.assertIn("SYSTEM_NATIVE_PASS", output, output[-1300:])
+        self.assertEqual(result.returncode, 0, output)
+        self.assertNotRegex(output, r"ReferenceError|TypeError|SYSTEM_NATIVE_FAIL")
+        self.assertIn("SYSTEM_NATIVE_PASS", output)
 
     def test_config_stacks_at_narrow_width_and_restores(self):
         if not shutil.which("quickshell"):
@@ -476,9 +482,9 @@ class DynamicIslandDashboardArchitectureTest(unittest.TestCase):
         self.assertIn("IslandShape", island)
         self.assertNotIn("PanelWindow", content)
         self.assertIn("shape: islandShape", island)
-        # Dashboard geometry is capped at 900x520 and clamped to the live screen.
+        # Dashboard geometry is capped at 1040x552 and clamped to the live screen.
         state = ISLAND_STATE_JS.read_text()
-        self.assertRegex(state, r"var Dashboard = \{\s*width: 900,\s*height: 520")
+        self.assertRegex(state, r"var Dashboard = \{\s*width: 1040,\s*height: 552")
         self.assertIn("Math.min(Dashboard.width", state)
         self.assertIn("Math.min(Dashboard.height", state)
         self.assertIn("targetScreen?.width, targetScreen?.height, 7", island)
@@ -486,7 +492,9 @@ class DynamicIslandDashboardArchitectureTest(unittest.TestCase):
         # LayerShell mask verification
         self.assertIn("mask: Region", island)
         # Outside click and Escape key dismissal
-        self.assertIn("Keys.onEscapePressed", island)
+        self.assertIn('WlrLayershell.namespace: "rice-island-dismiss"', island)
+        self.assertIn("TapHandler { onTapped: islandWindow.dismissModal() }", island)
+        self.assertIn("Keys.onEscapePressed", content)
         self.assertIn("dismiss()", content)
         # Tab content inclusions
         self.assertIn("Home", content)
@@ -512,26 +520,27 @@ class DynamicIslandDashboardArchitectureTest(unittest.TestCase):
         # Reusable sliders own the interaction; QuickSettings routes values to services.
         self.assertEqual(content.count("QuickSettingSlider {"), 2)
         self.assertIn('label: qsTr("Volume")', content)
-        self.assertIn("Audio.setVolume(value)", content)
+        self.assertIn("Audio.requestOutputVolume(value)", content)
         self.assertIn("signal valueRequested(real value)", slider)
         self.assertIn("Accessible.role: Accessible.Slider", slider)
         self.assertIn('label: qsTr("Brightness")', content)
         self.assertIn("DesktopControls.setBrightness(value)", content)
         self.assertIn("brightnessctl", DESKTOP_CONTROLS_QML.read_text())
         # Reusable tiles own activation and details gestures; services own the actions.
-        self.assertEqual(content.count("QuickSettingTile {"), 7)
-        self.assertIn("acceptedButtons: Qt.LeftButton", tile)
+        self.assertEqual(content.count("QuickSettingTile {"), 8)
+        self.assertIn("onInvoked: if (root.canActivate) root.activated()", tile)
         self.assertIn("acceptedButtons: Qt.RightButton", tile)
         self.assertIn('label: qsTr("Wi-Fi")', content)
         self.assertIn('label: qsTr("Bluetooth")', content)
         self.assertIn('label: qsTr("Hotspot")', content)
         self.assertIn("&& !Hotspot.active", content)
-        self.assertIn('if (Hotspot.active) return qsTr("Used by Hotspot");', content)
-        self.assertIn("Networking.wifiEnabled = expectedWifiState", content)
-        self.assertIn("btAdapter.enabled = expectedBluetoothState", content)
+        self.assertIn("&& !Hotspot.busy", content)
+        self.assertIn("WifiDeviceMode.AccessPoint", content)
+        self.assertIn("Networking.wifiEnabled = !root.wifiEnabled", content)
+        self.assertIn("root.bluetoothAdapter.enabled = !root.bluetoothEnabled", content)
         self.assertIn("Hotspot.toggle()", content)
         self.assertIn('onDetailsRequested: root.requestSideDrawer("hotspot")', content)
-        self.assertIn("Mute", content)
+        self.assertIn("Audio.requestOutputMute()", content)
         self.assertIn("Do Not Disturb", content)
 
     def test_quick_setting_slider_native_pointer_keyboard_and_amplification(self):
@@ -565,9 +574,13 @@ QtObject {
     property color focus_ring: "#77caff"
 }
 ''')
+            from qml_fixture import offline_material
+            offline_material(isolated)
             (isolated / "main.qml").write_text('''import QtQuick
 import "./dashboard"
+import "./theme" as ShellTheme
 Window {
+    function reduceMotion() { ShellTheme.Tokens.reduceMotion = true; }
     width: 280; height: 100; visible: true
     QuickSettingSlider {
         objectName: "control"
@@ -617,11 +630,21 @@ int main(int argc, char **argv) {
     control->setProperty("value", 2.1);
     check(value() == 2.1 && control->property("normalizedValue").toDouble() == 1,
           "display clamp discarded the reported amplified value");
-    QTest::qWait(60);
-    const auto intermediate = control->property("displayedValue").toDouble();
-    check(intermediate > 0.05 && intermediate < 1, "external value update did not ease between positions");
-    QTest::qWait(180);
-    check(control->property("displayedValue").toDouble() == 1, "external value update did not settle");
+    auto displayed = [&]() { return control->property("displayedValue").toDouble(); };
+    check(QTest::qWaitFor([&] { return displayed() > 0.05 && displayed() < 1; }, 500),
+          "external value update did not ease between positions");
+    check(QTest::qWaitFor([&] { return displayed() == 1; }, 500), "external value update did not settle");
+    control->setProperty("value", 0.45);
+    check(QTest::qWaitFor([&] { return displayed() < 1 && displayed() > 0.3; }, 500),
+          "reversed backend update had no intermediate position");
+    QMetaObject::invokeMethod(window, "reduceMotion");
+    check(std::abs(displayed() - 0.3) < 0.001, "reduced motion did not settle the active animation");
+    control->setProperty("value", 0.75);
+    check(displayed() == 0.5, "reduced motion eased a backend update");
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, QPoint(30, 56));
+    QTest::mouseMove(window, QPoint(240, 56), 20);
+    check(displayed() == 1 && value() == 1.5, "reduced motion interrupted direct manipulation");
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, QPoint(240, 56));
     control->setProperty("value", 0.7); control->setProperty("available", false);
     QTest::keyClick(window, Qt::Key_End);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(240, 56));
@@ -655,20 +678,25 @@ int main(int argc, char **argv) {
             settings_content = settings_path.read_text()
             settings_content = settings_content.replace("import Quickshell.Bluetooth\n", "")
             settings_content = settings_content.replace("import Quickshell.Networking\n", "")
-            settings_content = settings_content.replace("DeviceType.Wifi", "0")
+            settings_content = settings_content.replace("DeviceType.Wifi", "0").replace("WifiDeviceMode.AccessPoint", "2")
+            settings_content = settings_content.replace("BluetoothAdapterState.Blocked", "3").replace("BluetoothAdapterState.Enabling", "1").replace("BluetoothAdapterState.Disabling", "2")
             settings_content = settings_content.replace("Networking.", "testNetworking.")
             settings_content = settings_content.replace("Bluetooth.defaultAdapter", "testBluetooth.defaultAdapter")
             settings_content = settings_content.replace("    id: root\n", '''    id: root
 
     QtObject { id: testNetworking; property var devices: testNetworkDevices; property bool wifiEnabled: true; property bool wifiHardwareEnabled: true }
     QtObject { id: testNetworkDevices; property var values: [testWifiDevice] }
-    QtObject { id: testWifiDevice; property int type: 0; property string name: "wlan-primary"; property var networks: testNetworks }
+    QtObject { id: testWifiDevice; property int type: 0; property int mode: 0; property bool connected: false; property string name: "wlan-primary"; property var networks: testNetworks }
     QtObject { id: testNetworks; property var values: [] }
     QtObject { id: testBluetooth; property var defaultAdapter: testAdapter }
-    QtObject { id: testAdapter; property bool enabled: true; property var devices: testBluetoothDevices }
+    QtObject { id: testAdapter; property bool enabled: true; property int state: 0; property var devices: testBluetoothDevices }
     QtObject { id: testBluetoothDevices; property var values: [] }
     property var testNetworkingRef: testNetworking
+    property alias probeBrightness: brightnessSlider
+    property alias probeWifi: wifiTile
 ''', 1)
+            settings_content = settings_content.replace('label: qsTr("Brightness")', 'id: brightnessSlider\n                    label: qsTr("Brightness")', 1)
+            settings_content = settings_content.replace('label: qsTr("Wi-Fi")', 'id: wifiTile\n                label: qsTr("Wi-Fi")', 1)
             settings_path.write_text(settings_content)
             colors = {
                 "surface_high": "#30343a", "surface": "#24282c",
@@ -684,12 +712,15 @@ int main(int argc, char **argv) {
                 + "\n".join(f'    property color {key}: "{value}"' for key, value in colors.items())
                 + "\n}\n"
             )
+            from qml_fixture import offline_material, isolated_qs_env
+            offline_material(isolated)
             services = isolated / "services"
             services.mkdir()
             (services / "qmldir").write_text(
                 "singleton Audio 1.0 Audio.qml\n"
                 "singleton DesktopControls 1.0 DesktopControls.qml\n"
                 "singleton Hotspot 1.0 Hotspot.qml\n"
+                "singleton ScreenRecorder 1.0 ScreenRecorder.qml\n"
             )
             (services / "Audio.qml").write_text('''pragma Singleton
 import QtQuick
@@ -697,14 +728,19 @@ QtObject {
     property real volume: 0.5
     property bool muted: false
     property bool available: true
-    function setVolume(value) { volume = value; }
-    function toggleMute() { muted = !muted; }
+    property var sink: null
+    property bool changeBusy: false
+    property string error: ""
+    function requestOutputVolume(value) { volume = value; }
+    function requestOutputMute() { muted = !muted; }
 }
 ''')
             (services / "Hotspot.qml").write_text('''pragma Singleton
 import QtQuick
 QtObject {
     property bool active: false
+    property bool available: true
+    property bool clientConflict: false
     property bool canStart: false
     property bool busy: false
     property string deviceName: "wlan-secondary"
@@ -712,9 +748,14 @@ QtObject {
     function toggle() {}
 }
 ''')
+            (services / "ScreenRecorder.qml").write_text("""pragma Singleton
+import QtQuick
+QtObject { property bool recording: false; property bool pending: false; signal errorOccurred(string message); function toggle() {} }
+""")
             hotspot_path = services / "Hotspot.qml"
             hotspot_path.write_text(hotspot_path.read_text().replace("property bool active: false", "property bool active: true"))
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
             (isolated / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import "./dashboard"
@@ -730,28 +771,28 @@ ShellRoot {
     }
     Timer { interval: 120; running: true; repeat: false; onTriggered: {
         var settings = settingsLoader.item;
-        if (settings.wifiDevice.name === Hotspot.deviceName)
+        if (settings.testNetworkingRef.devices.values[0].name === Hotspot.deviceName)
             console.error("HOTSPOT_ADAPTER_FIXTURE_FAIL: hotspot matched primary Wi-Fi adapter");
-        if (settings.wifiCanToggle) console.error("HOTSPOT_WIFI_TOGGLE_FAIL: global Wi-Fi toggle remained enabled");
-        if (settings.wifiSublabel !== "Used by Hotspot") console.error("HOTSPOT_WIFI_LABEL_FAIL: missing active hotspot status");
-        settings.toggleWifi();
-        if (settings.testNetworkingRef.wifiEnabled !== true || settings.wifiPending)
+        if (settings.probeWifi.canActivate) console.error("HOTSPOT_WIFI_TOGGLE_FAIL: global Wi-Fi toggle remained enabled");
+        if (!settings.probeWifi.hasDetails || settings.probeWifi.available) console.error("HOTSPOT_WIFI_LABEL_FAIL: missing active hotspot status");
+        if (settings.probeWifi.canActivate) settings.probeWifi.activated();
+        if (settings.testNetworkingRef.wifiEnabled !== true)
             console.error("HOTSPOT_WIFI_ACTION_FAIL: blocked toggle changed Wi-Fi state");
         else console.log("HOTSPOT_NONPRIMARY_PASS");
     } }
     Timer {
         interval: 180; running: true; repeat: false
         onTriggered: {
-            settingsLoader.item.setBrightness(0.15);
-            settingsLoader.item.setBrightness(0.45);
-            settingsLoader.item.setBrightness(0.90);
+            settingsLoader.item.probeBrightness.valueRequested(0.15);
+            settingsLoader.item.probeBrightness.valueRequested(0.45);
+            settingsLoader.item.probeBrightness.valueRequested(0.90);
         }
     }
     Timer {
         interval: 340; running: true; repeat: false
         onTriggered: {
-            settingsLoader.item.setBrightness(0.25);
-            settingsLoader.item.setBrightness(0.66);
+            settingsLoader.item.probeBrightness.valueRequested(0.25);
+            settingsLoader.item.probeBrightness.valueRequested(0.66);
         }
     }
     Timer { interval: 380; running: true; repeat: false; onTriggered: settingsLoader.active = false }
@@ -771,7 +812,7 @@ fi
 ''')
             fake_brightnessctl.chmod(0o755)
             log = isolated / "brightness.log"
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software",
+            env = dict(isolated_qs_env(isolated),
                        PATH=str(bin_dir) + os.pathsep + os.environ.get("PATH", ""),
                        RICE_BRIGHTNESS_LOG=str(log))
             result = subprocess.run(
@@ -798,12 +839,15 @@ fi
         self.assertIn("ramPct", content)
         self.assertIn("diskPct", content)
         self.assertIn("uptime", content)
-        self.assertIn("telemetry.py", content)
-        self.assertIn("--watch", content)
-        self.assertIn("stdout: SplitParser", content)
-        self.assertIn("onVisibleChanged", content)
-        self.assertIn("processRestart", content)
-        self.assertIn('"Last 2.5m"', content)
+        service = (SYSTEM_QML.parents[1] / "services/SystemTelemetry.qml").read_text()
+        self.assertIn("telemetry.py", service)
+        self.assertIn("--watch-summary", service)
+        self.assertIn("stdout: SplitParser", service)
+        self.assertIn("processRestart", service)
+        self.assertIn("PersistentProperties", service)
+        self.assertIn(".slice(-30)", service)
+        self.assertIn("SystemTelemetry.processViews++", content)
+        self.assertIn("SystemTelemetry.processViews--", content)
 
     def test_config_view(self):
         content = CONFIG_QML.read_text()
@@ -832,6 +876,7 @@ fi
             services.mkdir()
             (services / "qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
             shell_path = isolated / "shell.qml"
             shell_path.write_text('''
 import QtQuick
@@ -891,29 +936,29 @@ ShellRoot {
         # Ensure modernized OSD volume layout with badge icon, 8px track, and percentage text
         self.assertIn("islandWindow.osdIcon", content)
         self.assertIn("islandWindow.osdProgress", content)
-        self.assertIn("islandWindow.osdProgress * 100", content)
+        self.assertIn("Math.round(osdProgress * 100)", content)
 
     def test_segmented_bar_islands(self):
         self.assertTrue(BAR_QML.exists(), "Bar.qml must exist")
         content = BAR_QML.read_text()
 
         # Side bar pills and a single persistent center surface
-        self.assertIn("id: leftIsland", content)
+        self.assertIn("id: workspacesSurface", content)
         self.assertNotIn("id: centerIsland", content)
         island = ISLAND_QML.read_text()
         self.assertIn("id: islandContainer", island)
-        self.assertIn("id: rightIsland", content)
+        self.assertIn("id: statusSurface", content)
 
         # Left Island: launcher icon button and workspaces
-        self.assertIn("launcherHover", content)
+        self.assertIn('label: qsTr("Open launcher")', content)
         self.assertIn("barRoot.requestLauncher()", content)
         self.assertIn("Workspaces", content)
 
         # Center Island: horizontal center anchoring, dynamic island inline (idle & media), dashboard request
-        self.assertIn("anchors.horizontalCenter: parent.horizontalCenter", island)
+        self.assertIn("x: islandWindow.capsuleCenterX - width / 2 - dashboard.drawerOffset", island)
         self.assertIn("Control Center", island)
-        self.assertIn('islandWindow.requestDashboard("Home")', island)
-        self.assertIn("readonly property bool hasMedia: Media.hasPlayer", island)
+        self.assertIn('islandWindow.requestDashboard("")', island)
+        self.assertIn("readonly property bool hasMedia: showMediaPreview && Media.hasPlayer", island)
 
         # Right Island: status tray and clock pill
         self.assertIn("StatusTray", content)
@@ -933,22 +978,22 @@ ShellRoot {
         self.assertIn("Media.previous", content)
         self.assertIn("Media.togglePlaying", content)
         self.assertIn("Media.next", content)
-        self.assertIn("seekByOffset(-10)", content)
-        self.assertIn("seekByOffset(10)", content)
-        self.assertIn('objectName: "mediaPreviousActionLabel"', content)
-        self.assertIn('objectName: "mediaNextActionLabel"', content)
+        self.assertIn("Media.setPosition(Media.position - 10)", content)
+        self.assertIn("Media.setPosition(Media.position + 10)", content)
+        self.assertIn('glyphObjectName: "mediaPreviousActionLabel"', content)
+        self.assertIn('glyphObjectName: "mediaNextActionLabel"', content)
         self.assertIn("Media.activePlayer.canSeek && Media.length > 0", content)
         self.assertIn("textFormat: Text.PlainText", content)
 
         player_card = (ROOT / "config/quickshell/rice-shell/dashboard/PlayerCard.qml").read_text()
-        self.assertIn("sourceSize.width: Math.min(840", player_card)
+        self.assertIn("sourceSize: Qt.size(root.artworkPixels, root.artworkPixels)", player_card)
         self.assertIn("Media.activePlayer.canSeek && Media.length > 0", player_card)
         self.assertIn("Media.canToggle", player_card)
         self.assertIn("textFormat: Text.PlainText", player_card)
 
         # Scrim outside-click and escape dismissal
         self.assertIn("id: scrim", content)
-        self.assertIn("Keys.onEscapePressed", content)
+        self.assertIn('sequence: "Escape"', content)
 
         # Media capsule and compact pill are owned by the same window.
         self.assertIn("id: contentViewport", content)
@@ -997,6 +1042,9 @@ QtObject {
     property real progress: position / length
     property QtObject activePlayer: QtObject {
         property bool canSeek: true
+        property string identity: "Fixture"
+        property string desktopEntry: "fixture"
+        property int uniqueId: 1
         property bool positionSupported: true
     }
     function formatTime(value) { return "0:10"; }
@@ -1006,6 +1054,8 @@ QtObject {
     function next() {}
 }
 ''')
+            from qml_fixture import offline_material
+            offline_material(isolated)
             (isolated / "Main.qml").write_text('''import QtQuick
 import QtQuick.Window
 import "./dashboard"
@@ -1018,7 +1068,7 @@ Window {
         interval: 100; running: true; repeat: false
         onTriggered: {
             if (!card.probeSeekEnabled) console.error("PLAYER_SEEK_FAIL: capable player was disabled");
-            if (card.artworkScale < 1 || card.artworkScale > 3)
+            if (card.artworkPixels < card.artworkSize || card.artworkPixels > 3 * card.artworkSize)
                 console.error("PLAYER_ARTWORK_FAIL: source scale was not bounded");
             Media.activePlayer.canSeek = false;
             if (card.probeSeekEnabled) console.error("PLAYER_SEEK_FAIL: non-seekable player remained enabled");
@@ -1296,8 +1346,8 @@ ShellRoot {
         # ConnectivityCenter owns the Wi-Fi, Bluetooth, and Hotspot pages.
         self.assertIn("Accessible.name: pageTitle", center_content)
         self.assertNotIn("Repeater {", center_content)
-        self.assertIn('sourceComponent: WifiDrawer { drawerOpen: root.drawerOpen }', center_content)
-        self.assertIn('source: "BluetoothDrawer.qml"', center_content)
+        self.assertRegex(center_content, r"sourceComponent: WifiDrawer \{\s*drawerOpen: root.drawerOpen")
+        self.assertRegex(center_content, r"sourceComponent: BluetoothDrawer \{[\s\S]*?drawerOpen: root.drawerOpen")
         self.assertIn('source: "HotspotDrawer.qml"', center_content)
         for page in ("wifi", "bluetooth", "hotspot"):
             self.assertIn(f'active: root.activePage === "{page}"', center_content)
@@ -1571,6 +1621,7 @@ ShellRoot {
             services.mkdir()
             (services / "qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
 
             bin_dir = isolated / "bin"
             bin_dir.mkdir()

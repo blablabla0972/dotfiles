@@ -13,7 +13,7 @@ LazyLoader {
     property var launcherState: null
     property ShellPresentation shellPresentation: null
     property SettingsPreferences preferences: SettingsPreferences {
-        watching: host.active
+        watching: true
     }
     property WindowLayoutStore layoutState: WindowLayoutStore {}
 

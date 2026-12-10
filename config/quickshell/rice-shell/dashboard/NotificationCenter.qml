@@ -1,13 +1,17 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
+import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import "../island" as Island
 import "../services"
-import "../theme"
+import "material"
 
 Item {
     id: root
+    signal openRequested(int notificationId)
     readonly property int notificationCount: DesktopControls.notificationHistory.length
     readonly property bool hasNotifications: notificationCount > 0
     readonly property bool dndActive: DesktopControls.doNotDisturb
@@ -15,68 +19,72 @@ Item {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 10
+        spacing: 11
 
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 42
-            spacing: 8
+            Layout.rightMargin: 10
+            spacing: 12
 
-            Text {
-                text: "Notifications"
-                font.pixelSize: 17
-                font.weight: Font.DemiBold
-                color: Tokens.text_primary
-            }
-
-            Rectangle {
-                Layout.preferredWidth: countLabel.implicitWidth + 18
-                Layout.preferredHeight: 24
-                radius: 12
-                color: Tokens.surface_high
-
+            ColumnLayout {
+                spacing: 3
                 Text {
-                    id: countLabel
-                    anchors.centerIn: parent
-                    text: root.notificationCount + (root.notificationCount === 1 ? " alert" : " alerts")
-                    font.pixelSize: 10
+                    text: qsTr("Notifications")
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textTitle
+                    font.weight: Font.DemiBold
+                    color: Tokens.text_primary
+                }
+                Text {
+                    visible: root.hasNotifications
+                    text: root.notificationCount === 1 ? qsTr("1 notification")
+                        : qsTr("%1 notifications").arg(root.notificationCount)
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textSmall
                     color: Tokens.text_secondary
                 }
             }
 
             Item { Layout.fillWidth: true }
 
-            Island.IslandButton {
-                objectName: "notifications-dnd"
-                Layout.preferredWidth: 82
-                Layout.preferredHeight: 30
-                text: qsTr("Do Not Disturb")
-                glyph: root.dndActive ? qsTr("DND on") : qsTr("DND off")
-                font.pixelSize: 10
-                checkable: true
-                checked: root.dndActive
-                highlighted: root.dndActive
-                onClicked: DesktopControls.doNotDisturb = !DesktopControls.doNotDisturb
-            }
+            RowLayout {
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 8
 
-            Island.IslandButton {
-                objectName: "notifications-clear"
-                Layout.preferredWidth: 76
-                Layout.preferredHeight: 30
-                text: qsTr("Clear all")
-                font.pixelSize: 10
-                enabled: root.hasNotifications
-                onClicked: {
-                    root.expandedNotificationId = null;
-                    DesktopControls.clearNotificationHistory();
+                AlertButton {
+                    objectName: "notifications-dnd"
+                    text: qsTr("Do Not Disturb")
+                    labelText: root.dndActive ? qsTr("DND on") : qsTr("DND off")
+                    symbol: "󰖔"
+                    checkable: true
+                    checked: root.dndActive
+                    highlighted: root.dndActive
+                    onClicked: DesktopControls.setDndEnabled(!DesktopControls.doNotDisturb)
+                }
+
+                AlertButton {
+                    objectName: "notifications-clear"
+                    text: qsTr("Clear all")
+                    symbol: "󰆴"
+                    enabled: root.hasNotifications
+                    onClicked: {
+                        root.expandedNotificationId = null;
+                        DesktopControls.clearNotificationHistory();
+                    }
                 }
             }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.rightMargin: 10
+            Layout.preferredHeight: 1
+            color: Tokens.cardLine
         }
 
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredWidth: root.width
 
             ListView {
                 id: notificationList
@@ -85,100 +93,178 @@ Item {
                 clip: true
                 spacing: 8
                 boundsBehavior: Flickable.StopAtBounds
+                keyNavigationEnabled: false
                 model: DesktopControls.notificationHistory
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                    parent: notificationList.parent
+                    anchors.top: notificationList.top
+                    anchors.bottom: notificationList.bottom
+                    anchors.right: notificationList.right
+                }
+                add: Transition {
+                    enabled: !Tokens.reduceMotion
+                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Tokens.popupEnterMotion; easing.type: Easing.OutCubic }
+                }
+                remove: Transition {
+                    enabled: !Tokens.reduceMotion
+                    NumberAnimation { property: "opacity"; to: 0; duration: Tokens.popupExitMotion; easing.type: Easing.OutQuad }
+                }
+                removeDisplaced: Transition {
+                    enabled: !Tokens.reduceMotion
+                    NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
+                }
+
+                function focusAdjacent(delta: int): void {
+                    if (!count) return;
+                    currentIndex = Math.max(0, Math.min(count - 1, currentIndex + delta));
+                    positionViewAtIndex(currentIndex, ListView.Contain);
+                    if (currentItem) currentItem.focusOpen();
+                }
+
+                Keys.onUpPressed: focusAdjacent(-1)
+                Keys.onDownPressed: focusAdjacent(1)
 
                 delegate: Rectangle {
                     id: entry
                     required property var modelData
+                    required property int index
                     readonly property bool expanded: root.expandedNotificationId === modelData.id
+                    readonly property bool hasDetails: expanded || summaryPreview.truncated || bodyPreview.truncated
 
-                    width: ListView.view.width
-                    height: entryContent.implicitHeight + 20
-                    radius: 11
-                    color: Tokens.surface_high
+                    width: Math.max(0, ListView.view.width - 10)
+                    height: entryContent.implicitHeight + 24
+                    radius: Tokens.cardRadius
+                    color: openButton.down ? Tokens.pressedFill
+                        : openButton.hovered ? Qt.tint(Tokens.dashboardCard, Qt.alpha(Tokens.text_primary, 0.07))
+                        : Tokens.dashboardCard
                     border.width: 1
-                    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.4)
+                    border.color: openButton.visualFocus ? Tokens.focus_ring
+                        : Tokens.cardLine
+
+                    function resolveAppIcon(): string {
+                        const raw = modelData.appIcon || "";
+                        if (raw.indexOf("/") >= 0 || raw.indexOf(":") >= 0) return raw;
+                        const desktop = (modelData.desktopEntry || "").replace(/\.desktop$/, "");
+                        const name = (modelData.appName || "").toLowerCase().trim().replace(/\s+/g, "-");
+                        return (raw && Quickshell.iconPath(raw, true)) ||
+                            (desktop && Quickshell.iconPath(desktop, true)) ||
+                            (name && Quickshell.iconPath(name, true)) || "";
+                    }
+
+                    Behavior on color {
+                        enabled: !Tokens.reduceMotion
+                        ColorAnimation { duration: openButton.down ? Tokens.pressMotion : Tokens.fastMotion }
+                    }
+
+                    function focusOpen(): void {
+                        openButton.forceActiveFocus(Qt.TabFocusReason);
+                    }
+
+                    function reveal(item: Item): void {
+                        const list = entry.ListView.view;
+                        if (!list) return;
+                        const top = item.mapToItem(list.contentItem, 0, 0).y;
+                        const bottom = top + item.height;
+                        if (bottom <= list.contentY + list.height && top >= list.contentY) return;
+                        const wanted = top < list.contentY || item.height >= list.height
+                            ? top : bottom - list.height;
+                        list.contentY = Math.max(list.originY,
+                            Math.min(wanted, list.originY + list.contentHeight - list.height));
+                    }
+
+                    T.AbstractButton {
+                        id: openButton
+                        objectName: "notification-open-" + entry.modelData.id
+                        anchors.fill: parent
+                        focusPolicy: Qt.StrongFocus
+                        hoverEnabled: true
+                        onVisualFocusChanged: if (visualFocus) {
+                            notificationList.currentIndex = entry.index;
+                            entry.reveal(openButton);
+                        }
+                        Accessible.name: qsTr("Open notification: %1").arg(entry.modelData.summary || qsTr("Notification"))
+                        onClicked: root.openRequested(entry.modelData.id)
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    }
 
                     RowLayout {
                         id: entryContent
-                        x: 11
-                        y: 10
-                        width: parent.width - 22
-                        spacing: 10
+                        x: 14
+                        y: 12
+                        width: Math.max(0, entry.width - 2 * x)
+                        spacing: 12
 
                         Rectangle {
                             Layout.preferredWidth: 34
                             Layout.preferredHeight: 34
                             Layout.alignment: Qt.AlignTop
-                            radius: 9
-                            color: Tokens.surface_low
+                            radius: 10
+                            color: appImage.visible ? "transparent" : Tokens.selectedFill
                             clip: true
 
                             Image {
                                 id: appImage
                                 anchors.centerIn: parent
-                                width: 26
-                                height: 26
-                                source: entry.modelData.appIcon || ""
+                                width: 28
+                                height: 28
+                                source: entry.resolveAppIcon()
+                                sourceSize: Qt.size(56, 56)
+                                asynchronous: true
                                 fillMode: Image.PreserveAspectFit
                                 visible: status === Image.Ready
                             }
 
                             Text {
                                 anchors.centerIn: parent
-                                text: "󰂚"
-                                font.pixelSize: 17
-                                color: Tokens.text_secondary
+                                text: (entry.modelData.appName || "?").trim().charAt(0).toUpperCase() || "?"
+                                font.family: Tokens.fontFamily
+                                font.weight: Font.DemiBold
+                                font.pixelSize: 15
+                                color: Tokens.accent
                                 visible: !appImage.visible
                             }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 4
+                            spacing: 3
 
                             RowLayout {
                                 Layout.fillWidth: true
-                                spacing: 8
+                                Layout.rightMargin: 34
+                                spacing: 10
 
                                 Text {
                                     Layout.fillWidth: true
                                     textFormat: Text.PlainText
-                                    text: entry.modelData.appName || "Unknown app"
-                                    font.pixelSize: 10
+                                    text: entry.modelData.appName || qsTr("Unknown app")
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textSmall
                                     font.weight: Font.Medium
-                                    color: Tokens.accent
+                                    color: Tokens.text_secondary
                                     elide: Text.ElideRight
                                 }
 
                                 Text {
                                     text: entry.modelData.time || ""
-                                    font.pixelSize: 10
-                                    color: Tokens.text_secondary
-                                }
-
-                                Island.IslandButton {
-                                    objectName: "notification-dismiss-" + entry.modelData.id
-                                    text: qsTr("Dismiss notification")
-                                    Accessible.description: entry.modelData.summary || ""
-                                    glyph: "󰅖"
-                                    implicitHeight: 26
-                                    onClicked: {
-                                        if (entry.expanded) root.expandedNotificationId = null;
-                                        DesktopControls.dismissNotification(entry.modelData.id);
-                                    }
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textSmall
+                                    color: Qt.tint(Tokens.text_secondary, Qt.alpha(Tokens.dashboardCard, 0.17))
                                 }
                             }
 
                             Text {
+                                id: summaryPreview
                                 Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                text: entry.modelData.summary || "Notification"
-                                font.pixelSize: 12
+                                text: entry.modelData.summary || qsTr("Notification")
+                                font.family: Tokens.fontFamily
+                                font.pixelSize: Tokens.textSection + 1
                                 font.weight: Font.DemiBold
                                 color: Tokens.text_primary
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 2
+                                maximumLineCount: entry.expanded ? 2147483647 : 2
                                 elide: Text.ElideRight
                             }
 
@@ -188,42 +274,72 @@ Item {
                                 visible: text.length > 0
                                 textFormat: Text.PlainText
                                 text: entry.modelData.body || ""
-                                font.pixelSize: 11
+                                font.family: Tokens.fontFamily
+                                font.pixelSize: Tokens.textBody
                                 color: Tokens.text_secondary
                                 wrapMode: Text.Wrap
-                                maximumLineCount: entry.expanded ? 8 : 2
+                                maximumLineCount: entry.expanded ? 2147483647 : 2
                                 elide: Text.ElideRight
                             }
 
-                            Island.IslandButton {
-                                visible: bodyPreview.truncated || entry.expanded
-                                text: entry.expanded ? "Show less" : "Show details"
-                                font.pixelSize: 10
-                                implicitHeight: 24
-                                highlighted: true
-                                onClicked: root.expandedNotificationId =
-                                    entry.expanded ? null : entry.modelData.id
-                            }
-
-                            RowLayout {
+                            Flow {
+                                id: notificationActions
                                 Layout.fillWidth: true
-                                visible: entry.modelData.actions && entry.modelData.actions.length > 0
-                                spacing: 6
+                                Layout.topMargin: 4
+                                visible: entry.hasDetails || (entry.modelData.actions?.length ?? 0) > 0
+                                spacing: Tokens.spaceXs
+
+                                Island.IslandButton {
+                                    id: detailsButton
+                                    themeColors: Tokens
+                                    visible: entry.hasDetails
+                                    text: entry.expanded ? qsTr("Show less") : qsTr("Show details")
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textSmall
+                                    height: 30
+                                    horizontalPadding: 8
+                                    onVisualFocusChanged: if (visualFocus) entry.reveal(detailsButton)
+                                    onClicked: root.expandedNotificationId =
+                                        entry.expanded ? null : entry.modelData.id
+                                }
 
                                 Repeater {
                                     model: entry.modelData.actions || []
-                                    delegate: Island.IslandButton {
+                                    delegate: AlertButton {
+                                        id: notificationAction
                                         required property var modelData
-                                        Layout.fillWidth: true
-                                        Layout.preferredHeight: 26
+                                        width: Math.min(notificationActions.width, implicitWidth)
+                                        height: 30
                                         text: modelData.text
-                                        font.pixelSize: 10
-                                        highlighted: true
-                                        onClicked: DesktopControls.requestNotificationAction(
-                                            entry.modelData.id, modelData.id)
+                                        onVisualFocusChanged: if (visualFocus) entry.reveal(notificationAction)
+                                        onClicked: {
+                                            if (modelData.id === "default") root.openRequested(entry.modelData.id);
+                                            else DesktopControls.requestNotificationAction(entry.modelData.id, modelData.id);
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    Island.IslandButton {
+                        id: dismissButton
+                        themeColors: Tokens
+                        objectName: "notification-dismiss-" + entry.modelData.id
+                        anchors.top: parent.top
+                        anchors.right: parent.right
+                        anchors.topMargin: 7
+                        anchors.rightMargin: 14
+                        text: qsTr("Dismiss notification")
+                        Accessible.description: entry.modelData.summary || ""
+                        glyph: "󰅖"
+                        font.pixelSize: 13
+                        implicitHeight: 26
+                        implicitWidth: 26
+                        onVisualFocusChanged: if (visualFocus) entry.reveal(dismissButton)
+                        onClicked: {
+                            if (entry.expanded) root.expandedNotificationId = null;
+                            DesktopControls.dismissNotification(entry.modelData.id);
                         }
                     }
                 }
@@ -236,26 +352,31 @@ Item {
 
                 Column {
                     anchors.centerIn: parent
-                    spacing: 6
+                    spacing: 12
 
-                    Text {
+                    Rectangle {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "󰂚"
-                        font.pixelSize: 26
-                        color: Tokens.text_secondary
+                        width: 54
+                        height: 54
+                        radius: 17
+                        color: Tokens.selectedFill
+                        border.width: 1
+                        border.color: Tokens.panelLine
+                        Text {
+                            anchors.centerIn: parent
+                            text: "󰂚"
+                            font.family: Tokens.iconFamily
+                            font.pixelSize: 23
+                            color: Tokens.accent
+                        }
                     }
                     Text {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        text: "No notifications"
-                        font.pixelSize: 13
+                        text: qsTr("No notifications")
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSection
                         font.weight: Font.DemiBold
                         color: Tokens.text_primary
-                    }
-                    Text {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: "New alerts will appear here."
-                        font.pixelSize: 10
-                        color: Tokens.text_secondary
                     }
                 }
             }

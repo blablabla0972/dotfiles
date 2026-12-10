@@ -28,6 +28,8 @@ PanelWindow {
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
     property bool isStripVisible: false
+    property bool reducedMotion: false
+    onReducedMotionChanged: syncMotionPreference()
     property int highlightedWorkspaceId: -1
     property string socketPath: {
         var runtime = Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000";
@@ -37,11 +39,11 @@ PanelWindow {
         return "/tmp/hypr-cod29.sock";
     }
 
-    visible: isStripVisible
+    visible: isStripVisible && targetScreen !== null
     mask: Region {}
 
-    readonly property var targetMonitor: Hyprland.monitorFor(targetScreen)
-    readonly property int stripHeight: 264
+    readonly property var targetMonitor: targetScreen ? Hyprland.monitorFor(targetScreen) : null
+    readonly property int stripHeight: Math.min(250, Math.max(152, Math.round((targetScreen?.height ?? 0) * 0.25)))
     readonly property int topInset: Math.max(0, targetMonitor?.lastIpcObject?.reserved?.[1] ?? 0)
     readonly property var activeWorkspace: targetMonitor ? targetMonitor.activeWorkspace : null
     readonly property int focusedWsId: activeWorkspace ? activeWorkspace.id : 0
@@ -107,6 +109,11 @@ PanelWindow {
         }
     }
 
+    function syncMotionPreference(): void {
+        if (ipcSocket.connected && targetScreen)
+            ipcSocket.write("STRIP_MOTION " + targetScreen.name + " " + Number(reducedMotion) + "\n");
+    }
+
     function syncCardBounds(): void {
         if (!ipcSocket.connected || !stripWindow.isStripVisible || !targetMonitor) return;
         var bounds = [];
@@ -147,6 +154,7 @@ PanelWindow {
         onConnectedChanged: {
             if (connected) {
                 console.log("[COD-29 Strip] Connected to IPC socket: " + stripWindow.socketPath);
+                stripWindow.syncMotionPreference();
                 write("STRIP_READY\n");
                 syncBoundsTimer.restart();
                 retryTimer.stop();
@@ -176,7 +184,7 @@ PanelWindow {
 
     Timer {
         id: syncBoundsTimer
-        interval: 50
+        interval: 0
         repeat: false
         onTriggered: stripWindow.syncCardBounds()
     }
@@ -185,19 +193,19 @@ PanelWindow {
     Rectangle {
         id: containerBox
         anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.min(parent.width - 48, cardsLayout.implicitWidth + 36)
-        height: stripWindow.stripHeight - 16
-        y: stripWindow.topInset + 8
-        radius: 20
-        color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, Math.max(0.92, Tokens.panelOpacity))
-        border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
+        width: Math.max(1, Math.min(parent.width - 2 * Tokens.spaceLg, cardsLayout.implicitWidth + 2 * Tokens.spaceSm))
+        height: stripWindow.stripHeight - 2 * Tokens.spaceSm
+        y: stripWindow.topInset + Tokens.spaceSm
+        radius: Tokens.panelRadius
+        color: Qt.alpha(Tokens.panelFill, Math.max(0.92, Tokens.panelOpacity))
+        border.color: Tokens.panelLine
         border.width: 1
         clip: true
 
         RowLayout {
             id: cardsLayout
             anchors.centerIn: parent
-            spacing: 10
+            spacing: Tokens.spaceSm
 
             Repeater {
                 id: cardsRepeater
@@ -215,29 +223,27 @@ PanelWindow {
                     onWidthChanged: syncBoundsTimer.restart()
                     onHeightChanged: syncBoundsTimer.restart()
 
-                    Layout.preferredWidth: Math.min(370, (containerBox.parent.width - 64 - (cardsRepeater.count - 1) * cardsLayout.spacing) / cardsRepeater.count)
-                    Layout.preferredHeight: containerBox.height - 16
-                    radius: 14
+                    Layout.preferredWidth: Math.max(1, Math.min(366, (stripWindow.width - 2 * Tokens.spaceXl
+                        - (cardsRepeater.count - 1) * cardsLayout.spacing) / Math.max(1, cardsRepeater.count)))
+                    Layout.preferredHeight: containerBox.height - 2 * Tokens.spaceSm
+                    radius: Tokens.cardRadius
 
-                    color: isTarget
-                        ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.28)
-                        : (isCurrent
-                            ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.85)
-                            : Qt.rgba(Tokens.surface_low.r, Tokens.surface_low.g, Tokens.surface_low.b, 0.65))
-
-                    border.color: isTarget
-                        ? Tokens.accent
-                        : (isCurrent
-                            ? Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.6)
-                            : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.25))
+                    color: isTarget ? Tokens.selectedFill : isCurrent ? Tokens.surface_high : Tokens.cardFill
+                    border.color: isTarget ? Tokens.accent : Tokens.panelLine
                     border.width: isTarget ? 2 : 1
-                    Behavior on color { ColorAnimation { duration: 120 } }
-                    Behavior on border.color { ColorAnimation { duration: 120 } }
+                    Behavior on color {
+                        enabled: !stripWindow.reducedMotion
+                        ColorAnimation { duration: Tokens.fastMotion }
+                    }
+                    Behavior on border.color {
+                        enabled: !stripWindow.reducedMotion
+                        ColorAnimation { duration: Tokens.fastMotion }
+                    }
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 5
-                        spacing: 3
+                        anchors.margins: Tokens.spaceXs + 1
+                        spacing: Tokens.spaceXs
 
                         WorkspacePreview {
                             id: workspacePreview
@@ -249,11 +255,19 @@ PanelWindow {
                         }
 
                         Text {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: cardItem.modelData.name
-                            font.pixelSize: 12
-                            font.weight: Font.Bold
-                            color: cardItem.isTarget ? Tokens.accent : Tokens.text_primary
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 22
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            text: cardItem.isTarget ? qsTr("Release to move to %1").arg(cardItem.modelData.name)
+                                : cardItem.isCurrent ? qsTr("%1 · Current").arg(cardItem.modelData.name)
+                                : cardItem.modelData.name
+                            font.family: Tokens.fontFamily
+                            font.pixelSize: Tokens.textSmall
+                            font.weight: Font.DemiBold
+                            color: cardItem.isTarget ? Tokens.accent
+                                : cardItem.isCurrent ? Tokens.text_primary : Tokens.text_secondary
                         }
                     }
                 }

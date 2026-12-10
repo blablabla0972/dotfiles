@@ -14,11 +14,13 @@ PopupWindow {
     property real clickY: 0
     property var menuPath: []
     property var activeSubmenuOpener: null
+    property int selectedIndex: -1
     function updateActiveSubmenu() {
         activeSubmenuOpener = menuPath.length
             ? submenuOpeners.objectAt(menuPath.length - 1) : null;
     }
     onMenuPathChanged: {
+        selectedIndex = -1;
         menuFlickable.contentY = 0;
         activeSubmenuOpener = null;
         Qt.callLater(updateActiveSubmenu);
@@ -35,7 +37,9 @@ PopupWindow {
         : Math.min(menuList.implicitHeight + 16, 520)
 
     onVisibleChanged: {
-        if (!visible) {
+        if (visible) surface.forceActiveFocus(Qt.PopupFocusReason);
+        else {
+            selectedIndex = -1;
             menuHandle = null;
             menuPath = [];
         }
@@ -63,6 +67,39 @@ PopupWindow {
         clickX = x;
         clickY = y;
         visible = true;
+    }
+
+    function moveSelection(direction: int): void {
+        if (!menuRepeater.count) return;
+        let index = selectedIndex < 0 ? (direction > 0 ? -1 : 0) : selectedIndex;
+        for (let step = 0; step < menuRepeater.count; step++) {
+            index = (index + direction + menuRepeater.count) % menuRepeater.count;
+            const row = menuRepeater.itemAt(index);
+            if (!row || !row.actionable) continue;
+            selectedIndex = index;
+            if (row.y < menuFlickable.contentY) menuFlickable.contentY = row.y;
+            else if (row.y + row.height > menuFlickable.contentY + menuFlickable.height)
+                menuFlickable.contentY = row.y + row.height - menuFlickable.height;
+            return;
+        }
+    }
+
+    function activateEntry(entry: var): void {
+        if (!entry || !entry.enabled || entry.isSeparator) return;
+        if (entry.hasChildren) menuPath = menuPath.concat([entry]);
+        else {
+            entry.triggered();
+            closeMenu();
+        }
+    }
+
+    function activateSelection(requireSubmenu: bool): void {
+        const row = selectedIndex >= 0 ? menuRepeater.itemAt(selectedIndex) : null;
+        if (row && (!requireSubmenu || row.modelData.hasChildren)) activateEntry(row.modelData);
+    }
+
+    function goBack(): void {
+        if (menuPath.length) menuPath = menuPath.slice(0, -1);
     }
 
     function closeMenu() {
@@ -97,16 +134,28 @@ PopupWindow {
         onActivated: root.closeMenu()
     }
 
-    Rectangle {
+    GlassSurface {
         id: surface
         anchors.fill: parent
-        radius: 14
-        color: Qt.rgba(Tokens.surface_low.r, Tokens.surface_low.g, Tokens.surface_low.b, Tokens.panelOpacity)
-        border.width: 1
-        border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.78)
+        radius: Tokens.cardRadius
+
+        Keys.onUpPressed: root.moveSelection(-1)
+        Keys.onDownPressed: root.moveSelection(1)
+        Keys.onLeftPressed: root.goBack()
+        Keys.onRightPressed: root.activateSelection(true)
+        Keys.onReturnPressed: event => {
+            if (!event.isAutoRepeat) root.activateSelection(false);
+        }
+        Keys.onEnterPressed: event => {
+            if (!event.isAutoRepeat) root.activateSelection(false);
+        }
+        Keys.onSpacePressed: event => {
+            if (!event.isAutoRepeat) root.activateSelection(false);
+        }
 
         Flickable {
             id: menuFlickable
+            objectName: "trayMenuViewport"
             anchors.fill: parent
             anchors.margins: 8
             contentWidth: width
@@ -152,11 +201,12 @@ PopupWindow {
 
                     TapHandler {
                         acceptedButtons: Qt.LeftButton
-                        onTapped: root.menuPath = root.menuPath.slice(0, -1)
+                        onTapped: root.goBack()
                     }
                 }
 
                 Repeater {
+                    id: menuRepeater
                     model: root.menuPath.length
                         ? (root.activeSubmenuOpener ? root.activeSubmenuOpener.children : null)
                         : menuOpener.children
@@ -164,21 +214,26 @@ PopupWindow {
                     delegate: Item {
                         id: menuRow
                         required property var modelData
+                        required property int index
+                        readonly property bool actionable: modelData.enabled && !modelData.isSeparator
+                        readonly property bool keyboardSelected: root.selectedIndex === index
 
+                        Accessible.role: modelData.isSeparator ? Accessible.Separator : Accessible.MenuItem
+                        Accessible.name: modelData.text
+                        Accessible.onPressAction: root.activateEntry(modelData)
                         width: menuList.width
-                        height: modelData.isSeparator ? 10 : 34
+                        height: modelData.isSeparator ? 10 : Tokens.rowHeight
                         opacity: modelData.isSeparator || modelData.enabled ? 1 : 0.5
 
                         Rectangle {
                             anchors.fill: parent
                             anchors.leftMargin: 2
                             anchors.rightMargin: 2
-                            radius: 8
-                            color: rowHover.hovered
-                                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.13)
-                                : "transparent"
-                            border.width: rowHover.hovered ? 1 : 0
-                            border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.28)
+                            radius: Tokens.controlRadius
+                            color: rowTap.pressed ? Tokens.pressedFill : menuRow.keyboardSelected ? Tokens.selectedFill
+                                : rowHover.hovered ? Tokens.hoverFill : "transparent"
+                            border.width: menuRow.keyboardSelected ? 1 : 0
+                            border.color: Tokens.focus_ring
                             visible: !menuRow.modelData.isSeparator
                         }
 
@@ -218,7 +273,8 @@ PopupWindow {
                             Text {
                                 text: menuRow.modelData.text
                                 color: menuRow.modelData.enabled ? Tokens.text_primary : Tokens.text_secondary
-                                font.pixelSize: 13
+                                font.family: Tokens.fontFamily
+                                font.pixelSize: Tokens.textBody
                                 elide: Text.ElideRight
                                 verticalAlignment: Text.AlignVCenter
                                 Layout.fillWidth: true
@@ -246,16 +302,10 @@ PopupWindow {
                         }
 
                         TapHandler {
+                            id: rowTap
                             acceptedButtons: Qt.LeftButton
                             enabled: menuRow.modelData.enabled && !menuRow.modelData.isSeparator
-                            onTapped: {
-                                if (menuRow.modelData.hasChildren) {
-                                    root.menuPath = root.menuPath.concat([menuRow.modelData]);
-                                } else {
-                                    menuRow.modelData.triggered();
-                                    root.closeMenu();
-                                }
-                            }
+                            onTapped: root.activateEntry(menuRow.modelData)
                         }
                     }
                 }

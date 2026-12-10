@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Shapes
+import Quickshell
+import "../theme"
 
 Item {
     id: root
@@ -11,12 +13,29 @@ Item {
     readonly property real pillHeight: Math.max(1, spring.position.y)
     property real antiCornerRadius: 12
     readonly property real bottomRadius: spring.position.z
-    property color fillColor: "#1a1b21"
-    property color borderColor: "#43474e"
+    property color fillColor: Tokens.panelFill
+    property color borderColor: Tokens.panelLine
+    property color animatedBorderColor: borderColor
+    Behavior on animatedBorderColor {
+        enabled: !root.reduceMotion
+        ColorAnimation { duration: 150 }
+    }
+    property ShellScreen wallpaperScreen: null
+    property point wallpaperOrigin: Qt.point(0, 0)
+    property real wallpaperStrength: 1
+    property real panelWeight: 0
+    property color panelTint: fillColor
+    property real panelOpacity: fillColor.a
+    property real panelRefraction: 0
+    readonly property color foreground: roundedRect.foreground
+    readonly property color mutedForeground: roundedRect.mutedForeground
     property bool showAntiCorners: true
 
     property bool contracting: false
+    onTargetGeometryChanged: contracting = targetGeometry.y < pillHeight
+        || (targetGeometry.y === pillHeight && targetGeometry.x < pillWidth)
     property bool mediaBounce: false
+    property bool reduceMotion: false
     readonly property bool morphing: spring.running
 
     IslandSpring {
@@ -24,6 +43,10 @@ Item {
         target: root.targetGeometry
         contracting: root.contracting
         mediaBounce: root.mediaBounce
+        reduceMotion: root.reduceMotion
+        epsilon: 0.5
+        // Short hops arrive sooner while reversals retain spring velocity.
+        openingFrequency: 27 + 7 * Math.max(0, 1 - travelWeight / 0.7)
     }
 
     // Budgeted radii to prevent self-intersecting arcs
@@ -35,18 +58,22 @@ Item {
     width: pillWidth + 2 * a
     height: pillHeight
 
-    Rectangle {
+    GlassSurface {
         id: roundedRect
         anchors.fill: parent
         visible: !root.showAntiCorners
         radius: root.r
-        gradient: Gradient {
-            GradientStop { position: 0; color: Qt.tint(root.fillColor, "#0cffffff") }
-            GradientStop { position: 1; color: root.fillColor }
-        }
-        border.color: root.borderColor
-        Behavior on border.color { ColorAnimation { duration: 150 } }
-        border.width: 1
+        tint: root.fillColor
+        tintOpacity: root.fillColor.a
+        reduceMotion: root.reduceMotion
+        wallpaperScreen: root.wallpaperScreen
+        wallpaperOrigin: root.wallpaperOrigin
+        wallpaperStrength: root.wallpaperStrength
+        panelWeight: root.panelWeight
+        panelTint: root.panelTint
+        panelOpacity: root.panelOpacity
+        panelRefraction: root.panelRefraction
+        border.color: Qt.alpha(root.animatedBorderColor, root.animatedBorderColor.a * (1 - root.panelWeight))
     }
 
     Loader {

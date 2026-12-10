@@ -1,1 +1,3 @@
 singleton Tokens 1.0 Tokens.qml
+GlassSurface 1.0 GlassSurface.qml
+MotionPreference 1.0 MotionPreference.qml

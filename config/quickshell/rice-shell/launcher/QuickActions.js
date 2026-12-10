@@ -1,67 +1,63 @@
 .pragma library
+.import "LauncherSearch.js" as Match
+.import "../settings/Registry.js" as Registry
 
-function calculate(expression) {
-    if (expression.length > 512)
-        return {error: "Expression is too long"};
-
+function calculate(expression, certify = false) {
+    if (expression.length > 512) return {error: "Expression is too long"};
     let rest = expression;
-
+    let exact = true, divideByZero = false;
+    const operators = [/^[+-]/, /^[*/]/];
     function take(pattern) {
         rest = rest.replace(/^\s+/, "");
-        const match = rest.match(pattern);
-        if (!match) return "";
-        rest = rest.slice(match[0].length);
-        return match[0];
+        const token = pattern.exec(rest)?.[0] || "";
+        rest = rest.slice(token.length);
+        return token;
     }
-
-    function finite(value) {
+    function checked(value) {
         if (!Number.isFinite(value)) throw new Error("Number out of range");
+        // ponytail: certify small integer intermediates; qalc handles exact fractions and large numbers.
+        exact = exact && Number.isInteger(value) && Math.abs(value) <= 999999999;
         return value;
     }
-
-    function primary() {
-        const sign = take(/^[+-]/);
-        if (sign) return sign === "-" ? -primary() : primary();
-
-        if (take(/^\(/)) {
-            const value = sum();
-            if (!take(/^\)/)) throw new Error("Expected a closing parenthesis");
-            return value;
+    function parse(level) {
+        if (level === operators.length) {
+            const sign = take(/^[+-]/);
+            if (sign) return (sign === "-" ? -1 : 1) * parse(level);
+            if (take(/^\(/)) {
+                const value = parse(0);
+                if (!take(/^\)/)) throw new Error("Expected a closing parenthesis");
+                return value;
+            }
+            const number = take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
+            if (!number) throw new Error("Expected a number or parenthesis");
+            exact = exact && /^\d+$/.test(number);
+            return checked(Number(number));
         }
-
-        const number = take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
-        if (!number) throw new Error("Expected a number or parenthesis");
-        return finite(Number(number));
-    }
-
-    function product() {
-        let value = primary();
-        for (let op; (op = take(/^[*/]/)); ) {
-            const next = primary();
-            if (op === "/" && next === 0) throw new Error("Cannot divide by zero");
-            value = finite(op === "*" ? value * next : value / next);
-        }
-        return value;
-    }
-
-    function sum() {
-        let value = product();
-        for (let op; (op = take(/^[+-]/)); ) {
-            const next = product();
-            value = finite(op === "+" ? value + next : value - next);
+        let value = parse(level + 1);
+        for (let op; (op = take(operators[level])); ) {
+            const next = parse(level + 1);
+            if (op === "/" && next === 0) {
+                divideByZero = true;
+                value = 0;
+            } else {
+                if (op === "/") exact = exact && value % next === 0;
+                value = checked(op === "+" ? value + next : op === "-" ? value - next
+                    : op === "*" ? value * next : value / next);
+            }
         }
         return value;
     }
-
     try {
         if (!rest.trim()) return {error: "Enter an expression"};
-        const value = sum();
-        if (rest.trim()) return {error: "Unexpected input"};
-        // Hide floating-point noise while retaining the digits of safe integers.
+        const value = parse(0);
+        if (rest.trim()) throw new Error("Unexpected input");
         const rounded = Number(value.toPrecision(15));
-        return {value: String(Number.isSafeInteger(value) || !Number.isFinite(rounded) ? value : rounded)};
+        const result = divideByZero ? {error: "Cannot divide by zero"}
+            : {value: String(Number.isSafeInteger(value) || !Number.isFinite(rounded) ? value : rounded)};
+        if (certify && exact) result.exact = true;
+        return result;
     } catch (error) {
-        return {error: error.message};
+        return {error: divideByZero ? "Cannot divide by zero" : error.message};
     }
 }
 
@@ -124,18 +120,7 @@ const actions = [
     {action: "dnd-on", name: "Turn Do Not Disturb on", aliases: "bat khong lam phien", icon: "󰂛", category: "Notifications"},
     {action: "dnd-off", name: "Turn Do Not Disturb off", aliases: "tat khong lam phien", icon: "󰂚", category: "Notifications"},
     {"action": "clear-notifications", "name": "Clear notification history", "aliases": "delete notifications xoa thong bao", "icon": "󰂚", "category": "Notifications", "confirm": true},
-    {"action": "settings-appearance", "name": "Appearance settings", "aliases": "wallpaper color theme font giao dien", "icon": "󰏘", "category": "Settings"},
-    {"action": "settings-desktop", "name": "Windows & workspaces settings", "aliases": "gaps border tiling cua so", "icon": "󰖲", "category": "Settings"},
-    {"action": "settings-shell", "name": "Desktop shell settings", "aliases": "dynamic island top bar control center", "icon": "󰒓", "category": "Settings"},
-    {"action": "settings-launcher", "name": "Launcher settings", "aliases": "calculator favorites history launcher", "icon": "󰕰", "category": "Settings"},
-    {"action": "settings-network", "name": "Wi-Fi & hotspot settings", "aliases": "network wireless internet mang", "icon": "󰖩", "category": "Settings"},
-    {"action": "settings-bluetooth", "name": "Bluetooth settings", "aliases": "pair devices ghep doi", "icon": "󰂯", "category": "Settings"},
-    {"action": "settings-display", "name": "Display settings", "aliases": "monitor resolution refresh scale man hinh", "icon": "󰍹", "category": "Settings"},
-    {"action": "settings-sound", "name": "Sound settings", "aliases": "audio output input speaker am luong", "icon": "󰕾", "category": "Settings"},
-    {"action": "settings-keyboard", "name": "Keyboard settings", "aliases": "shortcuts keybinds layout phim tat", "icon": "󰌌", "category": "Settings"},
-    {"action": "settings-power-input", "name": "Power & sleep settings", "aliases": "battery idle lock pin", "icon": "󰐥", "category": "Settings"},
-    {"action": "settings-notifications", "name": "Notification settings", "aliases": "alerts dnd thong bao", "icon": "󰂚", "category": "Settings"},
-    {"action": "settings-maintenance", "name": "Maintenance settings", "aliases": "diagnostics backups recovery", "icon": "󰒔", "category": "Settings"},
+    ...Registry.launcherActions(),
     {action: "clear-recents", name: "Clear Recent Apps", aliases: "clear usage history", icon: "󰒔", category: "Maintenance"},
     {action: "clear-calculations", name: "Clear Calculator History", aliases: "clear math history", icon: "󰒔", category: "Maintenance"},
     {action: "reload", name: "Reload Rice Shell", aliases: "refresh shell", comment: "Apply shell configuration", icon: "󰒔", category: "Maintenance"},
@@ -143,13 +128,35 @@ const actions = [
     {"action": "reload-hyprland", "name": "Reload Hyprland", "aliases": "compositor refresh reload config", "icon": "󰒔", "category": "Maintenance", "confirm": true}
 ];
 
-function normalizeAction(text) {
-    return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-        .replace(/\u0111/g, "d").trim().replace(/\s+/g, " ");
+const actionById = new Map(actions.map(item => [item.action, item]));
+const levels = [
+    [["vol", "volume"], "volume", 0, 150, "󰕾"],
+    [["brightness", "backlight"], "brightness", 5, 100, "󰃠"],
+    [["mic", "microphone"], "mic", 0, 100, "󰍬"]
+];
+
+const searchableActions = actions.map(item => {
+    const name = Match.normalize(item.name), aliases = Match.normalize(item.aliases);
+    const haystack = [name, aliases, item.action.replace(/-/g, " "), Match.normalize(item.comment)].join(" ");
+    return {item, name, aliases: aliases.split(" "), haystack};
+});
+
+function actionMatches(key, terms) {
+    if (!key) return actions;
+    const exact = actionById.get(key) || actionById.get(key.replace(/ /g, "-"));
+    if (exact) return [exact];
+    const buckets = [[], [], [], []];
+    for (const {item, name, aliases, haystack} of searchableActions) {
+        if (name === key) buckets[0].push(item);
+        else if (name.startsWith(key)) buckets[1].push(item);
+        else if (aliases.includes(key)) buckets[2].push(item);
+        else if (terms.every(term => haystack.includes(term))) buckets[3].push(item);
+    }
+    return buckets[0].concat(buckets[1], buckets[2], buckets[3]);
 }
 
 function findActions(query, statuses, availability) {
-    const key = normalizeAction(query)
+    const key = Match.normalize(query)
         .replace(/^am luong\b/, "volume").replace(/^do sang\b/, "brightness")
         .replace(/^(?:dnd|do not disturb) (on|off)$/, "dnd-$1")
         .replace(/^night light (on|off)$/, "night-light-$1")
@@ -157,37 +164,19 @@ function findActions(query, statuses, availability) {
         .replace(/^wi-fi\b/, "wifi")
         .replace(/^microphone (?=\d)/, "mic ");
     const terms = key.split(" ");
-    const volume = ["vol", "volume"].includes(terms[0]);
-    const brightness = ["brightness", "backlight"].includes(terms[0]);
-    const mic = ["mic", "microphone"].includes(terms[0]);
-    if ((volume || brightness || mic) && terms.length > 1 && /^[+-]?(?:\d|\.)/.test(terms[1])) {
-        const label = volume ? "volume" : brightness ? "brightness" : "mic";
-        const min = brightness ? 5 : 0;
-        const max = volume ? 150 : 100;
+    const level = levels.find(entry => entry[0].includes(terms[0]));
+    if (level && terms.length > 1 && /^[+-]?(?:\d|\.)/.test(terms[1])) {
+        const [, label, min, max, glyph] = level;
         const percent = Number(terms[1].replace(/%$/, ""));
         if (terms.length !== 2 || !/^\d+(?:\.\d+)?%?$/.test(terms[1]) || !Number.isFinite(percent) || percent < min || percent > max)
             return [{kind: "message", name: "Invalid " + label, comment: "Enter " + min + "-" + max + "%", disabled: true}];
-        return [{kind: "quick-action", action: label + "-set", argument: percent, name: "Set " + (mic ? "microphone" : label) + " to " + percent + "%",
+        return [{kind: "quick-action", action: label + "-set", argument: percent,
+                 name: "Set " + (label === "mic" ? "microphone" : label) + " to " + percent + "%",
                  comment: statuses?.[label + "-up"] || statuses?.[label] || "", disabled: availability?.[label + "-up"] === false,
-                 glyph: volume ? "󰕾" : brightness ? "󰃠" : "󰍬"}];
+                 glyph}];
     }
 
-    const exact = actions.find(item => item.action === key || item.action === key.replace(/ /g, "-"));
-    function score(item) {
-        if (!key) return 0;
-        const name = normalizeAction(item.name);
-        const aliases = normalizeAction(item.aliases);
-        const id = item.action.replace(/-/g, " ");
-        if (name === key) return 0;
-        if (name.startsWith(key)) return 1;
-        if (aliases.split(" ").includes(key)) return 2;
-        const haystack = name + " " + aliases + " " + id + " " + normalizeAction(item.comment || "");
-        if (terms.every(term => haystack.includes(term))) return 3;
-        return -1;
-    }
-    const candidates = exact ? [exact] : actions.map(item => ({item, score: score(item)}))
-        .filter(entry => entry.score >= 0).sort((a, b) => a.score - b.score).map(entry => entry.item);
-    const matches = candidates.map(item => {
+    const matches = actionMatches(key, terms).map(item => {
         const status = statuses?.[item.action] || statuses?.[item.action.replace(/-(?:on|off)$/, "")];
         const toggle = item.action === "dnd" || item.action === "night-light" || item.action === "awake";
         const name = toggle && (status === "On" || status === "Off")
@@ -198,10 +187,9 @@ function findActions(query, statuses, availability) {
                 disabled: availability?.[item.action] === false,
                 comment: [status, item.comment || item.category].filter(Boolean).join(" · ")};
     });
-    if (terms.length === 1 && (volume || brightness || mic)) {
-        const label = volume ? "volume" : brightness ? "brightness" : "mic";
-        matches.push({kind: "message", name: "Set " + label, comment: "Type :" + label + " 50", disabled: true,
-            glyph: volume ? "󰕾" : brightness ? "󰃠" : "󰍬"});
+    if (level && terms.length === 1) {
+        const [, label, , , glyph] = level;
+        matches.push({kind: "message", name: "Set " + label, comment: "Type :" + label + " 50", disabled: true, glyph});
     }
     return matches;
 }

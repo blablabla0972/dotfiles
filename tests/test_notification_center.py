@@ -11,7 +11,7 @@ import unittest
 CENTER_QML = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/dashboard/NotificationCenter.qml"
 
 
-@unittest.skipUnless(shutil.which("qml6"), "qml6 required")
+@unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
 class NotificationCenterTest(unittest.TestCase):
     def test_history_list_and_clear_all(self):
         with tempfile.TemporaryDirectory(prefix="rice-notification-center-") as tmp:
@@ -36,17 +36,24 @@ class NotificationCenterTest(unittest.TestCase):
             (base / "services/DesktopControls.qml").write_text('''pragma Singleton
 import QtQuick
 QtObject {
+    property bool doNotDisturb: false
+    function setDndEnabled(value) { doNotDisturb = value; }
     property var notificationHistory: [
-        { summary: "Mail", body: "One", appName: "Inbox", time: "12:00" },
-        { summary: "Update", body: "Two", appName: "", time: "12:01" }
+        { id: 1, summary: "Mail", body: "One", appName: "Inbox", time: "12:00", appIcon: "", actions: [], active: false },
+        { id: 2, summary: "Update", body: "Two", appName: "", time: "12:01", appIcon: "", actions: [], active: false }
     ]
     function clearNotificationHistory() { notificationHistory = []; }
 }
 ''')
+            from qml_fixture import offline_material, copy_component
+            offline_material(base)
+            copy_component(base, "dashboard/AlertButton.qml")
             (base / "Main.qml").write_text('''import QtQuick
 import "./dashboard"
 import "./services"
-Item {
+import Quickshell
+Window {
+    visible: true
     width: 760; height: 440
     NotificationCenter { id: center; anchors.fill: parent }
     Timer {
@@ -68,8 +75,9 @@ Item {
     }
 }
 ''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
-            run = subprocess.run(["qml6", "-f", str(base / "Main.qml"), "--quit-after", "2000"],
+            from qml_fixture import isolated_qs_env
+            env = isolated_qs_env(base)
+            run = subprocess.run(["quickshell", "--path", str(base / "Main.qml"), "--no-color"],
                                  capture_output=True, text=True, env=env, timeout=5)
             self.assertEqual(run.returncode, 73, (run.stdout + run.stderr)[-1600:])
             self.assertNotIn("ReferenceError", run.stderr)

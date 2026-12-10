@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKSPACES = ROOT / "config/quickshell/rice-shell/bar/Workspaces.qml"
 
 
-@unittest.skipUnless(shutil.which("qml6"), "qml6 required")
+@unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
 class WorkspacesMonitorRoutingTest(unittest.TestCase):
     def test_click_scroll_special_workspace_and_monitor_hotplug(self):
         source = WORKSPACES.read_text()
@@ -29,6 +29,8 @@ class WorkspacesMonitorRoutingTest(unittest.TestCase):
 import QtQuick
 QtObject { property color accent: "#80aaff"; property color outline: "#505060" }
 ''')
+            from qml_fixture import offline_material, isolated_qs_env
+            offline_material(base)
             main = base / "main.qml"
             main.write_text('''import QtQuick
 import QtQuick.Window
@@ -79,9 +81,8 @@ Window {
     }
 }
 ''')
-            env = os.environ.copy()
-            env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
-            result = subprocess.run(["qml6", "-f", str(main), "--quit-after", "2000"],
+            env = isolated_qs_env(base)
+            result = subprocess.run(["quickshell", "--path", str(main), "--no-color"],
                                     env=env, capture_output=True, text=True, timeout=4)
             self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
 

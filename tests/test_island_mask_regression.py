@@ -105,6 +105,9 @@ ShellRoot {
         id: islandWindow
         width: 1000; height: 700
         readonly property real topGap: 6
+        readonly property real targetTopGap: topGap
+        readonly property real capsuleCenterX: 390
+        readonly property var currentDims: ({ width: 138, height: 32, radius: 16 })
         property bool isPinned: false
         readonly property bool dashboardShowing: dashboard.expanded || dashboard.closing
         readonly property bool modalOpen: isPinned || dashboard.expanded
@@ -153,18 +156,29 @@ ShellRoot {
             dashboard.closing = true;
             dashboard.expanded = false;
             const closing = sample();
+            islandContainer.x = 260;
+            islandContainer.y = 18;
+            islandShape.pillHeight = 170;
+            islandShape.pillWidth = 480;
+            islandShape.r = 24;
+            const closingMoved = sample();
+            islandContainer.x = 320;
+            islandContainer.y = 0;
+            islandShape.pillHeight = 90;
+            islandShape.pillWidth = 300;
+            islandShape.r = 14;
             dashboard.closing = false;
             const closed = sample();
             islandContainer.y = 18;
             const shifted = sample();
-            console.log("NATIVE_MASK:" + JSON.stringify({idle, pinned, expanded, closing, closed, shifted}));
+            console.log("NATIVE_MASK:" + JSON.stringify({idle, pinned, expanded, closing, closingMoved, closed, shifted}));
             Qt.quit();
         }
     }
 }
 """.replace("@@REGION@@", region)
         values = self.run_native(qml)
-        for state in ("idle", "closing", "closed"):
+        for state in ("idle", "closed"):
             with self.subTest(state=state):
                 self.assertFalse(values[state]["fullscreen"])
                 self.assertEqual(values[state]["x"], 327)
@@ -177,6 +191,12 @@ ShellRoot {
                 self.assertEqual(values[state]["bottomRadius"], 0)
         self.assertTrue(values["closing"]["showing"])
         self.assertFalse(values["closing"]["modal"])
+        self.assertFalse(values["closing"]["fullscreen"])
+        self.assertEqual(values["closing"], values["closingMoved"])
+        self.assertEqual(
+            [values["closing"][key] for key in ("x", "y", "width", "height", "bottomRadius")],
+            [321, 6, 138, 32, 16],
+        )
         self.assertEqual(values["shifted"]["y"], 6)
         self.assertEqual(values["shifted"]["height"], 102)
 
@@ -262,6 +282,46 @@ ShellRoot {
         self.assertLess(values["reverseMinimum"], values["reverseFrom"], values)
         self.assertEqual(values["final"], [420, 160, 26], values)
 
+    def test_direct_dashboard_close_keeps_the_drawer_offset_until_it_retracts(self):
+        offset = re.search(r"x: islandWindow\.capsuleCenterX.*dashboard\.drawerOffset.*", self.island)[0]
+        dismiss = qml_block(self.dashboard, "function dismiss(): void")
+        qml = """
+import QtQuick
+import Quickshell
+
+ShellRoot {
+    Item {
+        id: islandWindow
+        width: 1000
+        readonly property real capsuleCenterX: 500
+        QtObject {
+            id: dashboard
+            property bool expanded: true
+            property bool closing: false
+            property string activeSideDrawer: "wifi"
+            property real drawerOffset: 156
+            @@DISMISS@@
+        }
+        Item {
+            id: panel
+            width: 600
+            @@OFFSET@@
+        }
+        Component.onCompleted: Qt.callLater(() => {
+            const before = panel.x;
+            dashboard.dismiss();
+            const immediate = panel.x;
+            dashboard.drawerOffset = 78;
+            const retracting = panel.x;
+            dashboard.drawerOffset = 0;
+            console.log("NATIVE_MASK:" + JSON.stringify({before, immediate, retracting, settled: panel.x}));
+            Qt.quit();
+        })
+    }
+}
+""".replace("@@DISMISS@@", dismiss).replace("@@OFFSET@@", offset)
+        self.assertEqual(self.run_native(qml), {"before": 44, "immediate": 44, "retracting": 122, "settled": 200})
+
     def test_native_outside_tap_logic_dismisses_modal_only(self):
         scrim = self.island.index("id: scrim")
         handler = qml_block(self.island[scrim:], "TapHandler {")
@@ -269,6 +329,7 @@ ShellRoot {
         self.assertIn("!dashboard.containsDrawer(p.x, p.y)", handler)
         callback = qml_block(handler, "onTapped: (eventPoint) => {")
         body = callback[callback.index("{") + 1:-1]
+        dismiss = qml_block(self.island, "function dismissModal(): void {")
         qml = """
 import QtQuick
 import Quickshell
@@ -280,6 +341,7 @@ ShellRoot {
         property int collapsed: 0
         readonly property bool modalOpen: isPinned || dashboard.expanded
         function collapse() { collapsed++; isPinned = false; }
+        @@DISMISS@@
         QtObject {
             id: dashboard
             property bool expanded: false
@@ -314,7 +376,7 @@ ShellRoot {
         }
     }
 }
-""".replace("@@BODY@@", body)
+""".replace("@@BODY@@", body).replace("@@DISMISS@@", dismiss)
         self.assertEqual(self.run_native(qml), {
             "idle": 0, "inside": 0, "outside": 1, "closing": 1, "collapsed": 1,
         })
@@ -437,25 +499,24 @@ ShellRoot {
     Island.IslandContentMotion {
         id: motion
         shape: pill
-        active: true
-        contentWidth: 358
-        contentHeight: 64
+        target: "idle"
+        dimensions: ({ width: 390, height: 88 })
     }
     Timer {
         interval: 100
         running: true
         onTriggered: {
             const before = motion.opacity;
-            motion.active = false;
+            motion.target = "dashboard";
             console.log("NATIVE_MASK:" + JSON.stringify({
-                before, after: motion.opacity
+                before, after: motion.opacity, shown: motion.shown
             }));
             Qt.quit();
         }
     }
 }
 """.replace("@@ISLAND_DIR@@", SHAPE.parent.as_uri())
-        self.assertEqual(self.run_native(qml), {"before": 1, "after": 1})
+        self.assertEqual(self.run_native(qml), {"before": 1, "after": 1, "shown": "idle"})
 
 if __name__ == "__main__":
     unittest.main()

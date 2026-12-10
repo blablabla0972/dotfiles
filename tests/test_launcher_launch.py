@@ -81,17 +81,15 @@ class LauncherLaunchTests(unittest.TestCase):
     def test_repeated_activation_during_close_only_launches_once(self):
         source = (SOURCE.parent / 'Launcher.qml').read_text()
         functions = []
-        for name in ('launchSelected', 'dismiss'):
-            body = re.search(r'    function ' + name + r'\(\): void \{.*?\n    \}',
+        for name in ('launchSelected', 'launchApp', 'dismiss'):
+            body = re.search(r'    function ' + name + r'\([^)]*\): void \{.*?\n    \}',
                              source, re.S).group()
-            functions.append(body.replace('(): void', '()'))
+            functions.append(body.replace('): void', ')', 1))
         script = SOURCE.read_text().replace('.pragma library', '') + '''
 const LaunchCommand = {launchContext};
 let visible = true, closing = false, count = 0, timerStarts = 0;
-let searchText = "kitty", selectedIndex = 0;
-const calculatorMode = false, actionsMode = false;
-const contextApp = null, store = null;
-const filteredApps = [{command:["kitty"], execute() {count++;}}];
+const mode = "", store = null;
+const selectedResult = {command:["kitty"], execute() {count++;}};
 const Quickshell = {env:() => "/tmp", execDetached:() => {count++;}};
 const closeTimer = {restart:() => {timerStarts++;}};
 ''' + '\n'.join(functions) + '''

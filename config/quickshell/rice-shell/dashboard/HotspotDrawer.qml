@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../services"
-import "../theme"
+import "material"
 
 Item {
     id: root
@@ -22,14 +22,34 @@ Item {
     property string networkName: Hotspot.ssid || "Rice-Hotspot"
     property string passwordText: ""
     property bool revealPassword: false
+    property string savedPassword: ""
+    property int passwordRequest: -1
     property string formMessage: ""
     property string _loadedSsid: Hotspot.ssid
 
     onVisibleChanged: {
         if (!visible) {
             root.passwordText = "";
-            root.revealPassword = false;
+            root.hidePassword();
             if (conflictDialog.visible) conflictDialog.reject();
+        }
+    }
+
+    function hidePassword(): void {
+        revealPassword = false;
+        savedPassword = "";
+        passwordRequest = -1;
+    }
+
+    function togglePassword(): void {
+        if (revealPassword || passwordRequest >= 0) {
+            hidePassword();
+        } else if (passwordText.length > 0) {
+            revealPassword = true;
+        } else if (Hotspot.profileConfigured) {
+            formMessage = "";
+            passwordRequest = Hotspot.readSavedPassword();
+            if (passwordRequest < 0) formMessage = qsTr("NetworkManager is busy or unavailable.");
         }
     }
 
@@ -57,16 +77,32 @@ Item {
     Connections {
         target: Hotspot
         function onSnapshotChanged() {
+            if ((root.savedPassword || root.passwordRequest >= 0)
+                    && (root._loadedSsid !== Hotspot.ssid || !Hotspot.profileConfigured)) root.hidePassword();
             if (Hotspot.ssid && (root.networkName === root._loadedSsid || root.networkName.length === 0 || root.networkName === "Rice-Hotspot"))
                 root.networkName = Hotspot.ssid;
             root._loadedSsid = Hotspot.ssid;
         }
+        function onSavedPasswordRead(requestId, password, error) {
+            if (requestId !== root.passwordRequest || !root.visible) return;
+            root.passwordRequest = -1;
+            root.savedPassword = password;
+            root.revealPassword = password.length > 0;
+            root.formMessage = error;
+        }
         function onOperationFinished(operation, ok, message) {
+            if (operation === "read-password" && root.passwordRequest >= 0) {
+                root.hidePassword();
+                root.formMessage = message;
+            }
             if (operation !== "configure") return;
             root.formMessage = ok
                 ? qsTr("Profile saved in NetworkManager.")
                 : String(message || qsTr("The profile could not be saved."));
-            if (ok) root.passwordText = "";
+            if (ok) {
+                root.passwordText = "";
+                root.hidePassword();
+            }
         }
         function onConfirmationRequiredChanged() {
             if (Hotspot.confirmationRequired) conflictDialog.open();
@@ -129,8 +165,7 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: root.settingsPage && Hotspot.tileStatus === "Turn Wi-Fi on"
-                                    ? qsTr("Turn on Wi-Fi before starting a hotspot.") : Hotspot.tileStatus
+                                text: Hotspot.tileStatus
                                 color: root.settingsPage ? Tokens.text_secondary : Tokens.text_primary
                                 font.pixelSize: root.settingsPage ? 13 : 14
                                 font.weight: root.settingsPage ? Font.Normal : Font.DemiBold
@@ -142,8 +177,8 @@ Item {
                         BusyIndicator {
                             Layout.preferredWidth: 22
                             Layout.preferredHeight: 22
-                            running: Hotspot.busy
-                            visible: running
+                            running: Hotspot.busy && !Tokens.reduceMotion
+                            visible: Hotspot.busy
                         }
 
                         Switch {
@@ -175,16 +210,26 @@ Item {
                                     : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
                                 border.color: activeSwitch.activeFocus ? Tokens.accent : "transparent"
                                 border.width: 1
-                                Behavior on color { ColorAnimation { duration: 160 } }
+                                Behavior on color {
+                                    enabled: !Tokens.reduceMotion
+                                    ColorAnimation { duration: Tokens.fastMotion }
+                                }
 
                                 Rectangle {
                                     width: 18
                                     height: 18
                                     radius: 9
                                     y: 3
-                                    x: activeSwitch.checked ? parent.width - width - 3 : 3
+                                    id: switchThumb
+                                    readonly property real targetX: activeSwitch.checked ? parent.width - width - 3 : 3
+                                    x: targetX
                                     color: activeSwitch.checked ? Tokens.on_accent : Tokens.text_secondary
-                                    Behavior on x { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                                    Behavior on x {
+                                        enabled: !Tokens.reduceMotion
+                                        onEnabledChanged: if (!enabled && animation.running)
+                                            switchThumb.x = Qt.binding(() => switchThumb.targetX)
+                                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                    }
                                 }
                             }
                             contentItem: Item {}
@@ -252,13 +297,15 @@ Item {
                         Accessible.name: qsTr("Hotspot network name")
                         color: Tokens.text_primary
                         selectionColor: Tokens.accent
-                        font.pixelSize: 12
+                        selectedTextColor: Tokens.on_accent
+                        font.pixelSize: Tokens.textBody
+                        leftPadding: Tokens.spaceSm
                         onTextEdited: root.networkName = text
                         background: Rectangle {
-                            radius: root.settingsPage ? 8 : 14
-                            color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.75)
-                            border.color: ssidField.activeFocus ? Tokens.accent : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.3)
-                            border.width: ssidField.activeFocus ? 2 : 1
+                            radius: Tokens.controlRadius
+                            color: Tokens.surface
+                            border.color: ssidField.activeFocus ? Tokens.focus_ring : Tokens.menuLine
+                            border.width: 1
                         }
                     }
 
@@ -269,68 +316,64 @@ Item {
                         font.weight: Font.Medium
                     }
 
-                    RowLayout {
+                    TextField {
+                        id: passwordField
+                        objectName: "hotspotPasswordField"
                         Layout.fillWidth: true
-                        spacing: 8
-
-                        TextField {
-                            id: passwordField
-                            Layout.fillWidth: true
-                            implicitHeight: 38
-                            text: root.passwordText
-                            placeholderText: Hotspot.profileConfigured
-                                ? qsTr("Leave blank to keep current")
-                                : qsTr("WPA2 password (8–63 chars)")
-                            echoMode: root.revealPassword ? TextInput.Normal : TextInput.Password
-                            passwordMaskDelay: 0
-                            inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                            enabled: !Hotspot.active && !Hotspot.busy
-                            Accessible.name: qsTr("Hotspot password")
-                            color: Tokens.text_primary
-                            selectionColor: Tokens.accent
-                            font.pixelSize: 12
-                            onTextEdited: root.passwordText = text
-                            background: Rectangle {
-                                radius: root.settingsPage ? 8 : 14
-                                color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.75)
-                                border.color: passwordField.activeFocus ? Tokens.accent : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.3)
-                                border.width: passwordField.activeFocus ? 2 : 1
-                            }
+                        implicitHeight: 38
+                        leftPadding: Tokens.spaceSm
+                        rightPadding: showPassBtn.width + Tokens.spaceSm
+                        text: root.savedPassword || root.passwordText
+                        placeholderText: Hotspot.profileConfigured
+                            ? (Hotspot.active ? qsTr("Saved password") : qsTr("Leave blank to keep saved password"))
+                            : qsTr("WPA2 password (8–63 bytes)")
+                        echoMode: root.revealPassword ? TextInput.Normal : TextInput.Password
+                        passwordMaskDelay: 0
+                        inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                        readOnly: Hotspot.active || Hotspot.busy || root.savedPassword.length > 0
+                        Accessible.name: qsTr("Hotspot password")
+                        color: Tokens.text_primary
+                        selectionColor: Tokens.accent
+                        selectedTextColor: Tokens.on_accent
+                        font.pixelSize: Tokens.textBody
+                        onTextEdited: root.passwordText = text
+                        background: Rectangle {
+                            radius: Tokens.controlRadius
+                            color: Tokens.surface
+                            border.color: passwordField.activeFocus ? Tokens.focus_ring : Tokens.menuLine
+                            border.width: 1
                         }
 
-                        RoundedButton {
+                        ToolButton {
                             id: showPassBtn
-                            implicitHeight: 38
-                            implicitWidth: 58
-                            text: root.revealPassword ? qsTr("Hide") : qsTr("Show")
-                            enabled: !Hotspot.active
-                            Accessible.name: root.revealPassword
-                                ? qsTr("Hide hotspot password")
-                                : qsTr("Show hotspot password")
-                            onClicked: root.revealPassword = !root.revealPassword
+                            objectName: "hotspotPasswordVisibility"
+                            anchors.right: parent.right
+                            anchors.rightMargin: Tokens.spaceXs
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 34
+                            height: 30
+                            hoverEnabled: true
+                            enabled: root.revealPassword || root.passwordRequest >= 0
+                                || (!Hotspot.busy && (root.passwordText.length > 0 || Hotspot.profileConfigured))
+                            Accessible.name: root.passwordRequest >= 0 ? qsTr("Cancel showing hotspot password")
+                                : root.revealPassword ? qsTr("Hide hotspot password") : qsTr("Show hotspot password")
+                            onClicked: root.togglePassword()
                             contentItem: Text {
-                                text: showPassBtn.text
-                                font.pixelSize: root.settingsPage ? 13 : 11
-                                font.weight: Font.Medium
-                                color: showPassBtn.hovered ? Tokens.text_primary : Tokens.text_secondary
+                                text: root.passwordRequest >= 0 ? "…" : root.revealPassword ? "󰈉" : "󰈈"
+                                font.family: Tokens.iconFamily
+                                font.pixelSize: 16
+                                color: showPassBtn.hovered || showPassBtn.visualFocus ? Tokens.text_primary : Tokens.text_secondary
+                                opacity: showPassBtn.enabled ? 1 : 0.48
                                 horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
                             background: Rectangle {
-                                radius: root.settingsPage ? 8 : 14
-                                color: showPassBtn.hovered ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.75) : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.45)
-                                border.color: showPassBtn.hovered ? Tokens.outline : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.25)
-                                border.width: 1
+                                radius: 6
+                                color: showPassBtn.hovered && showPassBtn.enabled ? Tokens.menuHover : "transparent"
+                                border.color: Tokens.focus_ring
+                                border.width: showPassBtn.visualFocus ? 1 : 0
                             }
                         }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("Your saved password stays private and cannot be displayed here.")
-                        color: Tokens.text_secondary
-                        font.pixelSize: root.settingsPage ? 12 : 10
-                        wrapMode: Text.Wrap
                     }
 
                     RowLayout {
@@ -362,7 +405,7 @@ Item {
                                 verticalAlignment: Text.AlignVCenter
                             }
                             background: Rectangle {
-                                radius: root.settingsPage ? 8 : 14
+                                radius: Tokens.controlRadius
                                 color: saveProfileBtn.enabled
                                     ? (saveProfileBtn.hovered ? Qt.darker(Tokens.accent, 1.1) : Tokens.accent)
                                     : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.2)

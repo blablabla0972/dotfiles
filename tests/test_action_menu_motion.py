@@ -24,16 +24,16 @@ class ActionMenuMotionTests(unittest.TestCase):
         cls.temp = tempfile.TemporaryDirectory(prefix='action-menu-motion-')
         cls.addClassCleanup(cls.temp.cleanup)
         base = Path(cls.temp.name)
-        for name in ('dashboard', 'theme'):
+        for name in ('dashboard', 'theme', 'dashboard/material'):
             (base / name).mkdir()
         for name in ('ActionMenu.qml', 'ActionMenuItem.qml'):
             shutil.copy2(SHELL / 'dashboard' / name, base / 'dashboard' / name)
-        (base / 'theme/qmldir').write_text('singleton Tokens 1.0 Tokens.qml\n')
-        (base / 'theme/Tokens.qml').write_text(
+        (base / 'dashboard/material/qmldir').write_text('singleton Tokens 1.0 Tokens.qml\n')
+        (base / 'dashboard/material/Tokens.qml').write_text(
             'pragma Singleton\nimport QtQuick\nQtObject {\n' + ''.join(
                 f'property color {name}: "#8899aa"\n'
                 for name in ('surface', 'outline', 'accent', 'text_primary', 'text_secondary'))
-            + '}\n')
+            + 'property bool reduceMotion: false\n}\n')
         (base / 'main.qml').write_text('''import QtQuick
 import QtQuick.Window
 import "dashboard"
@@ -49,6 +49,8 @@ Window {
     property int triggeredCount: 0
     function openMenu() { menu.requestOpen(); }
     function closeMenu() { menu.close(); }
+    function menuPose() { return JSON.stringify({menuScale: menu.scale, menuOpacity: menu.opacity}); }
+    function reduceMotion(value) { menu.reduceMotion = value; }
     ActionMenu {
         id: menu
         x: 180; y: 100
@@ -74,8 +76,11 @@ int main(int argc, char **argv) {
     QTest::qWait(50);
     QJsonObject result;
     auto snapshot = [&](const char *name) {
-        QJsonObject row;
-        for (auto key : {"menuScale", "menuOpacity", "contentWidth", "contentHeight"})
+        // Native Popup transitions can restore item values without notifying a wrapper binding.
+        QVariant pose;
+        QMetaObject::invokeMethod(window, "menuPose", Q_RETURN_ARG(QVariant, pose));
+        auto row = QJsonDocument::fromJson(pose.toString().toUtf8()).object();
+        for (auto key : {"contentWidth", "contentHeight"})
             row[key] = window->property(key).toDouble();
         for (auto key : {"menuVisible", "menuOpened", "menuFocus"})
             row[key] = window->property(key).toBool();
@@ -96,7 +101,13 @@ int main(int argc, char **argv) {
     result["peak"] = peak;
     result["minimumOpacity"] = minimumOpacity;
     result["maximumOpacity"] = maximumOpacity;
-    close(); QTest::qWait(60); snapshot("exiting");
+    close();
+    if (!QTest::qWaitFor([&] {
+        return window->property("menuVisible").toBool()
+            && window->property("menuOpacity").toDouble() < 0.99
+            && window->property("menuScale").toDouble() < 0.999;
+    }, 500)) return 9;
+    snapshot("exiting");
     const double before = window->property("menuScale").toDouble();
     open(); snapshot("reopening");
     result["reopenJump"] = qAbs(window->property("menuScale").toDouble() - before);
@@ -126,6 +137,35 @@ int main(int argc, char **argv) {
     if (!QTest::qWaitFor([&] { return !window->property("menuVisible").toBool(); }, 1000))
         return 8;
     snapshot("immediateDismiss");
+    auto reduced = [&](bool value) {
+        QMetaObject::invokeMethod(window, "reduceMotion", Q_ARG(QVariant, QVariant(value)));
+    };
+    auto menuVisible = [&] { return window->property("menuVisible").toBool(); };
+    auto menuOpened = [&] { return window->property("menuOpened").toBool(); };
+    open();
+    if (!QTest::qWaitFor([&] {
+        return menuVisible() && !menuOpened() && window->property("menuOpacity").toDouble() < 1;
+    }, 500)) return 10;
+    reduced(true);
+    if (!QTest::qWaitFor(menuOpened, 1500)) return 11;
+    snapshot("reducedDuringEnter");
+    close();
+    if (menuVisible()) return 12;
+    snapshot("reducedClosed");
+    open();
+    if (!menuOpened()) return 13;
+    snapshot("reducedOpened");
+    reduced(false);
+    close();
+    if (!QTest::qWaitFor([&] {
+        return menuVisible() && window->property("menuOpacity").toDouble() < 1;
+    }, 500)) return 14;
+    open();
+    reduced(true);
+    if (!QTest::qWaitFor(menuOpened, 1000)) return 15;
+    snapshot("reducedReopened");
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (menuVisible()) return 16;
     fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
 }
 ''')
@@ -177,3 +217,13 @@ int main(int argc, char **argv) {
         self.assertNotIn('ReferenceError', self.stderr)
         self.assertNotIn('TypeError', self.stderr)
         self.assertNotIn('Binding loop', self.stderr)
+
+    def test_reduced_motion_keeps_native_focus_and_pending_reopen(self):
+        for name in ("reducedDuringEnter", "reducedOpened", "reducedReopened"):
+            state = self.rows[name]
+            self.assertTrue(state["menuOpened"], state)
+            self.assertTrue(state["menuFocus"], state)
+            self.assertEqual(state["menuOpacity"], 1, state)
+            self.assertEqual(state["menuScale"], 1, (name, state))
+        self.assertFalse(self.rows["reducedClosed"]["menuVisible"])
+        self.assertFalse(self.rows["reducedClosed"]["menuFocus"])

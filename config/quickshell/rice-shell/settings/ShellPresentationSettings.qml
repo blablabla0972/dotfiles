@@ -11,6 +11,7 @@ Rectangle {
     id: root
     required property string section
     required property ShellPresentation presentation
+    property bool compact: false
     readonly property var options: ({
         "top-bar": [
             ["showTray", qsTr("System tray"), qsTr("Show background app icons in the bar.")],
@@ -27,18 +28,22 @@ Rectangle {
             ["microphoneOsd", qsTr("Microphone"), qsTr("Show feedback when the microphone is muted or unmuted.")]
         ]
     })[section] || []
-    readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.surface_low, 4.5)
-    readonly property color muted: Registry.readable(Tokens.text_secondary, Tokens.surface_low, 4.5)
-    implicitHeight: content.implicitHeight + 28
-    radius: 10
-    color: Tokens.surface_low
-    border.color: Qt.tint(color, Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.55))
+    readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.cardFill, 4.5)
+    readonly property color muted: Registry.readable(Tokens.text_secondary, Tokens.cardFill, 4.5)
+    readonly property int verticalPadding: compact ? Tokens.spaceSm : Tokens.spaceMd
+    implicitHeight: content.implicitHeight + 2 * verticalPadding
+    radius: Tokens.cardRadius
+    color: Tokens.cardFill
+    border.color: Tokens.panelLine
 
     ColumnLayout {
         id: content
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 10
+        anchors.topMargin: root.verticalPadding
+        anchors.bottomMargin: root.verticalPadding
+        anchors.leftMargin: Tokens.spaceLg
+        anchors.rightMargin: Tokens.spaceLg
+        spacing: root.compact ? Tokens.spaceXs : Tokens.spaceSm
 
         Repeater {
             model: root.options
@@ -46,11 +51,12 @@ Rectangle {
                 id: option
                 required property var modelData
                 Layout.fillWidth: true
-                Layout.minimumHeight: 45
-                spacing: 14
+                Layout.minimumHeight: root.compact ? Tokens.rowHeight : Tokens.rowHeight + Tokens.spaceSm
+                spacing: Tokens.spaceLg
                 ColumnLayout {
                     Layout.fillWidth: true
-                    spacing: 3
+                    Layout.minimumWidth: 0
+                    spacing: Tokens.spaceXs
                     Label {
                         Layout.fillWidth: true
                         text: option.modelData[1]

@@ -204,6 +204,9 @@ ShellRoot {
     def test_missing_initial_file_uses_dark_fallback(self):
         with tempfile.TemporaryDirectory(prefix="rice-token-default-") as directory:
             base = Path(directory)
+            neutral = base / "config/rice/theme/neutral.json"
+            neutral.parent.mkdir(parents=True)
+            shutil.copyfile(ROOT / "config/rice/theme/neutral.json", neutral)
             theme = base / "theme"
             theme.mkdir()
             shutil.copyfile(TOKENS, theme / "Tokens.qml")
@@ -221,7 +224,7 @@ ShellRoot {
 }
 ''')
             output = self.run_until_marker(base, main, "TOKEN_DEFAULT:", timeout=4)
-        self.assertIn("TOKEN_DEFAULT:dark:false:18", output, output)
+        self.assertIn("TOKEN_DEFAULT:dark:false:0", output, output)
 
 
 if __name__ == "__main__":

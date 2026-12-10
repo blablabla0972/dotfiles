@@ -1,6 +1,6 @@
 import QtQuick
 import QtQuick.Controls.Basic as Basic
-import "../theme"
+import "material"
 
 Basic.MenuItem {
     id: control

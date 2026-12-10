@@ -9,7 +9,9 @@ import "../theme"
 Row {
     id: root
     required property var parentWindow
-    spacing: 6
+    property bool reduceMotion: false
+    property bool hideNetworkApplet: false
+    spacing: Tokens.spaceXs
 
     TrayContextMenu {
         id: trayContextMenu
@@ -23,17 +25,18 @@ Row {
             id: trayItemDelegate
             required property SystemTrayItem modelData
 
-            width: 24
-            height: 24
+            visible: !root.hideNetworkApplet || modelData.id !== "nm-applet"
+            width: 26
+            height: 28
 
             Rectangle {
                 anchors.fill: parent
-                radius: 6
-                color: trayHover.hovered
-                    ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.16)
-                    : "transparent"
-
-                Behavior on color { ColorAnimation { duration: 150 } }
+                radius: Tokens.controlRadius
+                color: trayPress.pressed ? Tokens.pressedFill : trayHover.hovered ? Tokens.hoverFill : "transparent"
+                Behavior on color {
+                    enabled: !root.reduceMotion
+                    ColorAnimation { duration: trayPress.pressed ? Tokens.pressMotion : Tokens.fastMotion }
+                }
             }
 
             Image {
@@ -51,6 +54,7 @@ Row {
             HoverHandler { id: trayHover; cursorShape: Qt.PointingHandCursor }
 
             TapHandler {
+                id: trayPress
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                 onTapped: (eventPoint, button) => {
                     if (button === Qt.LeftButton) {

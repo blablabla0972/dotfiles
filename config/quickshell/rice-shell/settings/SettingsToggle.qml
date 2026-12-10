@@ -9,8 +9,8 @@ Switch {
     id: toggle
     implicitHeight: 42
     hoverEnabled: true
-    spacing: 10
-    padding: 4
+    spacing: Tokens.spaceMd
+    padding: Tokens.spaceXs
 
     indicator: Rectangle {
         x: toggle.text.length
@@ -20,7 +20,7 @@ Switch {
         implicitWidth: 44
         implicitHeight: 24
         radius: height / 2
-        color: toggle.checked ? Tokens.accent : toggle.hovered ? Tokens.surface : Tokens.surface_high
+        color: toggle.checked ? Tokens.accent : toggle.hovered ? Tokens.hoverFill : Tokens.surface_high
         opacity: toggle.enabled ? 1 : 0.48
         border.color: toggle.checked ? color : Registry.readable(
             Qt.tint(Tokens.outline, Qt.alpha(Tokens.text_secondary, 0.55)), color, 3)

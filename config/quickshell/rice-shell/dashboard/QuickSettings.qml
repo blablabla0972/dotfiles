@@ -2,26 +2,31 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../theme"
+import Quickshell.Bluetooth
+import Quickshell.Networking
+import "material"
 import "../services"
 
 Rectangle {
     id: root
 
     implicitWidth: 276
-    implicitHeight: 420
-    radius: 24
-    color: Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.72)
-    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.24)
+    implicitHeight: controls.implicitHeight + controls.anchors.topMargin + controls.anchors.bottomMargin
+    radius: Tokens.panelRadius
+    color: Tokens.dashboardCard
     border.width: 1
+    border.color: Tokens.cardLine
 
     property string sharedError: ""
+    readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
+    readonly property bool wifiConnected: wifiEnabled && Networking.devices.values.some(
+        device => device.type === DeviceType.Wifi && device.connected)
+    readonly property var bluetoothAdapter: Bluetooth.defaultAdapter
+    readonly property bool bluetoothEnabled: !!bluetoothAdapter && bluetoothAdapter.enabled
+    readonly property bool bluetoothConnected: bluetoothEnabled
+        && bluetoothAdapter.devices.values.some(device => device.connected)
 
     signal requestSideDrawer(string type)
-
-    function setBrightness(value: real): void {
-        DesktopControls.setBrightness(value);
-    }
 
     Timer {
         id: sharedErrorTimeout
@@ -32,6 +37,7 @@ Rectangle {
 
     Timer {
         interval: 5000
+        triggeredOnStart: true
         running: root.visible
         repeat: true
         onTriggered: DesktopControls.refreshBrightness(false)
@@ -54,168 +60,225 @@ Rectangle {
         }
     }
 
-    Component.onCompleted: DesktopControls.refreshBrightness(false)
+    Connections {
+        target: ScreenRecorder
+        function onErrorOccurred(message) {
+            root.sharedError = message;
+            sharedErrorTimeout.restart();
+        }
+    }
 
     ColumnLayout {
+        id: controls
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 7
+        anchors.margins: Tokens.spaceMd
+        anchors.topMargin: Tokens.spaceLg
+        anchors.bottomMargin: Tokens.spaceLg + Tokens.spaceSm
+        spacing: Tokens.spaceSm
 
-        RowLayout {
+        Text {
             Layout.fillWidth: true
-            Layout.preferredHeight: 22
-
-            Text {
-                text: qsTr("Quick Settings")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Tokens.text_primary
-            }
-
-            Item { Layout.fillWidth: true }
-
-            Text {
-                text: root.sharedError.length ? "!" : ""
-                font.pixelSize: 12
-                color: Tokens.danger
-                Accessible.name: root.sharedError
-            }
+            text: qsTr("Quick Settings")
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textSection
+            font.weight: Font.DemiBold
+            color: Tokens.text_primary
         }
 
-        ColumnLayout {
+        Rectangle {
             Layout.fillWidth: true
-            spacing: 5
+            implicitHeight: sliders.implicitHeight
+            radius: Tokens.cardRadius
+            color: Tokens.panelFill
+            border.width: 1
+            border.color: Tokens.cardLine
 
-            QuickSettingSlider {
-                Layout.fillWidth: true
-                icon: Audio.muted ? "󰝟" : "󰕾"
-                label: qsTr("Volume")
-                value: Audio.volume
-                maximum: 1.5
-                step: 0.05
-                device: Audio.sink
-                available: Audio.available && !Audio.changeBusy
-                commitOnRelease: true
-                valueText: !Audio.available ? qsTr("Unavailable")
-                    : (Audio.muted ? qsTr("Muted") : Math.round(Audio.volume * 100) + "%")
-                        + (Audio.available && !Audio.muted && Audio.volume > 1 ? qsTr(" · Boost") : "")
-                onValueRequested: (value) => Audio.requestOutputVolume(value)
-            }
-
-            QuickSettingSlider {
-                Layout.fillWidth: true
-                icon: "󰃠"
-                label: qsTr("Brightness")
-                value: DesktopControls.brightnessLevel
-                maximum: 1
-                step: 0.05
-                available: DesktopControls.brightnessAvailable
-                valueText: DesktopControls.brightnessAvailable
-                    ? Math.round(DesktopControls.brightnessLevel * 100) + "%"
-                    : (DesktopControls.brightnessError || qsTr("Unavailable"))
-                onValueRequested: (value) => root.setBrightness(value)
-            }
-        }
-
-        Item {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-
-            Flickable {
-                id: tileFlickable
+            ColumnLayout {
+                id: sliders
                 anchors.fill: parent
-                contentWidth: width
-                contentHeight: tileGrid.implicitHeight + 4
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                flickableDirection: Flickable.VerticalFlick
+                spacing: 0
 
-                GridLayout {
-                    id: tileGrid
-                    width: tileFlickable.width
-                    columns: 2
-                    rowSpacing: 6
-                    columnSpacing: 6
-
-                    QuickSettingTile {
-                        Layout.columnSpan: 2
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 48
-                        icon: "󰀃"
-                        label: qsTr("Hotspot")
-                        sublabel: Hotspot.tileStatus
-                        active: Hotspot.active
-                        available: Hotspot.available
-                        pending: Hotspot.busy
-                        hasDetails: true
-                        onActivated: {
-                            if (Hotspot.active) {
-                                Hotspot.toggle();
-                            } else if (Hotspot.clientConflict || !Hotspot.canStart) {
-                                root.requestSideDrawer("hotspot");
-                            } else {
-                                Hotspot.toggle();
-                            }
-                        }
-                        onDetailsRequested: root.requestSideDrawer("hotspot")
-                    }
-
-                    QuickSettingTile {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 42
-                        icon: Audio.muted ? "󰝟" : "󰕾"
-                        label: qsTr("Sound")
-                        sublabel: !Audio.available ? qsTr("Unavailable")
-                            : Audio.muted ? qsTr("Muted") : qsTr("On")
-                        active: Audio.muted
-                        available: Audio.available
-                        pending: Audio.changeBusy
-                        hasDetails: true
-                        onActivated: Audio.requestOutputMute()
-                        onDetailsRequested: root.requestSideDrawer("audio")
-                    }
-
-                    QuickSettingTile {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 42
-                        icon: "󰂛"
-                        label: qsTr("Do Not Disturb")
-                        sublabel: DesktopControls.doNotDisturb ? qsTr("On") : qsTr("Off")
-                        active: DesktopControls.doNotDisturb
-                        onActivated: DesktopControls.doNotDisturb = !DesktopControls.doNotDisturb
-                    }
-
-                    QuickSettingTile {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 42
-                        icon: "󰖔"
-                        label: qsTr("Night Light")
-                        sublabel: DesktopControls.nightLightActive ? qsTr("On") : qsTr("Off")
-                        active: DesktopControls.nightLightActive
-                        onActivated: DesktopControls.toggleNightLight()
-                    }
-
-                    QuickSettingTile {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 42
-                        icon: "󰅶"
-                        label: qsTr("Awake")
-                        sublabel: DesktopControls.caffeineActive ? qsTr("Preventing idle") : qsTr("Off")
-                        active: DesktopControls.caffeineActive
-                        onActivated: DesktopControls.toggleCaffeine()
-                    }
+                QuickSettingSlider {
+                    Layout.fillWidth: true
+                    compact: true
+                    icon: Audio.muted ? "󰝟" : "󰕾"
+                    label: qsTr("Volume")
+                    value: Audio.volume
+                    maximum: 1.5
+                    step: 0.05
+                    device: Audio.sink
+                    available: Audio.available && !Audio.changeBusy
+                    commitOnRelease: true
+                    valueText: !Audio.available ? qsTr("Unavailable")
+                        : (Audio.muted ? qsTr("Muted") : Math.round(Audio.volume * 100) + "%")
+                            + (Audio.available && !Audio.muted && Audio.volume > 1 ? qsTr(" · Boost") : "")
+                    onValueRequested: (value) => Audio.requestOutputVolume(value)
                 }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Tokens.spaceMd
+                    Layout.rightMargin: Tokens.spaceMd
+                    Layout.preferredHeight: 1
+                    color: Tokens.cardLine
+                }
+
+                QuickSettingSlider {
+                    Layout.fillWidth: true
+                    compact: true
+                    icon: "󰃠"
+                    label: qsTr("Brightness")
+                    value: DesktopControls.brightnessLevel
+                    maximum: 1
+                    step: 0.05
+                    available: DesktopControls.brightnessAvailable
+                    valueText: DesktopControls.brightnessAvailable
+                        ? Math.round(DesktopControls.brightnessLevel * 100) + "%"
+                        : (DesktopControls.brightnessError || qsTr("Unavailable"))
+                    onValueRequested: (value) => DesktopControls.setBrightness(value)
+                }
+            }
+        }
+
+        Item { Layout.fillHeight: true }
+
+        GridLayout {
+            id: switches
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignTop
+            Layout.topMargin: Tokens.spaceXs
+            columns: width >= 246 ? 2 : 1
+            uniformCellWidths: true
+            uniformCellHeights: true
+            rowSpacing: Tokens.spaceSm + 2
+            columnSpacing: Tokens.spaceSm
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: root.wifiEnabled ? "󰖩" : "󰤭"
+                label: qsTr("Wi-Fi")
+                sublabel: !Networking.wifiHardwareEnabled ? qsTr("Unavailable")
+                    : root.wifiConnected ? qsTr("Connected") : root.wifiEnabled ? qsTr("On") : qsTr("Off")
+                active: root.wifiEnabled
+                available: Networking.wifiHardwareEnabled && !Hotspot.active && !Hotspot.busy
+                    && Networking.devices.values.some(device => device.type === DeviceType.Wifi)
+                    && !Networking.devices.values.some(device => device.type === DeviceType.Wifi
+                        && device.mode === WifiDeviceMode.AccessPoint)
+                hasDetails: true
+                onActivated: Networking.wifiEnabled = !root.wifiEnabled
+                onDetailsRequested: root.requestSideDrawer("wifi")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: root.bluetoothEnabled ? "󰂯" : "󰂲"
+                label: qsTr("Bluetooth")
+                sublabel: !root.bluetoothAdapter ? qsTr("Unavailable")
+                    : root.bluetoothConnected ? qsTr("Connected") : root.bluetoothEnabled ? qsTr("On") : qsTr("Off")
+                active: root.bluetoothEnabled
+                available: !!root.bluetoothAdapter && root.bluetoothAdapter.state !== BluetoothAdapterState.Blocked
+                pending: !!root.bluetoothAdapter && (root.bluetoothAdapter.state === BluetoothAdapterState.Enabling
+                    || root.bluetoothAdapter.state === BluetoothAdapterState.Disabling)
+                hasDetails: true
+                onActivated: root.bluetoothAdapter.enabled = !root.bluetoothEnabled
+                onDetailsRequested: root.requestSideDrawer("bluetooth")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: "󰀃"
+                label: qsTr("Hotspot")
+                sublabel: Hotspot.tileStatus
+                active: Hotspot.active
+                available: Hotspot.available && (Hotspot.active || (Hotspot.canStart && !Hotspot.clientConflict))
+                pending: Hotspot.busy
+                hasDetails: true
+                onActivated: Hotspot.toggle()
+                onDetailsRequested: root.requestSideDrawer("hotspot")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: "󰂛"
+                label: qsTr("Do Not Disturb")
+                sublabel: DesktopControls.dndUntil
+                    ? qsTr("Until %1").arg(Qt.formatTime(new Date(DesktopControls.dndUntil), "hh:mm"))
+                    : DesktopControls.doNotDisturb ? qsTr("On") : qsTr("Off")
+                active: DesktopControls.doNotDisturb
+                hasDetails: true
+                onActivated: DesktopControls.setDndEnabled(!DesktopControls.doNotDisturb)
+                onDetailsRequested: root.requestSideDrawer("dnd")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: Audio.muted ? "󰝟" : "󰕾"
+                label: qsTr("Sound")
+                sublabel: !Audio.available ? "" : Audio.muted ? qsTr("Muted") : qsTr("On")
+                active: Audio.available && !Audio.muted
+                available: Audio.available
+                pending: Audio.changeBusy
+                hasDetails: true
+                onActivated: Audio.requestOutputMute()
+                onDetailsRequested: root.requestSideDrawer("audio")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: "󰖔"
+                label: qsTr("Night Light")
+                sublabel: DesktopControls.nightLightActive ? qsTr("On") : qsTr("Off")
+                active: DesktopControls.nightLightActive
+                hasDetails: true
+                onActivated: DesktopControls.toggleNightLight()
+                onDetailsRequested: root.requestSideDrawer("night-light")
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: "󰅶"
+                label: qsTr("Awake")
+                sublabel: DesktopControls.caffeineActive ? qsTr("Preventing idle") : qsTr("Off")
+                active: DesktopControls.caffeineActive
+                onActivated: DesktopControls.toggleCaffeine()
+            }
+
+            QuickSettingTile {
+                Layout.fillWidth: true
+                Layout.preferredHeight: implicitHeight
+                compact: true
+                icon: "󰻃"
+                label: ScreenRecorder.recording ? qsTr("Stop recording") : qsTr("Record screen")
+                sublabel: ScreenRecorder.pending ? qsTr("Please wait") : ScreenRecorder.recording ? qsTr("Recording") : qsTr("Focused monitor")
+                active: ScreenRecorder.recording
+                pending: ScreenRecorder.pending
+                onActivated: ScreenRecorder.toggle()
             }
         }
 
         Text {
             Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 14 : 0
             visible: root.sharedError.length > 0
             text: root.sharedError
-            font.pixelSize: 10
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textSmall
             color: Tokens.danger
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
             elide: Text.ElideRight
             textFormat: Text.PlainText
         }

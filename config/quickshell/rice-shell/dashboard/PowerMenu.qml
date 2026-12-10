@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Templates as T
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
@@ -13,7 +14,11 @@ PanelWindow {
     required property ShellScreen targetScreen
     screen: targetScreen
     color: "transparent"
-    visible: false
+    property bool opened: false
+    property bool reduceMotion: Tokens.reduceMotion
+    property real reveal: 0
+    visible: opened || reveal > 0
+    signal actionFailed(string message)
 
     anchors {
         top: true
@@ -24,37 +29,78 @@ PanelWindow {
 
     exclusiveZone: 0
     WlrLayershell.layer: WlrLayer.Overlay
-    WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    WlrLayershell.namespace: "rice-power-menu"
+    WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     property string pendingAction: ""
     property int confirmationSeconds: 0
     property string statusMessage: ""
+    readonly property var actions: [
+        { id: "lock", icon: "󰌾", title: qsTr("Lock"), danger: false },
+        { id: "sleep", icon: "󰒲", title: qsTr("Sleep"), danger: false },
+        { id: "logout", icon: "󰍃", title: qsTr("Log out"), danger: true },
+        { id: "reboot", icon: "󰜉", title: qsTr("Restart"), danger: true },
+        { id: "shutdown", icon: "󰐥", title: qsTr("Shut down"), danger: true }
+    ]
+    property int focusedIndex: -1
+
+    function moveFocus(delta: int): void {
+        focusedIndex = focusedIndex < 0 ? (delta > 0 ? 0 : actions.length - 1)
+            : (focusedIndex + delta + actions.length) % actions.length;
+        const item = actionRepeater.itemAt(focusedIndex);
+        if (item) item.forceActiveFocus(Qt.TabFocusReason);
+    }
 
     mask: Region {
-        item: powerWindow.visible ? overlay : null
+        item: powerWindow.opened ? overlay : null
     }
 
     function toggle(): void {
-        if (visible) dismissMenu();
+        if (opened) dismissMenu();
         else showMenu();
     }
 
-    function showMenu(): void {
+    function showMenu(message = ""): void {
         confirmationTimer.stop();
         pendingAction = "";
-        statusMessage = "";
-        visible = true;
+        statusMessage = message;
+        focusedIndex = -1;
+        opened = true;
         keyTarget.forceActiveFocus();
+        retargetReveal(false);
     }
 
-    function dismissMenu(): void {
+    function dismissMenu(immediate = false): void {
+        if (!opened && (!immediate || reveal === 0)) return;
         confirmationTimer.stop();
         pendingAction = "";
-        statusMessage = "";
-        visible = false;
+        opened = false;
+        keyTarget.focus = false;
+        retargetReveal(immediate);
+    }
+
+    function retargetReveal(immediate: bool): void {
+        revealMotion.stop();
+        const target = opened ? 1 : 0;
+        if (immediate || reduceMotion) reveal = target;
+        else if (reveal !== target) {
+            revealMotion.to = target;
+            revealMotion.start();
+        }
+    }
+
+    onReduceMotionChanged: if (reduceMotion) retargetReveal(true)
+
+    NumberAnimation {
+        id: revealMotion
+        target: powerWindow
+        property: "reveal"
+        duration: powerWindow.opened ? Tokens.popupEnterMotion : Tokens.popupExitMotion
+        easing.type: Easing.OutCubic
     }
 
     function activate(actionId: string): void {
+        if (!opened || !actions.some(action => action.id === actionId)) return;
         if (actionId === "lock" || actionId === "sleep") {
             runAction(actionId);
             return;
@@ -63,7 +109,7 @@ PanelWindow {
         if (pendingAction !== actionId) {
             pendingAction = actionId;
             confirmationSeconds = 5;
-            statusMessage = "Click again to confirm within 5 seconds.";
+            statusMessage = qsTr("Select %1 again within 5 seconds to confirm.").arg(actions.find(item => item.id === actionId).title);
             confirmationTimer.restart();
             return;
         }
@@ -93,7 +139,7 @@ PanelWindow {
 
         if (!commands[actionId]) return;
         actionProcess.command = commands[actionId];
-        visible = false;
+        dismissMenu(true);
         actionProcess.running = true;
     }
 
@@ -109,8 +155,7 @@ PanelWindow {
                 powerWindow.pendingAction = "";
                 powerWindow.statusMessage = "Confirmation cancelled.";
             } else {
-                powerWindow.statusMessage = "Click again to confirm · "
-                    + powerWindow.confirmationSeconds + "s";
+                powerWindow.statusMessage = qsTr("Confirm within %1 s").arg(powerWindow.confirmationSeconds);
             }
         }
     }
@@ -121,9 +166,7 @@ PanelWindow {
 
         onExited: (exitCode) => {
             if (exitCode !== 0) {
-                powerWindow.statusMessage = "Action failed (exit code " + exitCode + ").";
-                powerWindow.visible = true;
-                keyTarget.forceActiveFocus();
+                powerWindow.actionFailed(qsTr("Action failed (exit code %1).").arg(exitCode));
             }
         }
     }
@@ -132,146 +175,160 @@ PanelWindow {
         id: overlay
         anchors.fill: parent
         visible: powerWindow.visible
+        enabled: powerWindow.opened
 
-        Rectangle {
-            anchors.fill: parent
-            color: "#99000000"
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            onClicked: powerWindow.dismissMenu()
-        }
-
-        Item {
-            id: keyTarget
-            anchors.fill: parent
-            focus: powerWindow.visible
-
-            Keys.onEscapePressed: (event) => {
-                event.accepted = true;
+        Keys.onEscapePressed: event => {
+            event.accepted = true;
+            if (powerWindow.pendingAction) {
+                confirmationTimer.stop();
+                powerWindow.pendingAction = "";
+                powerWindow.statusMessage = "";
+            } else {
                 powerWindow.dismissMenu();
             }
         }
 
         Rectangle {
-            id: panel
-            z: 2
-            anchors.centerIn: parent
-            width: Math.min(780, parent.width - 32)
-            height: content.implicitHeight + 36
-            radius: 22
-            color: Tokens.surface
-            border.width: 1
-            border.color: Tokens.outline
+            anchors.fill: parent
+            color: Qt.alpha(Tokens.scrim, 0.46)
+            opacity: panel.opacity
+        }
 
-            ColumnLayout {
-                id: content
-                anchors.fill: parent
-                anchors.margins: 18
-                spacing: 10
+        MouseArea {
+            anchors.fill: parent
+            onClicked: (mouse) => {
+                if (!panel.contains(panel.mapFromItem(overlay, mouse.x, mouse.y)))
+                    powerWindow.dismissMenu();
+            }
+        }
 
-                RowLayout {
-                    id: actionGrid
-                    Layout.fillWidth: true
-                    spacing: 10
+        FocusScope {
+            id: keyTarget
+            anchors.fill: parent
 
-                    Repeater {
-                        model: [
-                            { id: "lock", icon: "󰌾", title: "Lock", danger: false },
-                            { id: "sleep", icon: "󰒲", title: "Sleep", danger: false },
-                            { id: "logout", icon: "󰍃", title: "Log out", danger: true },
-                            { id: "reboot", icon: "󰜉", title: "Reboot", danger: true },
-                            { id: "shutdown", icon: "󰐥", title: "Shutdown", danger: true }
-                        ]
+            Keys.onLeftPressed: event => {
+                powerWindow.moveFocus(-1);
+                event.accepted = true;
+            }
+            Keys.onRightPressed: event => {
+                powerWindow.moveFocus(1);
+                event.accepted = true;
+            }
 
-                        delegate: Rectangle {
-                            id: actionTile
-                            required property var modelData
+            GlassSurface {
+                id: panel
+                anchors.centerIn: parent
+                width: Math.max(1, Math.min(512, parent.width - 2 * Tokens.spaceLg))
+                height: content.implicitHeight + 2 * Tokens.spaceLg
+                radius: Tokens.panelRadius
 
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 145
-                            Layout.minimumWidth: 0
-                            Layout.preferredHeight: 146
-                            radius: 16
-                            scale: hovered ? 1.045 : 1.0
-                            z: hovered ? 2 : 0
-                            color: armed
-                                ? (modelData.danger ? Tokens.danger : Tokens.accent)
-                                : (hovered ? Tokens.accent : Tokens.surface_high)
-                            border.width: hovered || armed ? 2 : 1
-                            border.color: armed ? Tokens.danger : (hovered ? Tokens.accent : Tokens.outline)
+                opacity: powerWindow.reveal
+                scale: 0.965 + 0.035 * powerWindow.reveal
 
-                            readonly property bool armed: powerWindow.pendingAction === modelData.id
-                            readonly property bool hovered: actionMouse.containsMouse
+                ColumnLayout {
+                    id: content
+                    anchors.fill: parent
+                    anchors.margins: Tokens.spaceLg
+                    spacing: Tokens.spaceMd
 
-                            Behavior on scale {
-                                NumberAnimation { duration: 120; easing.type: Easing.OutCubic }
-                            }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: width < 360 ? 3 : powerWindow.actions.length
+                        uniformCellWidths: true
+                        columnSpacing: Tokens.spaceSm
+                        rowSpacing: Tokens.spaceSm
 
-                            ColumnLayout {
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 4
+                        Repeater {
+                            id: actionRepeater
+                            model: powerWindow.actions
 
-                                Item {
-                                    Layout.fillWidth: true
-                                    Layout.fillHeight: true
-                                    Layout.minimumHeight: 42
+                            delegate: T.AbstractButton {
+                                id: action
+                                required property var modelData
+                                required property int index
+                                readonly property bool armed: powerWindow.pendingAction === modelData.id
+                                readonly property bool selected: hovered || visualFocus || armed
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 1
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: 72
+                                hoverEnabled: true
+                                focusPolicy: Qt.StrongFocus
+                                text: modelData.title
+                                Accessible.name: armed ? qsTr("Confirm %1").arg(text) : text
+                                onActiveFocusChanged: if (activeFocus) powerWindow.focusedIndex = index
+                                onClicked: powerWindow.activate(modelData.id)
+                                Keys.onReturnPressed: event => {
+                                    event.accepted = true;
+                                    if (!event.isAutoRepeat) powerWindow.activate(modelData.id);
+                                }
+                                Keys.onEnterPressed: event => {
+                                    event.accepted = true;
+                                    if (!event.isAutoRepeat) powerWindow.activate(modelData.id);
+                                }
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
 
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: actionTile.armed ? "󰄬" : actionTile.modelData.icon
-                                        color: actionTile.armed && actionTile.modelData.danger
-                                            ? Tokens.background
-                                            : (actionTile.hovered ? Tokens.on_accent : Tokens.accent)
-                                        font.pixelSize: 40
+                                background: Rectangle {
+                                    radius: Tokens.cardRadius
+                                    color: action.armed ? Qt.tint(Tokens.dashboardCard, Qt.alpha(Tokens.danger, 0.15))
+                                        : action.down ? Tokens.pressedFill
+                                        : action.selected ? Tokens.selectedFill : Tokens.dashboardCard
+                                    border.width: action.visualFocus ? 2 : 1
+                                    border.color: action.armed ? Tokens.danger
+                                        : action.visualFocus ? Tokens.focus_ring : Tokens.panelLine
+                                    Behavior on color {
+                                        enabled: !powerWindow.reduceMotion
+                                        ColorAnimation { duration: action.down ? Tokens.pressMotion : Tokens.fastMotion }
                                     }
                                 }
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: actionTile.modelData.title
-                                    color: actionTile.armed && actionTile.modelData.danger
-                                        ? Tokens.background
-                                        : (actionTile.hovered || actionTile.armed ? Tokens.on_accent : Tokens.text_primary)
-                                    font.pixelSize: 12
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                }
+                                contentItem: Item {
+                                    Column {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: parent.width
+                                        spacing: Tokens.spaceXs
 
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: actionTile.armed
-                                    horizontalAlignment: Text.AlignHCenter
-                                    text: "Click again to confirm"
-                                    color: actionTile.modelData.danger ? Tokens.background : Tokens.on_accent
-                                    font.pixelSize: 10
-                                    elide: Text.ElideRight
+                                        Text {
+                                            width: parent.width
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: action.modelData.icon
+                                            font.family: Tokens.iconFamily
+                                            font.pixelSize: 28
+                                            color: action.armed || action.modelData.id === "shutdown" ? Tokens.danger
+                                                : action.selected ? Tokens.accent : Tokens.text_primary
+                                        }
+                                        Text {
+                                            width: parent.width
+                                            leftPadding: Tokens.spaceXs
+                                            rightPadding: Tokens.spaceXs
+                                            horizontalAlignment: Text.AlignHCenter
+                                            text: action.text
+                                            font.family: Tokens.fontFamily
+                                            font.pixelSize: Tokens.textSmall
+                                            font.weight: Font.Medium
+                                            color: Tokens.text_primary
+                                            wrapMode: Text.WordWrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
                                 }
-                            }
-
-                            MouseArea {
-                                id: actionMouse
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: powerWindow.activate(actionTile.modelData.id)
                             }
                         }
                     }
-                }
 
-                Text {
-                    Layout.fillWidth: true
-                    visible: powerWindow.statusMessage.length > 0
-                    text: powerWindow.statusMessage
-                    color: powerWindow.pendingAction.length > 0 ? Tokens.danger
-                        : Tokens.text_secondary
-                    horizontalAlignment: Text.AlignHCenter
-                    font.pixelSize: 11
-                    wrapMode: Text.Wrap
+                    Text {
+                        Layout.fillWidth: true
+                        visible: powerWindow.pendingAction.length > 0 || powerWindow.statusMessage.length > 0
+                        horizontalAlignment: Text.AlignHCenter
+                        text: powerWindow.pendingAction
+                            ? qsTr("Select %1 again · %2s").arg(powerWindow.actions.find(item => item.id === powerWindow.pendingAction)?.title || "").arg(powerWindow.confirmationSeconds)
+                            : powerWindow.statusMessage
+                        color: powerWindow.pendingAction ? Tokens.danger : Tokens.text_secondary
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSmall
+                        wrapMode: Text.Wrap
+                    }
                 }
             }
         }

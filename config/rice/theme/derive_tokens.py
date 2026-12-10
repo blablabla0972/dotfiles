@@ -5,7 +5,10 @@ This renderer assumption is NOT screenshot-verified; contrast includes a 0.3
 safety margin. Callers must inspect ``contrast.satisfied``, even for solid output.
 """
 
+from functools import cache
+import json
 import math
+from pathlib import Path
 import re
 
 
@@ -31,6 +34,16 @@ _MINIMUMS = {
 }
 
 
+@cache
+def _schemes():
+    with Path(__file__).with_name("neutral.json").open(encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def load_scheme(mode):
+    return _schemes()[mode]
+
+
 def hex_to_srgb(color: str) -> tuple[float, float, float]:
     """Validate strict #RRGGBB and return encoded sRGB channels in [0, 1]."""
     if not isinstance(color, str) or re.fullmatch(r"#[0-9a-fA-F]{6}", color) is None:
@@ -40,9 +53,8 @@ def hex_to_srgb(color: str) -> tuple[float, float, float]:
 
 def relative_luminance(color: str) -> float:
     """WCAG relative luminance, using the 0.04045 sRGB breakpoint."""
-    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-              for c in hex_to_srgb(color)]
-    return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+    return sum((c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4) * weight
+               for c, weight in zip(hex_to_srgb(color), (0.2126, 0.7152, 0.0722)))
 
 
 def contrast_ratio(foreground: str, background: str) -> float:
@@ -78,6 +90,8 @@ def _samples(samples):
 
 
 def _worst_ratio(text, surface, samples, alpha):
+    if alpha == 1.0:
+        return contrast_ratio(text, surface)
     return min(contrast_ratio(text, composite_rgb(surface, sample, alpha))
                for sample in samples or (surface,))
 
@@ -140,12 +154,11 @@ def _normalize_palette(palette, mode):
     roles = {}
     for custom_role, native_role in _NATIVE_ROLES.items():
         key = custom_role if custom else native_role
-        if custom_role == "mHover" and key not in selected:
-            continue
-        if key not in selected:
+        if key in selected:
+            hex_to_srgb(selected[key])
+            roles[custom_role] = selected[key].upper()
+        elif custom_role != "mHover":
             raise ValueError(f"missing palette role: {key}")
-        hex_to_srgb(selected[key])
-        roles[custom_role] = selected[key].upper()
     return roles
 
 
@@ -157,6 +170,17 @@ def _sha256(value, name):
 
 def _contrast_check(ratio, minimum):
     return {"ratio": ratio, "minimum": minimum, "satisfied": ratio >= minimum}
+
+
+def wallpaper_accent(candidate, colors):
+    """Use the scheme's focus color when set, else derive it from the wallpaper."""
+    if candidate is None or "accent_focus" in colors:
+        return colors.get("accent_focus", colors["accent"])
+    accent = composite_rgb(candidate, colors["accent"], 0.76)
+    if any(contrast_ratio(accent, colors[role]) < 3.3
+           for role in ("background", "surface_low", "surface", "surface_high")):
+        return colors["accent"]
+    return accent
 
 
 def derive_tokens(
@@ -194,21 +218,19 @@ def derive_tokens(
     }
     checks = {"on_accent": _contrast_check(
         contrast_ratio(colors["on_accent"], colors["accent"]), 4.5 + _MARGIN)}
+    @cache
+    def ratio(text, surface, alpha):
+        return _worst_ratio(text, surface, samples, alpha)
+
+    candidates = _ALPHAS[:-1] if samples and checks["on_accent"]["satisfied"] else ()
     materials = {}
-    for material, surface_role in (("bar", "surface_low"), ("panel", "surface"),
-                                   ("notification", "surface_high")):
-        surface = colors[surface_role]
-        alpha = 1.0
-        if samples and checks["on_accent"]["satisfied"]:
-            for candidate in _ALPHAS:
-                if all(_worst_ratio(colors[role], surface, samples, candidate) >= minimum
-                       for role, minimum in _MINIMUMS.items()):
-                    alpha = candidate
-                    break
+    for material, surface in (("bar", colors["surface_low"]), ("panel", colors["surface"]),
+                              ("notification", colors["surface_high"])):
+        alpha = next((candidate for candidate in candidates if all(
+            ratio(colors[role], surface, candidate) >= minimum for role, minimum in _MINIMUMS.items())), 1.0)
         materials[material] = {"opacity": alpha, "style": "solid" if alpha == 1 else "balanced"}
         for role, minimum in _MINIMUMS.items():
-            checks[f"{material}.{role}"] = _contrast_check(
-                _worst_ratio(colors[role], surface, samples, alpha), minimum)
+            checks[f"{material}.{role}"] = _contrast_check(ratio(colors[role], surface, alpha), minimum)
     unsatisfied = sorted(role for role, check in checks.items() if not check["satisfied"])
     return {
         "schema_version": 1,
@@ -225,6 +247,46 @@ def derive_tokens(
             "safety_margin": _MARGIN,
             "renderer_model": "srgb_channel_blend",
             "renderer_verified": False,
+            "satisfied": not unsatisfied,
+            "unsatisfied_roles": unsatisfied,
+            "checks": checks,
+        },
+    }
+
+
+def derive_neutral_tokens(matugen_palette, wallpaper_sha, palette_sha, mode):
+    """Publish fixed surfaces and semantic colors with an independent focus accent."""
+    scheme = load_scheme(mode)
+    colors = {**scheme["neutral"], **scheme["semantic"]}
+    colors["focus_ring"] = colors["accent"]
+    colors["accent_focus"] = wallpaper_accent(
+        matugen_palette[mode].get("mDynamicAccent"), colors)
+    checks = {
+        "on_accent": _contrast_check(contrast_ratio(colors["on_accent"], colors["accent"]), 4.8),
+        "on_danger": _contrast_check(contrast_ratio(colors["on_danger"], colors["danger"]), 4.8),
+    }
+    minimums = {**_MINIMUMS, "danger": 4.8, "warning": 4.8, "success": 4.8, "info": 4.8}
+    materials = {}
+    for material, surface_role in (("bar", "surface_low"), ("panel", "surface"),
+                                   ("notification", "surface_high")):
+        alpha = scheme["materials"][material]
+        surface = colors[surface_role]
+        materials[material] = {"opacity": alpha, "style": "balanced"}
+        for role, minimum in minimums.items():
+            ratio = _worst_ratio(colors[role], surface, ("#000000", "#FFFFFF"), alpha)
+            checks[f"{material}.{role}"] = _contrast_check(ratio, minimum)
+    unsatisfied = sorted(role for role, check in checks.items() if not check["satisfied"])
+    return {
+        "schema_version": 1,
+        "source_palette_sha256": _sha256(palette_sha, "palette_sha"),
+        "wallpaper_sha256": _sha256(wallpaper_sha, "wallpaper_sha"),
+        "mode": mode,
+        "colors": colors,
+        "materials": materials,
+        "motion": {"hover_ms": 120, "popup_ms": 190, "overlay_ms": 240},
+        "quality": "balanced",
+        "contrast": {
+            "basis": "extremes",
             "satisfied": not unsatisfied,
             "unsatisfied_roles": unsatisfied,
             "checks": checks,

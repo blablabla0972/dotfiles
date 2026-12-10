@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import "../theme"
+import "material"
 
 RowLayout {
     id: root
@@ -11,18 +11,19 @@ RowLayout {
     required property string icon
     signal closeRequested()
 
-    spacing: 10
+    spacing: Tokens.spaceSm
 
     Rectangle {
         Layout.preferredWidth: 36
         Layout.preferredHeight: 36
-        radius: 12
-        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.15)
+        radius: Tokens.controlRadius
+        color: Tokens.selectedFill
         Accessible.ignored: true
 
         Text {
             anchors.centerIn: parent
             text: root.icon
+            font.family: Tokens.iconFamily
             font.pixelSize: 18
             color: Tokens.accent
         }
@@ -32,7 +33,8 @@ RowLayout {
         Layout.fillWidth: true
         text: root.title
         color: Tokens.text_primary
-        font.pixelSize: 18
+        font.family: Tokens.fontFamily
+        font.pixelSize: Tokens.textTitle
         font.weight: Font.DemiBold
         elide: Text.ElideRight
     }
@@ -47,7 +49,10 @@ RowLayout {
         text: "󰅖"
         Accessible.name: qsTr("Close %1 menu").arg(root.title)
         onClicked: root.closeRequested()
-        Keys.onReturnPressed: closeButton.clicked()
+        Keys.onReturnPressed: (event) => {
+            if (!event.isAutoRepeat) closeButton.clicked();
+            event.accepted = true;
+        }
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
 }

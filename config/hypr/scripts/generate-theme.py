@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate the Matugen palette and synchronize desktop theme outputs."""
+"""Synchronize Rice Dark/Light with a wallpaper-derived focus accent."""
 import argparse
 import configparser
 import contextlib
@@ -44,7 +44,7 @@ def adaptive_path(state_dir):
 _DERIVE_TOKENS_MODULE = None
 
 
-def stage_adaptive_theme(wallpaper, config_dir, mode):
+def token_module():
     global _DERIVE_TOKENS_MODULE
     if _DERIVE_TOKENS_MODULE is None:
         # Resolve source beside this script, including when ~/.config/hypr is a symlink.
@@ -53,14 +53,17 @@ def stage_adaptive_theme(wallpaper, config_dir, mode):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _DERIVE_TOKENS_MODULE = module
-    else:
-        module = _DERIVE_TOKENS_MODULE
+    return _DERIVE_TOKENS_MODULE
+
+
+def stage_adaptive_theme(wallpaper, config_dir, mode):
     palette = (config_dir / 'rice/theme/matugen.json').read_bytes()
     revision = hashlib.sha256(palette).hexdigest()
     with wallpaper.open('rb') as stream:
         wallpaper_sha = hashlib.file_digest(stream, 'sha256').hexdigest()
-    # No trusted region sampler yet: the pure library selects solid-safe surfaces.
-    tokens = module.derive_tokens(json.loads(palette), wallpaper_sha, revision, mode, [])
+    tokens = token_module().derive_neutral_tokens(json.loads(palette), wallpaper_sha, revision, mode)
+    if not tokens['contrast']['satisfied']:
+        raise ValueError('Insufficient Rice palette contrast: ' + ', '.join(tokens['contrast']['unsatisfied_roles']))
     return (json.dumps(tokens, ensure_ascii=False, sort_keys=True, separators=(',', ':')) + '\n').encode(), revision
 
 
@@ -190,7 +193,7 @@ def inline_toml(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def matugen_cache_path(wallpaper, source, settings, mode):
+def matugen_cache_path(wallpaper, source, settings, mode, rice):
     binary = shutil.which('matugen')
     if not binary:
         return None
@@ -206,9 +209,9 @@ def matugen_cache_path(wallpaper, source, settings, mode):
             hashes.append((str(path), stamp.st_dev, stamp.st_ino, stamp.st_size,
                            stamp.st_mtime_ns, stamp.st_ctime_ns,
                            hashlib.file_digest(stream, 'sha256').hexdigest()))
-    identity = [2, mode, MATUGEN_FLAGS,
+    identity = [3, mode, MATUGEN_FLAGS,
                 str(binary), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
-                stat.st_ctime_ns, hashes, settings]
+                stat.st_ctime_ns, hashes, settings, rice]
     key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     cache = Path(os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache'))
     return cache / 'desktop-wallpaper/matugen-v1' / (key + '.json')
@@ -279,36 +282,48 @@ def render_matugen(wallpaper, config_dir, mode, backend=None):
             if key == 'output_path' and path not in outputs:
                 raise RuntimeError('Additional Matugen outputs need backup paths before theme generation')
             template[key] = str(path)
-    names = {name for name in output_names if any(
-        template.get('output_path') == str(config_dir / name)
-        for template in settings.get('templates', {}).values())}
+    templates = settings.get('templates', {})
+    names = {str(Path(template['output_path']).relative_to(config_dir)) for template in templates.values()}
+    rice = {}
+    for scheme_mode in ('dark', 'light'):
+        scheme = token_module().load_scheme(scheme_mode)
+        roles = {**scheme['neutral'], **scheme['semantic'], **scheme['terminal']}
+        for color in roles.values():
+            token_module().hex_to_srgb(color)
+        rice[scheme_mode] = {role: {'color': color} for role, color in roles.items()}
+    rice['default'] = rice[mode]
     try:
-        cache = matugen_cache_path(wallpaper, source, settings, mode) if names else None
+        cache = matugen_cache_path(wallpaper, source, settings, mode, rice) if names else None
     except (OSError, ValueError):
         cache = None  # Cache availability must never prevent normal generation.
-    cached = cached_matugen_outputs(cache, names)
-    if cached is not None:
-        for name, value in cached.items():
-            target = (config_dir / name).resolve()
-            contents = value.encode()
-            if not target.is_file() or target.read_bytes() != contents:
-                atomic_write(target, contents)
-        return
-    # Absolute paths keep a symlinked Matugen directory from redirecting sibling outputs.
-    with tempfile.TemporaryDirectory(prefix='matugen-config-') as directory:
-        config = Path(directory) / 'config.toml'
-        config.write_text('\n'.join(f'{json.dumps(key, ensure_ascii=False)} = {inline_toml(value)}' for key, value in settings.items()))
-        command(['matugen', 'image', str(wallpaper), '--config', str(config),
-                 '--mode', mode, *MATUGEN_FLAGS])
-    try:
-        # Do not retain output if an input changed while Matugen was working.
-        if cache is not None and matugen_cache_path(wallpaper, source, settings, mode) == cache:
-            rendered = {name: (config_dir / name).read_bytes().decode('utf-8') for name in names}
-            record = dict(schema_version=1, outputs=rendered,
-                          sha256=hashlib.sha256(json.dumps(rendered, sort_keys=True).encode()).hexdigest())
-            atomic_write(cache, json.dumps(record, ensure_ascii=False).encode())
-    except (OSError, ValueError, UnicodeError):
-        pass
+    rendered = cached_matugen_outputs(cache, names)
+    if rendered is None:
+        with tempfile.TemporaryDirectory(prefix='matugen-config-') as directory:
+            scratch = Path(directory)
+            staged_templates = {}
+            for key, template in templates.items():
+                name = Path(template['output_path']).relative_to(config_dir)
+                staged_templates[key] = dict(template, output_path=str(scratch / name))
+            staged_settings = dict(settings, templates=staged_templates)
+            config = scratch / 'config.toml'
+            config.write_text('\n'.join(f'{json.dumps(key, ensure_ascii=False)} = {inline_toml(value)}'
+                                        for key, value in staged_settings.items()))
+            command(['matugen', 'image', str(wallpaper), '--config', str(config),
+                     '--import-json-string', json.dumps({'rice': rice}), '--mode', mode, *MATUGEN_FLAGS])
+            rendered = {name: (scratch / name).read_bytes().decode('utf-8') for name in names}
+        try:
+            # Do not retain output if an input changed while Matugen was working.
+            if cache is not None and matugen_cache_path(wallpaper, source, settings, mode, rice) == cache:
+                record = dict(schema_version=1, outputs=rendered,
+                              sha256=hashlib.sha256(json.dumps(rendered, sort_keys=True).encode()).hexdigest())
+                atomic_write(cache, json.dumps(record, ensure_ascii=False).encode())
+        except (OSError, ValueError):
+            pass
+    for name, value in rendered.items():
+        target = (config_dir / name).resolve()
+        contents = value.encode()
+        if not target.is_file() or target.read_bytes() != contents:
+            atomic_write(target, contents)
 
 
 _CURRENT_MODE = None
@@ -319,18 +334,22 @@ def detect_backend(backend_opt=None):
 
 
 def generate_hyprland_lua(palette_json, mode):
-    p = palette_json.get(mode, {})
+    scheme = token_module().load_scheme(mode)
+    colors = {**scheme['neutral'], **scheme['semantic']}
     def rgb(hex_code):
         return f'rgb({hex_code.lstrip("#")})'
-    primary = rgb(p.get("mPrimary", "#e4c36c"))
-    surface = rgb(p.get("mSurface", "#16130b"))
-    on_surface = rgb(p.get("mOnSurface", "#eae1d4"))
-    secondary = rgb(p.get("mSecondary", "#d5c5a0"))
-    on_secondary = rgb(p.get("mOnSecondary", "#392f15"))
-    error = rgb(p.get("mError", "#ffb4ab"))
-    on_error = rgb(p.get("mOnError", "#690005"))
+    primary = rgb(colors['accent'])
+    surface = rgb(colors['surface'])
+    on_surface = rgb(colors['text_primary'])
+    secondary = rgb(colors['surface_high'])
+    on_secondary = on_surface
+    error = rgb(colors['danger'])
+    on_error = rgb(colors['on_danger'])
+    inactive = rgb(colors['outline'])
+    active = rgb(colors['outline_strong'])
+    focus = rgb(token_module().wallpaper_accent(palette_json[mode].get('mDynamicAccent'), colors))
 
-    return f"""-- Generated by theme generator (Quickshell mode)
+    return f"""-- Generated by Rice's Dark/Light theme transaction.
 
 local primary = "{primary}"
 local surface = "{surface}"
@@ -344,14 +363,14 @@ local function apply_theme()
     hl.config({{
         general = {{
             col = {{
-                active_border = primary,
-                inactive_border = surface,
+                active_border = "{active}",
+                inactive_border = "{inactive}",
             }},
         }},
         group = {{
             col = {{
-                border_active = secondary,
-                border_inactive = surface,
+                border_active = "{active}",
+                border_inactive = "{inactive}",
                 border_locked_active = error,
                 border_locked_inactive = surface,
             }},
@@ -369,6 +388,11 @@ local function apply_theme()
                 text_color_locked_inactive = on_surface,
             }},
         }},
+    }})
+    hl.window_rule({{
+        name = "rice-maximized-accent",
+        match = {{ fullscreen_state_internal = 1, focus = true }},
+        border_color = "{focus}",
     }})
 end
 
@@ -390,6 +414,12 @@ return {{
 def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
     mode = target_mode or _CURRENT_MODE
     if mode not in {'dark', 'light'}:
+        state_dir = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
+        try:
+            mode = json.loads(adaptive_path(state_dir).read_text()).get('mode')
+        except (OSError, ValueError, AttributeError):
+            pass
+    if mode not in {'dark', 'light'}:
         if shutil.which('gsettings'):
             try:
                 scheme = command(['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'])
@@ -397,15 +427,6 @@ def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
                     mode = 'light'
                 elif 'prefer-dark' in scheme:
                     mode = 'dark'
-            except Exception:
-                pass
-    if mode not in {'dark', 'light'}:
-        state_dir = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
-        ad_file = adaptive_path(state_dir)
-        if ad_file.is_file():
-            try:
-                data = json.loads(ad_file.read_text())
-                mode = data.get('mode')
             except Exception:
                 pass
     if mode not in {'dark', 'light'}:
@@ -422,7 +443,9 @@ def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
 
     if isinstance(palette_json, dict) and all(isinstance(palette_json.get(k), dict) for k in ('dark', 'light')):
         lua_code = generate_hyprland_lua(palette_json, mode)
-        atomic_write(config_dir / 'hypr/rice-theme.lua', lua_code.encode())
+        target = (config_dir / 'hypr/rice-theme.lua').resolve()
+        if not target.is_file() or target.read_bytes() != lua_code.encode():
+            atomic_write(target, lua_code.encode())
 
     changed = previous_palette != (palette_path.read_bytes() if palette_path.is_file() else None)
     config = {'theme': {'source': 'wallpaper', 'matugen_palette': 'matugen', 'mode': mode}}
@@ -431,8 +454,9 @@ def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
 
 
 def sync_toolkit_settings(config_dir, mode):
-    """Remove stale dark-only preferences while keeping other application settings."""
+    """Set the toolkit mode while keeping unrelated application settings."""
     icons = 'Papirus-Dark' if mode == 'dark' else 'Papirus'
+    gtk_theme = 'adw-gtk3-dark' if mode == 'dark' else 'adw-gtk3'
     icon_dirs = [
         Path('/usr/share/icons'),
         Path(os.environ.get('XDG_DATA_HOME', Path.home() / '.local/share')) / 'icons',
@@ -450,7 +474,7 @@ def sync_toolkit_settings(config_dir, mode):
         section = 'Settings' if app.startswith('gtk') else 'Appearance'
         if not ini.has_section(section): ini.add_section(section)
         if app.startswith('gtk'):
-            ini[section]['gtk-theme-name'] = 'adw-gtk3-dark' if mode == 'dark' else 'adw-gtk3'
+            ini[section]['gtk-theme-name'] = gtk_theme
             ini[section]['gtk-application-prefer-dark-theme'] = str(int(mode == 'dark'))
         if app.startswith('qt'):
             ini[section]['custom_palette'] = 'true'
@@ -467,11 +491,16 @@ def sync_toolkit_settings(config_dir, mode):
             unchanged = False
         if not unchanged:
             atomic_write(target, contents)
-    if shutil.which('gsettings') and icon_available:
-        try:
-            command(['gsettings', 'set', 'org.gnome.desktop.interface', 'icon-theme', icons])
-        except (RuntimeError, subprocess.SubprocessError, OSError):
-            pass
+    appearance = {'gtk-theme': gtk_theme, 'color-scheme': f'prefer-{mode}'}
+    if icon_available:
+        appearance['icon-theme'] = icons
+    return appearance
+
+
+def publish_appearance(settings, previous):
+    for key, value in settings.items():
+        if key in previous and previous[key].strip("'") != value:
+            command(['gsettings', 'set', 'org.gnome.desktop.interface', key, value])
 
 
 def theme_snapshot_paths(config_dir, state_dir):
@@ -511,8 +540,9 @@ def apply(wallpaper, config_dir, state_dir, runtime, backend='quickshell', targe
         now = time.monotonic()
         if now < deadline:
             time.sleep(deadline - now)
-        sync_toolkit_settings(config_dir, mode)
+        appearance = sync_toolkit_settings(config_dir, mode)
         reload_compositor()
+        publish_appearance(appearance, snapshot.appearance)
         atomic_link(link, str(wallpaper))
         atomic_write(adaptive_path(state_dir), adaptive)
         print('WALLPAPER_AND_THEME_OK', wallpaper, '\nBACKUP', snapshot.directory)
@@ -548,8 +578,9 @@ def wallpaper_changed(config_dir, state_dir, runtime, mode_changed=False, backen
         try:
             _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
             adaptive, _ = stage_adaptive_theme(wallpaper, config_dir, mode)
-            sync_toolkit_settings(config_dir, mode)
+            appearance = sync_toolkit_settings(config_dir, mode)
             reload_compositor()
+            publish_appearance(appearance, snapshot.appearance)
             atomic_write(adaptive_path(state_dir), adaptive)
         except Exception:
             try:

@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import "../theme"
+import "material"
 
 FocusScope {
     id: root
@@ -15,11 +15,17 @@ FocusScope {
     property bool commitOnRelease: false
     property bool available: true
     property real step: 0.05
+    property bool temperatureScale: false
+    property bool compact: false
+
+    readonly property bool previewing: compact && available && (pointer.pressed || pointer.containsMouse)
+    readonly property real previewValue: previewing
+        ? (pointer.pressed ? pointer.dragValue : pointer.fractionAt(pointer.mouseX)) * maximum : value
 
     signal valueRequested(real value)
 
-    implicitHeight: 64
-    activeFocusOnTab: root.available
+    implicitHeight: root.compact ? 68 : root.temperatureScale ? 50 : 64
+    activeFocusOnTab: root.available || root.activeFocus
 
     Accessible.role: Accessible.Slider
     Accessible.name: root.label
@@ -27,46 +33,74 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        radius: 16
-        color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.78)
+        visible: !root.compact && (!root.temperatureScale || root.activeFocus)
+        radius: Tokens.cardRadius
+        color: Tokens.panelFill
         border.width: 1
-        border.color: root.activeFocus ? Tokens.focus_ring
-            : Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.14)
+        border.color: root.activeFocus ? Tokens.outline
+            : Tokens.panelLine
     }
 
     Item {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
-        anchors.topMargin: 8
-        height: 16
+        anchors.leftMargin: root.compact ? Tokens.spaceMd : root.temperatureScale ? Tokens.spaceXs : 12
+        anchors.rightMargin: root.compact ? Tokens.spaceMd : root.temperatureScale ? Tokens.spaceXs : 12
+        anchors.topMargin: root.compact ? Tokens.spaceMd : 8
+        height: 18
 
         Text {
+            id: sliderIcon
+            visible: root.compact
+            width: visible ? 16 : 0
             anchors.left: parent.left
-            anchors.right: percentage.left
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.icon
+            font.family: Tokens.iconFamily
+            font.pixelSize: 15
+            color: root.previewing ? Tokens.statusAccent : Tokens.text_secondary
+            Accessible.ignored: true
+        }
+
+        Text {
+            anchors.left: sliderIcon.right
+            anchors.leftMargin: root.compact ? Tokens.spaceSm : 0
+            anchors.right: valueBadge.left
             anchors.rightMargin: 8
             anchors.verticalCenter: parent.verticalCenter
             text: root.label
-            font.pixelSize: 13
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textBody
             font.weight: Font.Medium
             color: root.available ? Tokens.text_primary : Tokens.text_secondary
             elide: Text.ElideRight
         }
 
-        Text {
-            id: percentage
+        Rectangle {
+            id: valueBadge
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, parent.width * 0.56)
-            text: root.valueText
-            font.pixelSize: 12
-            font.weight: Font.Medium
-            font.features: ({ "tnum": 1 })
-            color: Tokens.text_secondary
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
+            width: Math.min(percentage.implicitWidth + (root.compact ? 12 : 0), parent.width * 0.56)
+            height: root.compact ? 20 : parent.height
+            radius: Tokens.controlRadius
+            color: root.previewing ? Tokens.selectedFill : "transparent"
+
+            Text {
+                id: percentage
+                anchors.fill: parent
+                anchors.leftMargin: root.compact ? 6 : 0
+                anchors.rightMargin: anchors.leftMargin
+                verticalAlignment: Text.AlignVCenter
+                horizontalAlignment: Text.AlignRight
+                text: root.previewing ? Math.round(root.previewValue * 100) + "%" : root.valueText
+                font.family: Tokens.fontFamily
+                font.pixelSize: Tokens.textSmall
+                font.weight: Font.DemiBold
+                font.features: ({ "tnum": 1 })
+                color: root.previewing ? Tokens.text_primary : Tokens.text_secondary
+                elide: Text.ElideRight
+            }
         }
     }
 
@@ -75,32 +109,44 @@ FocusScope {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        anchors.bottomMargin: 8
-        height: 24
+        anchors.leftMargin: root.compact ? Tokens.spaceMd : root.temperatureScale ? Tokens.spaceXs : 10
+        anchors.rightMargin: anchors.leftMargin
+        anchors.bottomMargin: root.compact ? Tokens.spaceLg : 8
+        height: root.compact ? 8 : root.temperatureScale ? 10 : 24
         radius: height / 2
         color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b,
             pointer.pressed ? 0.34 : (pointer.containsMouse ? 0.26 : 0.18))
         opacity: root.available ? 1 : 0.6
 
+        Rectangle {
+            visible: root.compact && root.activeFocus
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: height / 2
+            color: "transparent"
+            border.color: Tokens.focus_ring
+            border.width: 1
+        }
+
         Behavior on color {
-            ColorAnimation { duration: 120; easing.type: Easing.OutCubic }
+            enabled: !Tokens.reduceMotion
+            ColorAnimation { duration: pointer.pressed ? Tokens.pressMotion : Tokens.fastMotion; easing.type: Easing.OutCubic }
         }
 
         Rectangle {
-            width: thumb.x + thumb.width
+            width: root.compact ? (parent.width - height) * root.displayedValue + height : thumb.x + thumb.width
             height: parent.height
             radius: height / 2
-            color: Qt.rgba(Tokens.text_primary.r, Tokens.text_primary.g, Tokens.text_primary.b, 0.76)
+            color: root.temperatureScale ? (Tokens.light ? "#94633f" : "#d9a474")
+                : Qt.tint(Tokens.accent, Qt.alpha(Tokens.text_primary, Tokens.light ? 0.03 : 0.25))
         }
 
         Rectangle {
             visible: root.maximum > 1
-            x: 12 + Math.max(0, parent.width - 24) / root.maximum - width / 2
+            x: thumb.width / 2 + Math.max(0, parent.width - thumb.width) / root.maximum - width / 2
             anchors.verticalCenter: parent.verticalCenter
             width: 1
-            height: 10
+            height: root.compact ? 4 : 10
             radius: 1
             color: root.displayedValue >= 1 / root.maximum
                 ? Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.64)
@@ -111,30 +157,39 @@ FocusScope {
             id: thumb
             x: Math.max(0, parent.width - width) * root.displayedValue
             anchors.verticalCenter: parent.verticalCenter
-            width: 24
-            height: 24
-            radius: 12
-            color: Tokens.text_primary
-            scale: pointer.pressed ? 0.92 : 1
+            width: root.compact ? 13 : root.temperatureScale ? 16 : 24
+            height: width
+            radius: width / 2
+            color: Tokens.light ? Tokens.segmentTop : Tokens.text_primary
+            border.width: 1
+            border.color: Tokens.cardLine
+            readonly property real targetScale: !Tokens.reduceMotion && pointer.pressed ? 0.92 : 1
+            scale: targetScale
 
             Behavior on scale {
-                NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
+                enabled: !Tokens.reduceMotion
+                onEnabledChanged: if (!enabled && animation.running)
+                    thumb.scale = Qt.binding(() => thumb.targetScale)
+                NumberAnimation { duration: pointer.pressed ? Tokens.pressMotion : Tokens.fastMotion; easing.type: Easing.OutCubic }
             }
         }
 
         Text {
+            visible: !root.compact
             x: 4
             width: 16
             anchors.verticalCenter: parent.verticalCenter
             text: root.icon
             font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter
-            color: Tokens.surface
+            color: Tokens.on_accent
         }
 
         MouseArea {
             id: pointer
             anchors.fill: parent
+            anchors.topMargin: root.compact || root.temperatureScale ? -8 : 0
+            anchors.bottomMargin: anchors.topMargin
             enabled: root.available
             hoverEnabled: true
             cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -146,8 +201,12 @@ FocusScope {
                 function onDeviceChanged(): void { pointer.pressedDevice = undefined; }
             }
 
-            function setFromX(x) {
-                dragValue = Math.max(0, Math.min(1, (x - 12) / Math.max(1, width - 24)));
+            function fractionAt(x: real): real {
+                return Math.max(0, Math.min(1, (x - thumb.width / 2) / Math.max(1, width - thumb.width)));
+            }
+
+            function setFromX(x: real): void {
+                dragValue = fractionAt(x);
                 if (!root.commitOnRelease && pressedDevice === root.device)
                     root.valueRequested(dragValue * root.maximum);
             }
@@ -172,9 +231,13 @@ FocusScope {
     readonly property real normalizedValue: !isFinite(root.value) || root.maximum <= 0
         ? 0 : Math.max(0, Math.min(1, root.value / root.maximum))
 
-    property real displayedValue: pointer.pressed ? pointer.dragValue : root.normalizedValue
+    readonly property real displayTarget: pointer.pressed ? pointer.dragValue : normalizedValue
+    property real displayedValue: displayTarget
     Behavior on displayedValue {
-        enabled: !pointer.pressed
+        enabled: !pointer.pressed && !Tokens.reduceMotion
+        // Resubmit the target to stop an animation already in flight.
+        onEnabledChanged: if (!enabled && animation.running)
+            root.displayedValue = Qt.binding(() => root.displayTarget)
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }
 

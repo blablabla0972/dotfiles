@@ -1,0 +1,23 @@
+[Unit]
+Description=Rice Shell (Quickshell)
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
+ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
+StartLimitIntervalSec=120
+StartLimitBurst=3
+OnFailure=rice-shell-safe.service
+
+[Service]
+Type=exec
+ExecStart=%E/hypr/scripts/start-rice-shell.sh run
+ExecStartPost=%E/hypr/scripts/start-rice-shell.sh ready ${MAINPID}
+Slice=session.slice
+TimeoutStartSec=15s
+TimeoutStopSec=5s
+Restart=always
+RestartSec=2s
+RestartMode=direct
+
+[Install]
+WantedBy=graphical-session.target

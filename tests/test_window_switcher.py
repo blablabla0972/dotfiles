@@ -77,6 +77,9 @@ assert(binds['code:133'][1] == 'rice:window-switcher-super-left')
 assert(binds['code:134'][1] == 'rice:window-switcher-super-right')
 assert(binds['code:133'][2].non_consuming and binds['code:134'][2].non_consuming)
 assert(binds['ALT + Tab'][1] == 'cycle_next')
-assert(binds['SUPER + Escape'][1] == 'test "$(qs ipc -p ~/.config/quickshell/rice-shell call rice cancelWindowSwitcher 2>/dev/null)" = true || hyprctl kill')
+assert(binds['SUPER + Escape'][1] == [=[test "$(qs ipc -p "${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/rice-shell" call rice cancelWindowSwitcher 2>/dev/null)" = true || hyprctl kill]=])
+local riceControl = [=[bash "${XDG_CONFIG_HOME:-$HOME/.config}/hypr/scripts/start-rice-shell.sh" ]=]
+assert(binds['SUPER + CONTROL + SHIFT + F12'][1] == riceControl .. 'safe')
+assert(binds['SUPER + CONTROL + SHIFT + R'][1] == riceControl .. 'restart')
 """
         subprocess.run(["lua", "-", str(BINDS)], input=check, text=True, check=True)

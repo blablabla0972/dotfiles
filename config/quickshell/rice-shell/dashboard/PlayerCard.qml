@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Window
 import QtQuick.Effects
-import "../theme"
+import "material"
 import "../services"
 import "../island" as Island
 
@@ -12,18 +12,22 @@ Rectangle {
     id: root
 
     implicitWidth: 340
-    implicitHeight: 320
-    radius: 16
-    color: Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.9)
-    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.3)
+    implicitHeight: playerLayout.implicitHeight + 2 * Tokens.spaceLg
+    radius: Tokens.cardRadius
+    color: Tokens.dashboardCard
     border.width: 1
+    border.color: Tokens.cardLine
     clip: true
+    gradient: Gradient {
+        GradientStop { position: 0; color: Tokens.dashboardCard }
+        GradientStop { position: 1; color: Tokens.surface }
+    }
 
     readonly property bool hasArtwork: Media.hasPlayer && Media.trackArtUrl.length > 0
         && artImage.status === Image.Ready
-    readonly property real artworkScale: Math.min(3, Math.max(1, Screen.devicePixelRatio || 1))
-    readonly property real artworkSize: Math.min(152, Math.max(64, width - 64),
-        Math.max(72, height - (Media.hasPlayer ? 210 : 160)))
+    readonly property int artworkSize: !Media.hasPlayer ? 48
+        : mediaGrid.columns === 2 ? Math.min(132, Math.floor(root.width * 0.31)) : 72
+    readonly property int artworkPixels: Math.ceil(artworkSize * Math.min(3, Math.max(1, Screen.devicePixelRatio || 1)))
     readonly property string playerIdentity: Media.hasPlayer && Media.activePlayer
         ? (Media.activePlayer.identity || Media.activePlayer.desktopEntry || qsTr("Media player"))
         : qsTr("Media player")
@@ -87,258 +91,338 @@ Rectangle {
     }
 
     ColumnLayout {
+        id: playerLayout
         anchors.fill: parent
-        anchors.margins: 16
-        spacing: 6
+        anchors.margins: Tokens.spaceLg
+        spacing: Tokens.spaceMd
 
-        RowLayout {
+        GridLayout {
+            id: mediaGrid
             Layout.fillWidth: true
-            spacing: 8
-
-            Text {
-                Layout.fillWidth: true
-                text: root.playerIdentity
-                font.pixelSize: 11
-                font.weight: Font.DemiBold
-                color: Tokens.text_primary
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-            }
-
-            Text {
-                text: !Media.hasPlayer ? qsTr("READY") : Media.isPlaying ? qsTr("PLAYING") : qsTr("PAUSED")
-                font.pixelSize: 9
-                font.weight: Font.DemiBold
-                color: Media.isPlaying ? Tokens.accent : Tokens.text_secondary
-                textFormat: Text.PlainText
-            }
-        }
-
-        Item { Layout.fillHeight: true }
-
-        Item {
-            id: artworkFrame
-            objectName: "playerArtwork"
-            Layout.alignment: Qt.AlignHCenter
-            Layout.minimumWidth: root.artworkSize
-            Layout.maximumWidth: root.artworkSize
-            Layout.minimumHeight: root.artworkSize
-            Layout.maximumHeight: root.artworkSize
-            Layout.preferredWidth: root.artworkSize
-            Layout.preferredHeight: root.artworkSize
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 13
-                color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.9)
-            }
-
-            Image {
-                id: artImage
-                anchors.fill: parent
-                source: Media.trackArtUrl
-                sourceSize.width: Math.min(840, Math.ceil(root.artworkSize * root.artworkScale))
-                sourceSize.height: Math.min(660, Math.ceil(root.artworkSize * root.artworkScale))
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                visible: false
-            }
-
-            Rectangle {
-                id: artworkMask
-                layer.enabled: true
-                anchors.fill: parent
-                radius: 13
-                color: "white"
-                visible: false
-            }
-
-            MultiEffect {
-                anchors.fill: parent
-                source: artImage
-                maskEnabled: true
-                maskSource: artworkMask
-                visible: root.hasArtwork
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 13
-                color: Qt.rgba(0.04, 0.05, 0.07, 0.12)
-                visible: root.hasArtwork
-            }
-
-            Text {
-                anchors.centerIn: parent
-                visible: !root.hasArtwork
-                text: "󰎆"
-                font.pixelSize: 46
-                color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.55)
-            }
-
-            Rectangle {
-                anchors.fill: parent
-                radius: 13
-                color: "transparent"
-                border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.28)
-                border.width: 1
-            }
-        }
-
-
-        ColumnLayout {
-            objectName: "playerMetadata"
-            Layout.fillWidth: true
-            spacing: 3
-
-            Text {
-                Layout.fillWidth: true
-                text: Media.hasPlayer ? Media.trackTitle : qsTr("No Active Player")
-                textFormat: Text.PlainText
-                horizontalAlignment: Text.AlignHCenter
-                font.pixelSize: 15
-                font.weight: Font.DemiBold
-                color: Tokens.text_primary
-                elide: Text.ElideRight
-                maximumLineCount: 1
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: Media.hasPlayer ? (Media.trackArtist || qsTr("Unknown Artist"))
-                    : qsTr("Play media to control")
-                textFormat: Text.PlainText
-                horizontalAlignment: Text.AlignHCenter
-                font.pixelSize: 11
-                color: Tokens.text_secondary
-                elide: Text.ElideRight
-                maximumLineCount: 1
-            }
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 0
-            visible: Media.hasPlayer
-
-            RowLayout {
-                Layout.fillWidth: true
-
-                Text {
-                    text: Media.formatTime(root.displayedPosition)
-                    font.pixelSize: 10
-                    color: Tokens.text_secondary
-                }
-
-                Item { Layout.fillWidth: true }
-
-                Text {
-                    text: Media.length > 0 ? Media.formatTime(Media.length) : qsTr("Live")
-                    font.pixelSize: 10
-                    color: Tokens.text_secondary
-                }
-            }
+            Layout.fillHeight: true
+            Layout.alignment: Qt.AlignVCenter
+            columns: Media.hasPlayer && root.width >= 288 ? 2 : 1
+            columnSpacing: Tokens.spaceLg
+            rowSpacing: Tokens.spaceSm
 
             Item {
-                id: seekHitArea
-                objectName: "player-seek"
-                activeFocusOnTab: playerSeekArea.enabled
-                Accessible.role: Accessible.Slider
-                Accessible.name: qsTr("Playback position")
-                Accessible.description: Media.formatTime(root.displayedPosition)
-                Keys.onPressed: event => {
-                    if (!playerSeekArea.enabled) return;
-                    if (event.key === Qt.Key_Left) Media.setPosition(Math.max(0, Media.position - 5));
-                    else if (event.key === Qt.Key_Right) Media.setPosition(Math.min(Media.length, Media.position + 5));
-                    else if (event.key === Qt.Key_Home) Media.setPosition(0);
-                    else if (event.key === Qt.Key_End) Media.setPosition(Media.length);
-                    else return;
-                    event.accepted = true;
-                }
-                Layout.fillWidth: true
-                Layout.preferredHeight: 20
+                id: artworkFrame
+                objectName: "playerArtwork"
+                Layout.alignment: Qt.AlignCenter
+                implicitWidth: root.artworkSize
+                implicitHeight: implicitWidth
 
                 Rectangle {
-                    id: seekTrack
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: parent.width
-                    height: seekHitArea.activeFocus ? 7 : 5
-                    radius: 3
-                    color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.9)
-                    opacity: Media.activePlayer && Media.activePlayer.canSeek && Media.length > 0 ? 1 : 0.55
+                    anchors.fill: parent
+                    radius: root.hasArtwork ? 13 : width / 2
+                    color: root.hasArtwork ? Tokens.surface : Tokens.selectedFill
+                }
+
+                Image {
+                    id: artImage
+                    anchors.fill: parent
+                    source: Media.trackArtUrl
+                    sourceSize: Qt.size(root.artworkPixels, root.artworkPixels)
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    visible: root.hasArtwork
+                    layer.enabled: visible
+                    layer.effect: MultiEffect {
+                        maskEnabled: true
+                        maskSource: artworkMask
+                    }
+                }
+
+                Rectangle {
+                    id: artworkMask
+                    layer.enabled: artImage.layer.enabled
+                    anchors.fill: parent
+                    radius: 13
+                    color: "white"
+                    visible: false
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: !root.hasArtwork
+                    text: "󰎆"
+                    font.family: Tokens.iconFamily
+                    font.pixelSize: Media.hasPlayer ? 36 : 24
+                    color: Tokens.statusAccent
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: root.hasArtwork ? 13 : width / 2
+                    color: "transparent"
+                    border.color: Tokens.panelLine
+                    border.width: 1
+                }
+            }
+
+            ColumnLayout {
+                objectName: "playerMetadata"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: Tokens.spaceXs
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Tokens.spaceXs
+                    visible: Media.hasPlayer
+
+                    Text {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: root.playerIdentity
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSmall
+                        color: Tokens.text_secondary
+                        elide: Text.ElideRight
+                        textFormat: Text.PlainText
+                    }
 
                     Rectangle {
-                        height: parent.height
-                        width: parent.width * root.displayedProgress
-                        radius: parent.radius
-                        color: Tokens.accent
-                        Behavior on width {
-                            enabled: !root.seeking
-                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        Layout.preferredWidth: 5
+                        Layout.preferredHeight: 5
+                        radius: 3
+                        color: Media.isPlaying ? Tokens.statusAccent : Tokens.outline
+                        Accessible.ignored: true
+                    }
+
+                    Text {
+                        text: Media.isPlaying ? qsTr("Playing") : qsTr("Paused")
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSmall - 1
+                        font.weight: Font.DemiBold
+                        color: Media.isPlaying ? Tokens.statusAccent : Tokens.text_secondary
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: Media.hasPlayer ? Media.trackTitle : qsTr("Nothing playing")
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textTitle + 1
+                    font.weight: Font.DemiBold
+                    color: Tokens.text_primary
+                    horizontalAlignment: mediaGrid.columns === 2 ? Text.AlignLeft : Text.AlignHCenter
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: !Media.hasPlayer || Media.trackArtist.length > 0
+                    text: Media.hasPlayer ? Media.trackArtist : qsTr("Start playback in a media app")
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textBody
+                    color: Tokens.text_secondary
+                    horizontalAlignment: mediaGrid.columns === 2 ? Text.AlignLeft : Text.AlignHCenter
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                }
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: Media.hasPlayer
+            implicitHeight: playbackControls.implicitHeight + 2 * Tokens.spaceSm
+            radius: Tokens.controlRadius
+            color: Tokens.panelFill
+
+            ColumnLayout {
+                id: playbackControls
+                anchors.fill: parent
+                anchors.margins: Tokens.spaceSm
+                anchors.leftMargin: Tokens.spaceMd
+                anchors.rightMargin: Tokens.spaceMd
+                spacing: Tokens.spaceXs
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 0
+                    visible: Media.hasPlayer
+
+                    Item {
+                        id: seekHitArea
+                        objectName: "player-seek"
+                        activeFocusOnTab: playerSeekArea.enabled
+                        Accessible.role: Accessible.Slider
+                        Accessible.name: qsTr("Playback position")
+                        Accessible.description: Media.formatTime(root.displayedPosition)
+                        Keys.onPressed: event => {
+                            if (!playerSeekArea.enabled) return;
+                            if (event.key === Qt.Key_Left) Media.setPosition(Math.max(0, Media.position - 5));
+                            else if (event.key === Qt.Key_Right) Media.setPosition(Math.min(Media.length, Media.position + 5));
+                            else if (event.key === Qt.Key_Home) Media.setPosition(0);
+                            else if (event.key === Qt.Key_End) Media.setPosition(Media.length);
+                            else return;
+                            event.accepted = true;
+                        }
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 18
+
+                        Rectangle {
+                            id: seekTrack
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width
+                            height: seekHitArea.activeFocus ? 7 : 5
+                            radius: 3
+                            color: Tokens.hoverFill
+                            opacity: Media.activePlayer && Media.activePlayer.canSeek && Media.length > 0 ? 1 : 0.55
+
+                            Rectangle {
+                                height: parent.height
+                                id: seekFill
+                                readonly property real targetWidth: parent.width * root.displayedProgress
+                                width: targetWidth
+                                radius: parent.radius
+                                color: Tokens.accent
+                                Behavior on width {
+                                    enabled: !root.seeking && !Tokens.reduceMotion
+                                    onEnabledChanged: if (!enabled && animation.running)
+                                        seekFill.width = Qt.binding(() => seekFill.targetWidth)
+                                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            visible: playerSeekArea.enabled
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: (parent.width - width) * root.displayedProgress
+                            width: 9
+                            height: width
+                            radius: width / 2
+                            color: Tokens.accent
+                        }
+
+                        MouseArea {
+                            id: playerSeekArea
+                            anchors.fill: parent
+                            enabled: Media.hasPlayer && Media.activePlayer !== null
+                                && Media.activePlayer.canSeek && Media.length > 0
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onPressed: (mouse) => root.beginSeek(mouse.x, width)
+                            onPositionChanged: (mouse) => {
+                                if (pressed) root.updateSeek(mouse.x, width);
+                            }
+                            onReleased: (mouse) => {
+                                root.updateSeek(mouse.x, width);
+                                root.commitSeek();
+                            }
+                            onCanceled: root.cancelSeek()
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: Media.formatTime(root.displayedPosition)
+                            font.family: Tokens.fontFamily
+                            font.features: ({ "tnum": 1 })
+                            font.pixelSize: Tokens.textSmall - 1
+                            color: Tokens.text_secondary
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            text: Media.length > 0 ? Media.formatTime(Media.length) : qsTr("Live")
+                            font.family: Tokens.fontFamily
+                            font.features: ({ "tnum": 1 })
+                            font.pixelSize: Tokens.textSmall - 1
+                            color: Tokens.text_secondary
                         }
                     }
                 }
 
-                MouseArea {
-                    id: playerSeekArea
-                    anchors.fill: parent
-                    enabled: Media.hasPlayer && Media.activePlayer !== null
-                        && Media.activePlayer.canSeek && Media.length > 0
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onPressed: (mouse) => root.beginSeek(mouse.x, width)
-                    onPositionChanged: (mouse) => {
-                        if (pressed) root.updateSeek(mouse.x, width);
+                RowLayout {
+                    objectName: "playerTransport"
+                    readonly property bool canShuffle: !!Media.activePlayer?.canControl && Media.activePlayer.shuffleSupported
+                    readonly property bool canRepeat: !!Media.activePlayer?.canControl && Media.activePlayer.loopSupported
+                    id: transport
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: Media.hasPlayer && (Media.canPrev || Media.canToggle || Media.canNext
+                        || transport.canShuffle || transport.canRepeat)
+                    spacing: root.width >= 360 ? Tokens.spaceLg : Tokens.spaceSm
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        visible: transport.canShuffle
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        text: qsTr("Shuffle")
+                        glyph: "󰒝"
+                        font.pixelSize: 18
+                        highlighted: !!Media.activePlayer?.shuffle
+                        Accessible.checkable: true
+                        Accessible.checked: highlighted
+                        onClicked: {
+                            const player = Media.activePlayer;
+                            if (player?.canControl && player.shuffleSupported) player.shuffle = !player.shuffle;
+                        }
                     }
-                    onReleased: (mouse) => {
-                        root.updateSeek(mouse.x, width);
-                        root.commitSeek();
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        objectName: "player-previous"
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        text: qsTr("Previous track")
+                        glyph: "󰒮"
+                        font.pixelSize: 20
+                        visible: Media.canPrev
+                        enabled: visible
+                        onClicked: Media.previous()
                     }
-                    onCanceled: root.cancelSeek()
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        objectName: "player-toggle"
+                        Layout.preferredWidth: 46
+                        Layout.preferredHeight: 46
+                        text: Media.isPlaying ? qsTr("Pause") : qsTr("Play")
+                        glyph: Media.isPlaying ? "󰏤" : "󰐊"
+                        font.pixelSize: 22
+                        prominent: true
+                        visible: Media.canToggle
+                        enabled: visible
+                        onClicked: Media.togglePlaying()
+                    }
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        objectName: "player-next"
+                        Layout.preferredWidth: 40
+                        Layout.preferredHeight: 40
+                        text: qsTr("Next track")
+                        glyph: "󰒭"
+                        font.pixelSize: 20
+                        visible: Media.canNext
+                        enabled: visible
+                        onClicked: Media.next()
+                    }
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        visible: transport.canRepeat
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        text: qsTr("Repeat")
+                        glyph: Media.activePlayer?.loopState === Media.loopTrack ? "󰑘" : "󰑖"
+                        highlighted: transport.canRepeat && Media.activePlayer.loopState !== Media.loopNone
+                        font.pixelSize: 18
+                        Accessible.description: !highlighted ? qsTr("Off")
+                            : Media.activePlayer.loopState === Media.loopTrack ? qsTr("Track") : qsTr("Playlist")
+                        onClicked: Media.cycleLoop()
+                    }
                 }
             }
         }
-
-        RowLayout {
-            objectName: "playerTransport"
-            Layout.alignment: Qt.AlignHCenter
-            Layout.bottomMargin: 2
-            spacing: 24
-
-            Island.IslandButton {
-                objectName: "player-previous"
-                Layout.preferredWidth: 40
-                Layout.preferredHeight: 40
-                text: qsTr("Previous track")
-                glyph: "󰒮"
-                font.pixelSize: 17
-                enabled: Media.hasPlayer && Media.canPrev
-                onClicked: Media.previous()
-            }
-
-            Island.IslandButton {
-                objectName: "player-toggle"
-                Layout.preferredWidth: 48
-                Layout.preferredHeight: 48
-                text: Media.isPlaying ? qsTr("Pause") : qsTr("Play")
-                glyph: Media.isPlaying ? "󰏤" : "󰐊"
-                font.pixelSize: 21
-                highlighted: true
-                enabled: Media.hasPlayer && Media.canToggle
-                onClicked: Media.togglePlaying()
-            }
-
-            Island.IslandButton {
-                objectName: "player-next"
-                Layout.preferredWidth: 40
-                Layout.preferredHeight: 40
-                text: qsTr("Next track")
-                glyph: "󰒭"
-                font.pixelSize: 17
-                enabled: Media.hasPlayer && Media.canNext
-                onClicked: Media.next()
-            }
-        }
-
-        Item { Layout.fillHeight: true }
     }
 }

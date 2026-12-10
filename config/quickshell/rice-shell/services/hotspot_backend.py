@@ -24,6 +24,7 @@ WIFI_DEVICE_TYPE = 2
 WIFI_CAP_CCMP = 0x08
 WIFI_CAP_RSN = 0x20
 WIFI_CAP_AP = 0x40
+DEVICE_STATE_DISCONNECTED = 30
 ACTIVE_STATE_ACTIVATED = 2
 WIFI_MODE_AP = 3
 
@@ -161,6 +162,8 @@ class HotspotManager:
                 result = {"ok": True, "snapshot": self.snapshot()}
             elif operation == "configure":
                 result = self._configure(request)
+            elif operation == "read-password" and type(request_id) is int and request_id > 0:
+                result = {"ok": True, "password": self._read_password()}
             elif operation == "start":
                 result = self._start(request)
             elif operation == "stop":
@@ -207,6 +210,8 @@ class HotspotManager:
         if device is None and bound_interface:
             device = next((item for item in devices
                            if item.get("interface") == bound_interface), None)
+        if device is None and len(devices) == 1:
+            device = devices[0]
         if device is None:
             def device_priority(item):
                 has_client = any(
@@ -219,7 +224,7 @@ class HotspotManager:
                 )
                 return (has_client, item.get("interface", "").casefold())
 
-            device = next(iter(sorted(devices, key=device_priority)), None)
+            device = min(devices, key=device_priority, default=None)
 
         active_client = None
         if device:
@@ -249,12 +254,8 @@ class HotspotManager:
             None,
         )
 
-        independent_upstream = None
-        if upstream and device:
-            if device.get("path") not in upstream.get("devices", []):
-                independent_upstream = upstream
-        elif upstream and not device:
-            independent_upstream = upstream
+        independent_upstream = upstream if upstream and (
+            not device or device.get("path") not in upstream.get("devices", [])) else None
 
         permissions = state.get("permissions", {})
         modify_allowed = state.get("can_modify", True) and _permission(
@@ -262,10 +263,8 @@ class HotspotManager:
         )
         network_allowed = _permission(permissions, "network-control")
         wifi_share_allowed = _permission(permissions, "wifi.share.protected")
-        wifi_ready = bool(
-            state.get("networking_enabled")
-            and state.get("wireless_enabled")
-            and state.get("wireless_hardware_enabled")
+        wifi_allowed = state.get("wireless_enabled") or _permission(
+            permissions, "enable-disable-wifi"
         )
         configured = bool(profile_valid)
         profile_device_matches = bool(
@@ -273,7 +272,8 @@ class HotspotManager:
         )
         can_configure = bool(device and modify_allowed)
         can_start = bool(
-            device and wifi_ready and network_allowed and wifi_share_allowed and configured
+            device and state.get("networking_enabled") and state.get("wireless_hardware_enabled")
+            and wifi_allowed and network_allowed and wifi_share_allowed and configured
             and profile_device_matches and (independent_upstream or (active_client and active_client.get("default"))) and not active
         )
 
@@ -289,13 +289,9 @@ class HotspotManager:
             tile_status, lifecycle_state = "Unavailable", "unavailable"
         elif not state.get("wireless_hardware_enabled", False):
             tile_status, lifecycle_state = "Hardware blocked", "unavailable"
-        elif not state.get("wireless_enabled", False):
-            tile_status, lifecycle_state = "Turn Wi-Fi on", "off"
         elif not devices:
             tile_status, lifecycle_state = "Secure AP unavailable", "unavailable"
-        elif not configured and not modify_allowed:
-            tile_status, lifecycle_state = "Permission required", "unavailable"
-        elif not network_allowed or not wifi_share_allowed:
+        elif (not configured and not modify_allowed) or not (wifi_allowed and network_allowed and wifi_share_allowed):
             tile_status, lifecycle_state = "Permission required", "unavailable"
         elif profile and not profile_valid:
             tile_status, lifecycle_state = "Profile needs repair", "error"
@@ -303,7 +299,7 @@ class HotspotManager:
             tile_status, lifecycle_state = "Saved adapter unavailable", "error"
         elif not configured:
             tile_status, lifecycle_state = "Set up hotspot", "off"
-        elif not upstream and not independent_upstream:
+        elif not upstream:
             tile_status, lifecycle_state = "No upstream", "off"
         elif not independent_upstream:
             tile_status, lifecycle_state = "Local AP only", "off"
@@ -318,25 +314,22 @@ class HotspotManager:
                 "802-11-wireless": "Wi-Fi",
             }.get(effective_upstream.get("type"), "Other network")
 
+        upstream_available = False
         if active and verified_active:
             if independent_upstream:
                 upstream_status = upstream_type + " route available; internet reachability is unverified."
                 upstream_available = True
             else:
                 upstream_status = "No active upstream route; internet sharing is unavailable."
-                upstream_available = False
         elif active:
             upstream_status = "NetworkManager status is unverified; internet sharing is unavailable."
-            upstream_available = False
         elif independent_upstream:
             upstream_status = upstream_type + " route available."
             upstream_available = True
         elif active_client and active_client.get("default"):
             upstream_status = "Wi-Fi client on " + (device.get("interface", "this adapter")) + " will disconnect. Starting will provide a local network with no Internet sharing."
-            upstream_available = False
         else:
             upstream_status = "Connect an upstream network before starting."
-            upstream_available = False
 
         profile_ssid = _decode_ssid(_setting(profile_settings, "802-11-wireless").get("ssid"))
         interface_name = device.get("interface", "") if device else ""
@@ -387,6 +380,18 @@ class HotspotManager:
             "clientConflict": False,
             "error": "NetworkManager is unavailable.",
         }
+
+    def _read_password(self):
+        profile = _owned_profile(self.nm.snapshot())
+        if not profile or not _profile_is_valid(profile.get("settings", {})):
+            raise HotspotError("No saved Rice Shell hotspot password is available.")
+        try:
+            password = self.nm.read_password(profile["path"])
+        except Exception:
+            raise HotspotError("NetworkManager did not allow reading the saved hotspot password.") from None
+        if not isinstance(password, str) or not password:
+            raise HotspotError("NetworkManager did not return a saved hotspot password.")
+        return password
 
     def _configure(self, request):
         ssid = request.get("ssid")
@@ -445,6 +450,27 @@ class HotspotManager:
             raise HotspotError("Set up and save the protected hotspot first.")
         if not status["canStart"]:
             raise HotspotError(status["tileStatus"] + ". Hotspot was not started.")
+        if not state.get("wireless_enabled"):
+            self.nm.enable_wifi()
+            deadline = time.monotonic() + 4.0
+            while True:
+                state = self.nm.snapshot()
+                if state.get("wireless_enabled") and any(
+                    item.get("interface") == status["deviceName"]
+                    and item.get("state", 0) >= DEVICE_STATE_DISCONNECTED
+                    for item in state.get("devices", [])
+                ):
+                    break
+                if time.monotonic() >= deadline:
+                    raise HotspotError("The Wi-Fi adapter did not become ready.")
+                time.sleep(0.2)
+            status = self.snapshot(state)
+            if status["active"]:
+                return {"ok": True, "snapshot": status}
+            if not status["canStart"]:
+                raise HotspotError(status["tileStatus"] + ". Hotspot was not started.")
+            profile = _owned_profile(state)
+
         device = next(
             (item for item in state.get("devices", [])
              if item.get("interface") == status["deviceName"]
@@ -542,7 +568,7 @@ def _deep_unpack(value):
 
 
 class GioNetworkManager:
-    """Small Gio D-Bus adapter; profile secrets never leave this process via stdout."""
+    """Status uses GetSettings. Only an explicit read requests the owned profile's PSK."""
 
     def __init__(self, connection, gio, glib):
         self.connection = connection
@@ -710,6 +736,17 @@ class GioNetworkManager:
             self.gio.DBusCallFlags.NONE,
             8000,
             None,
+        )
+
+    def read_password(self, path):
+        section = "802-11-wireless-security"
+        secrets = self._call(path, NM_PROFILE_IFACE, "GetSecrets", "s", (section,))[0]
+        return _setting(secrets, section).get("psk")
+
+    def enable_wifi(self):
+        self._call(
+            NM_PATH, DBUS_PROPERTIES_IFACE, "Set", "ssv",
+            (NM_IFACE, "WirelessEnabled", self.glib.Variant("b", True)),
         )
 
     def activate(self, profile_path, device_path):

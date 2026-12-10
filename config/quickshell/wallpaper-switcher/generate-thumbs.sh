@@ -32,9 +32,9 @@ while IFS= read -r -d '' image; do
     thumb="$CACHE_DIR/${key%% *}.jpg"
     record="$thumb.stat"
     # No filenames in the record: stat follows links and preserves nanosecond times.
-    fingerprint=$(LC_ALL=C stat -L --printf '%d:%i:%s:%y:%z\n' -- "$image" "$thumb" 2>/dev/null) || fingerprint=""
-    if [[ ! -f "$thumb" || ! -s "$thumb" || ! -f "$record" || -z "$fingerprint" ]] \
-            || [[ "$(<"$record")" != "$fingerprint" ]]; then
+    if [[ ! -f "$thumb" || ! -s "$thumb" || ! -f "$record" ]] \
+            || ! fingerprint=$(LC_ALL=C stat -L --printf '%d:%i:%s:%y:%z\n' -- "$image" "$thumb" 2>/dev/null) \
+            || [[ -z "$fingerprint" || "$(<"$record")" != "$fingerprint" ]]; then
         if ! source_stat=$(LC_ALL=C stat -L --printf '%d:%i:%s:%y:%z' -- "$image"); then
             status=1
             continue

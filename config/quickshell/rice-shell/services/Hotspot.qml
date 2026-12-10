@@ -34,6 +34,7 @@ QtObject {
     property string _confirmationToken: ""
 
     signal operationFinished(string operation, bool ok, string message)
+    signal savedPasswordRead(int requestId, string password, string error)
 
     function refresh(): void {
         sendRequest("status", {});
@@ -55,6 +56,10 @@ QtObject {
         if (busy) return false;
         errorMessage = "";
         return sendRequest("configure", {ssid: networkName, password: password});
+    }
+
+    function readSavedPassword(): int {
+        return sendRequest("read-password", {}) ? _pendingRequest : -1;
     }
 
     function confirmStart(): void {
@@ -142,6 +147,12 @@ QtObject {
             busy = false;
             var operation = pendingOperation;
             pendingOperation = "";
+            if (operation === "read-password") {
+                const password = message.ok === true && typeof message.password === "string" ? message.password : "";
+                savedPasswordRead(message.requestId, password, password ? ""
+                    : String(message.error || "Could not read the saved hotspot password."));
+                return;
+            }
             if (message.confirmationRequired === true) {
                 confirmationRequired = true;
                 _confirmationToken = String(message.confirmationToken || "");

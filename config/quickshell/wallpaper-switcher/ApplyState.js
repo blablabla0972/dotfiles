@@ -103,38 +103,6 @@ function reduce(previous, event) {
     return state;
 }
 
-function paletteRevision(generation, resultGeneration, text, code, exitStatus) {
-    if (generation !== resultGeneration || code !== 0 || exitStatus !== 0) return null;
-    // GNU sha256sum --zero: hash, space, mode marker, literal filename, NUL.
-    var match = /^([0-9a-f]{64}) [ *][^\0]+\0$/i.exec(text);
-    return match ? match[1].toLowerCase() : null;
-}
-
-function adaptivePalette(text, mode, revision) {
-    try {
-        var token = JSON.parse(text);
-        if (!token || token.schema_version !== 1 || ["dark", "light"].indexOf(mode) < 0
-                || token.mode !== mode || !validHash(revision)
-                || token.source_palette_sha256 !== revision
-                || !validHash(token.wallpaper_sha256) || !token.colors
-                || !token.contrast || token.contrast.satisfied !== true)
-            return null;
-        for (var role of ["background", "surface_low", "surface", "surface_high", "text_primary",
-                "text_secondary", "accent", "on_accent", "outline", "focus_ring", "danger"])
-            if (typeof token.colors[role] !== "string" || !/^#[0-9a-f]{6}$/i.test(token.colors[role]))
-                return null;
-        var opacity = token.materials && token.materials.panel && token.materials.panel.opacity;
-        if (typeof opacity !== "number" || !isFinite(opacity) || opacity < 0 || opacity > 1) return null;
-        var colors = token.colors;
-        return { mPrimary: colors.accent, mOnPrimary: colors.on_accent, mSurface: colors.surface,
-            mOnSurface: colors.text_primary, mSurfaceVariant: colors.surface_high,
-            mOnSurfaceVariant: colors.text_secondary, mOutline: colors.outline,
-            mFocusRing: colors.focus_ring, mError: colors.danger, panelOpacity: opacity };
-    } catch (error) {
-        return null;
-    }
-}
-
 function createPreview(session) {
     return {session: session, serial: 0, requestId: "", wallpaper: "", mode: "dark",
         phase: "idle", swatches: []};

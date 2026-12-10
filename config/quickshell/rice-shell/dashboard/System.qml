@@ -2,125 +2,51 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Quickshell
-import Quickshell.Io
-import "../theme"
+import "../services"
+import "material"
+import "../island" as Island
 
 Item {
     id: root
 
     implicitWidth: 724
-    implicitHeight: width < 700 ? 600 : 370
-    readonly property int layoutColumns: width < 700 ? 1 : 2
+    implicitHeight: width < 700 ? 770 : 444
 
-    property var sample: ({})
-    property var cpuHistory: []
-    property bool sampleHealthy: false
+    Component.onCompleted: SystemTelemetry.processViews++;
+    Component.onDestruction: SystemTelemetry.processViews--;
+
+    readonly property var sample: SystemTelemetry.sample
+    readonly property var history: SystemTelemetry.history
+    readonly property bool memoryChart: SystemTelemetry.memoryChart
+    readonly property var chartValues: history.map(point => memoryChart ? point.ram : point.cpu)
+    readonly property var validValues: chartValues.filter(value => value !== null)
+    readonly property var chartCurrent: memoryChart ? ramPct : cpuPct
+    readonly property string chartSummary: validValues.length === 0 ? qsTr("Waiting for samples")
+        : qsTr("Avg %1%  ·  Peak %2%  ·  Now %3")
+            .arg(Math.round(validValues.reduce((sum, value) => sum + value, 0) / validValues.length))
+            .arg(Math.round(Math.max(...validValues)))
+            .arg(chartCurrent === null ? "—" : Math.round(chartCurrent) + "%")
+    readonly property bool sampleHealthy: SystemTelemetry.sampleHealthy
     readonly property bool hasSample: sample && typeof sample === "object" && Object.keys(sample).length > 0
-    readonly property var cpuPct: validPercent(sample.cpu_pct) ? sample.cpu_pct : null
-    readonly property var ramPct: validPercent(sample.ram_pct) ? sample.ram_pct : null
-    readonly property var diskPct: validPercent(sample.disk_pct) ? sample.disk_pct : null
-    readonly property bool cpuAvailable: cpuPct !== null
+    readonly property var cpuPct: SystemTelemetry.validPercent(sample.cpu_pct) ? sample.cpu_pct : null
+    readonly property var ramPct: SystemTelemetry.validPercent(sample.ram_pct) ? sample.ram_pct : null
+    readonly property var diskPct: SystemTelemetry.validPercent(sample.disk_pct) ? sample.disk_pct : null
     readonly property color cpuColor: cpuPct === null ? Tokens.text_secondary
         : cpuPct >= 85 ? Tokens.danger : Tokens.accent
     readonly property color cardColor: Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.75)
     readonly property string cpuModel: (sample.cpu_model || "Processor").replace(/\(R\)|\(TM\)/g, "").replace(/ @ .+$/, "")
 
-    function validPercent(value): bool {
-        return typeof value === "number" && isFinite(value) && value >= 0 && value <= 100;
-    }
-
     function displayText(value): string {
         return value === undefined || value === null || String(value).length === 0 ? "—" : String(value);
     }
 
-    function validSnapshot(data): bool {
-        if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-        if (data.hostname !== undefined && typeof data.hostname !== "string") return false;
-        if (data.uptime !== undefined && data.uptime !== null && typeof data.uptime !== "string") return false;
-        var hasKnownField = typeof data.hostname === "string";
-        var metrics = ["cpu_pct", "ram_pct", "disk_pct"];
-        for (var i = 0; i < metrics.length; i++) {
-            var key = metrics[i];
-            if (data[key] === undefined) continue;
-            hasKnownField = true;
-            if (data[key] !== null && !root.validPercent(data[key])) return false;
-        }
-        return hasKnownField;
-    }
-
-    Timer {
-        id: processRestart
-        interval: 1500
-        repeat: false
-        onTriggered: if (root.visible && !telemetryProcess.running) telemetryProcess.running = true
-    }
-
-    Timer {
-        id: sampleWatchdog
-        interval: 12000
-        repeat: false
-        onTriggered: {
-            root.sampleHealthy = false;
-            if (root.visible && telemetryProcess.running) telemetryProcess.running = false;
-        }
-    }
-
-    onVisibleChanged: {
-        if (visible) {
-            if (!telemetryProcess.running) telemetryProcess.running = true;
-        } else {
-            processRestart.stop();
-            sampleWatchdog.stop();
-            root.sampleHealthy = false;
-            root.cpuHistory = [];
-            if (telemetryProcess.running) telemetryProcess.running = false;
-        }
-    }
-
-    Component.onCompleted: if (root.visible && !telemetryProcess.running) telemetryProcess.running = true
-
-    Process {
-        id: telemetryProcess
-        command: ["python3", Quickshell.shellDir + "/dashboard/telemetry.py", "--watch"]
-        onRunningChanged: {
-            if (running) {
-                processRestart.stop();
-                sampleWatchdog.restart();
-            } else {
-                sampleWatchdog.stop();
-                root.sampleHealthy = false;
-                if (root.visible) processRestart.restart();
-            }
-        }
-        stdout: SplitParser {
-            onRead: line => {
-                try {
-                    const data = JSON.parse(line);
-                    if (!root.validSnapshot(data)) {
-                        root.sampleHealthy = false;
-                        return;
-                    }
-                    root.sample = data;
-                    root.sampleHealthy = true;
-                    sampleWatchdog.restart();
-                    root.cpuHistory = root.cpuHistory.concat([
-                        root.validPercent(data.cpu_pct) ? data.cpu_pct : null
-                    ]).slice(-30);
-                } catch (e) {
-                    root.sampleHealthy = false;
-                }
-            }
-        }
-    }
-
     ColumnLayout {
         anchors.fill: parent
-        spacing: 8
+        spacing: 10
 
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
+            Layout.preferredHeight: 52
             radius: 12
             color: root.cardColor
             border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
@@ -150,14 +76,17 @@ Item {
                     spacing: 1
 
                     Text {
-                        text: "System"
+                        text: root.sample.os_name || qsTr("System")
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         color: Tokens.text_primary
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: root.displayText(root.sample.os_name) + " · " + root.cpuModel
+                        text: root.cpuModel + (root.sample.cpu_threads
+                            ? qsTr(" · %1 threads").arg(root.sample.cpu_threads) : "")
                         font.pixelSize: 10
                         color: Tokens.text_secondary
                         elide: Text.ElideRight
@@ -182,8 +111,8 @@ Item {
         GridLayout {
             id: metricsGrid
             Layout.fillWidth: true
-            Layout.preferredHeight: root.width < 700 ? 286 : 124
-            Layout.minimumHeight: root.width < 700 ? 270 : 112
+            Layout.preferredHeight: root.width < 700 ? 322 : 118
+            Layout.maximumHeight: Layout.preferredHeight
             columns: root.width < 700 ? 1 : 3
             rowSpacing: 8
             columnSpacing: 8
@@ -223,10 +152,11 @@ Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     Layout.minimumWidth: 0
-                    Layout.minimumHeight: root.width < 700 ? 84 : 112
+                    Layout.minimumHeight: root.width < 700 ? 102 : 110
                     radius: 12
                     color: root.cardColor
-                    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
+                    border.color: (root.memoryChart ? memory : processor) ? Qt.alpha(Tokens.accent, 0.65)
+                        : Qt.alpha(Tokens.outline, 0.35)
                     border.width: 1
 
                     ColumnLayout {
@@ -244,7 +174,7 @@ Item {
                             }
                             Text {
                                 text: card.metricName
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.weight: Font.DemiBold
                                 color: Tokens.text_primary
                             }
@@ -267,12 +197,12 @@ Item {
                                         font.pixelSize: root.width < 700 ? 28 : 31
                                         font.weight: Font.DemiBold
                                         font.features: { "tnum": 1 }
-                                        color: card.valueColor
+                                        color: card.percent !== null && card.valueColor === Tokens.danger ? Tokens.danger : Tokens.text_primary
                                     }
                                     Text {
                                         text: card.percent === null ? "" : "%"
                                         font.pixelSize: 15
-                                        color: Tokens.text_secondary
+                                        color: card.valueColor
                                         Layout.alignment: Qt.AlignBottom
                                         Layout.bottomMargin: 4
                                     }
@@ -306,7 +236,7 @@ Item {
                                     ctx.clearRect(0, 0, width, height);
                                     const center = Math.min(width, height) / 2;
                                     const radius = center - 3;
-                                    const start = -Math.PI * 0.75;
+                                    const start = Math.PI * 0.75;
                                     const sweep = Math.PI * 1.5;
                                     ctx.lineWidth = 3;
                                     ctx.lineCap = "round";
@@ -322,6 +252,12 @@ Item {
                                     ctx.stroke();
                                 }
                             }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 1
+                            color: Qt.alpha(Tokens.outline, 0.32)
                         }
 
                         RowLayout {
@@ -349,8 +285,8 @@ Item {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredHeight: root.width < 700 ? 145 : 112
-            Layout.minimumHeight: 100
+            Layout.preferredHeight: 134
+            Layout.minimumHeight: 124
             radius: 12
             color: root.cardColor
             border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
@@ -363,25 +299,58 @@ Item {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    spacing: 8
+
+                    Rectangle {
+                        implicitWidth: chartTabs.implicitWidth + 4
+                        implicitHeight: chartTabs.implicitHeight + 4
+                        radius: 8
+                        color: Tokens.surface_low
+
+                        Row {
+                            id: chartTabs
+                            anchors.centerIn: parent
+
+                            Island.IslandButton {
+                                themeColors: Tokens
+                                text: qsTr("CPU")
+                                implicitHeight: 26
+                                horizontalPadding: 9
+                                font.pixelSize: 11
+                                prominent: !root.memoryChart
+                                Accessible.role: Accessible.PageTab
+                                Accessible.selected: prominent
+                                onClicked: SystemTelemetry.memoryChart = false
+                            }
+
+                            Island.IslandButton {
+                                themeColors: Tokens
+                                text: qsTr("Memory")
+                                implicitHeight: 26
+                                horizontalPadding: 9
+                                font.pixelSize: 11
+                                prominent: root.memoryChart
+                                Accessible.role: Accessible.PageTab
+                                Accessible.selected: prominent
+                                onClicked: SystemTelemetry.memoryChart = true
+                            }
+                        }
+                    }
+
                     Text {
-                        text: "CPU history"
+                        Layout.fillWidth: true
+                        visible: root.width >= 450
+                        text: qsTr("History · %1/30 samples").arg(root.history.length)
                         font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        color: Tokens.text_primary
-                    }
-                    Text {
-                        text: "0–100%"
-                        font.pixelSize: 9
                         color: Tokens.text_secondary
+                        elide: Text.ElideRight
                     }
-                    Item { Layout.fillWidth: true }
+                    Item { Layout.fillWidth: true; visible: root.width < 450 }
                     Text {
-                        text: root.cpuHistory.length === 0 ? "Waiting for samples"
-                            : root.cpuHistory.length === 1 ? "1 sample · collecting history"
-                            : root.cpuHistory.length < 30
-                                ? root.cpuHistory.length + "/30 · 5s target"
-                                : "30 samples · " + "Last 2.5m"
-                        font.pixelSize: 9
+                        visible: root.width >= 350
+                        text: root.chartSummary
+                        font.pixelSize: 10
+                        font.features: { "tnum": 1 }
                         color: Tokens.text_secondary
                     }
                 }
@@ -395,17 +364,14 @@ Item {
                         id: historyGraph
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        property color graphColor: root.cpuColor
+                        property color graphColor: root.memoryChart ? Tokens.accent : root.cpuColor
+                        property var values: root.chartValues
+                        onValuesChanged: requestPaint()
                         property color gridColor: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.5)
                         onGraphColorChanged: requestPaint()
                         onGridColorChanged: requestPaint()
                         onWidthChanged: requestPaint()
                         onHeightChanged: requestPaint()
-
-                        Connections {
-                            target: root
-                            function onCpuHistoryChanged() { historyGraph.requestPaint(); }
-                        }
 
                         onPaint: {
                             const ctx = getContext("2d");
@@ -423,7 +389,6 @@ Item {
                             }
                             ctx.stroke();
 
-                            const values = root.cpuHistory;
                             if (!values.length) return;
                             const dx = w / 29;
                             const start = pad + w - dx * (values.length - 1);
@@ -435,7 +400,7 @@ Item {
                             ctx.beginPath();
                             let segmentOpen = false;
                             for (let i = 0; i < values.length; i++) {
-                                if (!root.validPercent(values[i])) {
+                                if (!SystemTelemetry.validPercent(values[i])) {
                                     segmentOpen = false;
                                     continue;
                                 }
@@ -448,8 +413,13 @@ Item {
                             ctx.stroke();
 
                             const latest = values[values.length - 1];
-                            if (root.validPercent(latest)) {
+                            if (SystemTelemetry.validPercent(latest)) {
                                 ctx.fillStyle = graphColor;
+                                ctx.beginPath();
+                                ctx.arc(pad + w, yAt(latest), 4, 0, Math.PI * 2);
+                                ctx.globalAlpha = 0.35;
+                                ctx.fill();
+                                ctx.globalAlpha = 1;
                                 ctx.beginPath();
                                 ctx.arc(pad + w, yAt(latest), 2.5, 0, Math.PI * 2);
                                 ctx.fill();
@@ -460,57 +430,154 @@ Item {
                     ColumnLayout {
                         Layout.fillHeight: true
                         spacing: 0
-                        Text { text: "100"; font.pixelSize: 8; color: Tokens.text_secondary }
+                        Text { text: "100"; font.pixelSize: 10; color: Tokens.text_secondary }
                         Item { Layout.fillHeight: true }
-                        Text { text: "50"; font.pixelSize: 8; color: Tokens.text_secondary }
+                        Text { text: "50"; font.pixelSize: 10; color: Tokens.text_secondary }
                         Item { Layout.fillHeight: true }
-                        Text { text: "0"; font.pixelSize: 8; color: Tokens.text_secondary }
+                        Text { text: "0"; font.pixelSize: 10; color: Tokens.text_secondary }
                     }
                 }
             }
         }
 
-        Rectangle {
+        GridLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: root.width < 700 ? 68 : 48
-            radius: 12
-            color: root.cardColor
-            border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
-            border.width: 1
+            columns: root.width < 700 ? 1 : 2
+            rowSpacing: 10
+            columnSpacing: 10
 
-            GridLayout {
-                anchors.fill: parent
-                anchors.margins: 9
-                columns: root.width < 700 ? 2 : 3
-                rowSpacing: 2
-                columnSpacing: 10
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: root.width * 0.45
+                Layout.preferredHeight: 110
+                radius: 12
+                color: root.cardColor
+                border.color: Qt.alpha(Tokens.outline, 0.35)
 
-                Repeater {
-                    model: [
-                        { label: "Uptime", value: root.displayText(root.sample.uptime) },
-                        { label: "Kernel", value: root.displayText(root.sample.kernel) },
-                        { label: "Desktop", value: root.displayText(root.sample.desktop) }
-                    ]
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 11
+                    spacing: 6
 
-                    delegate: ColumnLayout {
-                        required property var modelData
+                    Text {
+                        text: qsTr("Host & session")
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                        color: Tokens.text_primary
+                    }
+
+                    GridLayout {
                         Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 1
+                        Layout.fillHeight: true
+                        columns: 2
+                        rowSpacing: 3
+                        columnSpacing: 8
 
-                        Text {
-                            text: modelData.label
-                            font.pixelSize: 9
-                            color: Tokens.text_secondary
+                        Repeater {
+                            model: [
+                                { label: qsTr("Uptime"), value: root.sample.uptime },
+                                { label: qsTr("Kernel"), value: root.sample.kernel },
+                                { label: qsTr("Desktop"), value: root.sample.desktop },
+                                { label: qsTr("Hostname"), value: root.sample.hostname }
+                            ]
+
+                            delegate: ColumnLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 1
+
+                                Text {
+                                    text: modelData.label
+                                    font.pixelSize: 10
+                                    color: Tokens.text_secondary
+                                }
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: root.displayText(modelData.value)
+                                    textFormat: Text.PlainText
+                                    font.pixelSize: 11
+                                    font.weight: Font.DemiBold
+                                    color: Tokens.text_primary
+                                    elide: Text.ElideRight
+                                }
+                            }
                         }
+                    }
+                }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredWidth: root.width * 0.55
+                Layout.preferredHeight: 110
+                radius: 12
+                color: root.cardColor
+                border.color: Qt.alpha(Tokens.outline, 0.35)
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 11
+                    spacing: 4
+
+                    RowLayout {
+                        Layout.fillWidth: true
                         Text {
                             Layout.fillWidth: true
-                            text: modelData.value
-                            font.pixelSize: 10
+                            text: qsTr("Top processes")
+                            font.pixelSize: 12
                             font.weight: Font.DemiBold
                             color: Tokens.text_primary
-                            elide: Text.ElideRight
                         }
+                        Text {
+                            text: qsTr("Avg CPU · RAM")
+                            font.pixelSize: 10
+                            color: Tokens.text_secondary
+                        }
+                    }
+
+                    Repeater {
+                        model: SystemTelemetry.processes
+
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: qsTr("%1  ·  PID %2").arg(modelData.name).arg(modelData.pid)
+                                textFormat: Text.PlainText
+                                font.pixelSize: 11
+                                color: Tokens.text_primary
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: modelData.cpu.toFixed(1) + "%"
+                                font.pixelSize: 10
+                                font.features: { "tnum": 1 }
+                                color: Tokens.accent
+                            }
+                            Text {
+                                Layout.preferredWidth: 66
+                                horizontalAlignment: Text.AlignRight
+                                text: qsTr("%1 MiB").arg(modelData.mib)
+                                font.pixelSize: 10
+                                font.features: { "tnum": 1 }
+                                color: Tokens.text_secondary
+                            }
+                        }
+                    }
+                    Text {
+                        Layout.fillHeight: true
+                        verticalAlignment: Text.AlignVCenter
+                        visible: SystemTelemetry.processes.length === 0
+                        text: root.hasSample ? qsTr("Process data unavailable") : qsTr("Waiting for data")
+                        font.pixelSize: 11
+                        color: Tokens.text_secondary
                     }
                 }
             }

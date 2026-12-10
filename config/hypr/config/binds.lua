@@ -112,7 +112,12 @@ hl.bind(mainMod .. " + code:86", function() zoomfunction(0.3) end, { repeating =
 ---- LAUNCHER ----
 ------------------
 
-local qsRice = "qs ipc -p ~/.config/quickshell/rice-shell call rice "
+local configHome = '"${XDG_CONFIG_HOME:-$HOME/.config}'
+local qsIpc = "qs ipc -p " .. configHome .. '/quickshell/rice-shell" '
+local qsRice = qsIpc .. "call rice "
+local riceControl = "bash " .. configHome .. '/hypr/scripts/start-rice-shell.sh" '
+hl.bind(mainMod .. " + CONTROL + SHIFT + F12", hl.dsp.exec_cmd(riceControl .. "safe"))
+hl.bind(mainMod .. " + CONTROL + SHIFT + R", hl.dsp.exec_cmd(riceControl .. "restart"))
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd(
     'test "$(' .. qsRice .. 'cancelWindowSwitcher 2>/dev/null)" = true || hyprctl kill'))
 local function switchWindow(shortcut)
@@ -131,10 +136,10 @@ hl.bind(mainMod .. " + E",          hl.dsp.exec_cmd(launchPrefix .. FILE_MANAGER
 hl.bind(mainMod .. " + T",          hl.dsp.exec_cmd(launchPrefix .. TERMINAL))
 hl.bind(mainMod .. " + C",          hl.dsp.exec_cmd(launchPrefix .. CALCULATOR))
 hl.bind(mainMod .. " + B",          hl.dsp.exec_cmd(launchPrefix .. BROWSER))
-hl.bind(mainMod .. " + W",          hl.dsp.exec_cmd("quickshell -p ~/.config/quickshell/wallpaper-switcher"))
+hl.bind(mainMod .. " + W",          hl.dsp.exec_cmd(riceControl .. "wallpaper"))
 hl.bind("CONTROL + SHIFT + Escape", hl.dsp.exec_cmd(launchPrefix .. TERMINAL .. " -e btop"))
 hl.bind(mainMod .. " + Z",          hl.dsp.exec_cmd('test "$(' .. qsRice .. 'openSettings appearance 2>/dev/null)" = true || ' .. qsRice .. "toggleDashboard Config 2>/dev/null"))
-hl.bind(mainMod .. " + X",          hl.dsp.exec_cmd(qsRice .. "toggleDashboard Home 2>/dev/null"))
+hl.bind(mainMod .. " + X",          hl.dsp.global("rice:control-center"))
 hl.bind(mainMod .. " + D",          hl.dsp.window.fullscreen({ mode = 1 }))
 hl.bind(mainMod .. " + Space",      hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"))
 hl.bind(mainMod .. " + period",     hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"))
@@ -169,13 +174,19 @@ hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("brightnessctl set 5%- && " .. 
 -- Screen Capture
 hl.bind(mainMod .. " + P",     hl.dsp.exec_cmd("hyprpicker -a -n"))
 hl.bind("Print",               hl.dsp.exec_cmd("~/.config/hypr/scripts/screenshot-region.sh"))
-hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("grim - | wl-copy 2>/dev/null"))
+hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("~/.config/hypr/scripts/screenshot-region.sh full"))
 
 -- Theming and Wallpaper
-hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd("quickshell -p ~/.config/quickshell/wallpaper-switcher"))
+hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd(riceControl .. "wallpaper"))
 
 -- Clipboard
-hl.bind(mainMod .. " + V", hl.dsp.exec_cmd("addr=$(hyprctl activewindow -j | jq -r .address); CLIPBOARD_FOCUS_ADDRESS=$addr qs ipc -c clipboard-history call clipboard close 2>/dev/null || CLIPBOARD_FOCUS_ADDRESS=$addr qs -c clipboard-history -n"))
+local clipboardFallback = hl.dsp.exec_cmd(
+    qsIpc .. "prop get rice clipboardShortcut >/dev/null 2>&1 || (" ..
+    "addr=$(hyprctl activewindow -j | jq -r .address); CLIPBOARD_FOCUS_ADDRESS=$addr qs ipc -c clipboard-history call clipboard close 2>/dev/null || CLIPBOARD_FOCUS_ADDRESS=$addr qs -c clipboard-history -n)")
+hl.bind(mainMod .. " + V", function()
+    hl.dispatch(hl.dsp.global("rice:clipboard"))
+    hl.dispatch(clipboardFallback)
+end)
 
 
 -- Notifications

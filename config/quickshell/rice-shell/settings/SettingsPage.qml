@@ -37,14 +37,15 @@ ColumnLayout {
     signal openWallpaper()
     signal requestRoute(string route)
 
-    spacing: compact ? 14 : 20
-    readonly property color card: Qt.tint(Tokens.surface, Qt.alpha(Tokens.surface_high, 0.53))
-    readonly property color rule: Qt.tint(card, Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.58))
-    readonly property color softAccent: Qt.tint(card, Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.16))
+    spacing: compact ? Tokens.spaceMd : Tokens.spaceXl
+    readonly property color card: Tokens.cardFill
+    readonly property color rule: Tokens.panelLine
+    readonly property color softAccent: Tokens.selectedFill
 
     function findItem(name: string): Item {
         function find(item) {
-            if (item.objectName === name && item.visible && item.enabled) return item;
+            if ((item.objectName === name || item.connectionDetailsKey === name)
+                    && item.visible && item.enabled) return item;
             for (const child of item.children) {
                 const match = find(child);
                 if (match) return match;
@@ -54,24 +55,26 @@ ColumnLayout {
         return sections.item ? find(sections.item) : null;
     }
 
+    function openConnectionDetails(key: string): void {
+        if (typeof sections.item?.openConnectionDetails === "function") sections.item.openConnectionDetails(key);
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
-        Layout.bottomMargin: 5
-        spacing: 5
+        spacing: Tokens.spaceXs
         Label {
             id: heading
             Layout.fillWidth: true
             text: root.page.label
-            font.pixelSize: 29
+            font.pixelSize: Tokens.textTitle + 6
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
             Accessible.role: Accessible.Heading
-            activeFocusOnTab: true
         }
         Label {
             Layout.fillWidth: true
             text: root.page.summary
-            font.pixelSize: 14
+            font.pixelSize: Tokens.textSection
             color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
             wrapMode: Text.Wrap
         }
@@ -221,7 +224,7 @@ ColumnLayout {
                     label: qsTr("Color mode")
                     description: !generator.loaded ? qsTr("Theme generator is unavailable.")
                         : matugen.error ? qsTr("Matugen is unavailable.")
-                        : !Tokens.isValid ? qsTr("Adaptive palette unavailable")
+                        : !Tokens.isValid ? qsTr("Theme state unavailable")
                         : Tokens.mode === "dark" ? qsTr("Current mode: Dark") : qsTr("Current mode: Light")
                     detail: ColumnLayout {
                         spacing: 8
@@ -285,12 +288,12 @@ ColumnLayout {
                             visible: root.draftMode.length > 0
                             implicitHeight: 30
                             radius: 6
-                            color: root.draftMode === "dark" ? "#20212b" : "#e8e9f2"
+                            color: Tokens.fixedColors(root.draftMode).surface ?? Tokens.surface
 
                             Label {
                                 anchors.centerIn: parent
                                 text: root.draftMode === "dark" ? qsTr("Dark preview") : qsTr("Light preview")
-                                color: root.draftMode === "dark" ? "#e8e9f2" : "#20212b"
+                                color: Tokens.fixedColors(root.draftMode).text_primary ?? Tokens.text_primary
                                 font.pixelSize: 12
                             }
                         }
@@ -342,16 +345,16 @@ ColumnLayout {
                     objectName: "palette"
                     grouped: true
                     showDivider: true
-                    label: qsTr("Adaptive palette")
-                    description: Tokens.isValid ? qsTr("Adaptive colors from the current wallpaper.")
-                        : qsTr("Using fallback colors until an adaptive palette is available.")
+                    label: qsTr("Wallpaper accent")
+                    description: Tokens.hasWallpaperAccent ? qsTr("Used on maximized windows and the launcher search outline.")
+                        : qsTr("Using the default focus color until a wallpaper accent is ready.")
                     detail: RowLayout {
                         Repeater {
                             model: [
                                 { color: Tokens.background, label: qsTr("Background") },
                                 { color: root.card, label: qsTr("Surface") },
                                 { color: Tokens.text_secondary, label: qsTr("Secondary text") },
-                                { color: Tokens.accent, label: qsTr("Accent") }
+                                { color: Tokens.accent_focus, label: qsTr("Wallpaper accent") }
                             ]
                             delegate: Rectangle {
                                 required property var modelData
@@ -598,6 +601,19 @@ ColumnLayout {
                 Accessible.role: Accessible.Heading
             }
             SettingRow {
+                objectName: "automatic-session-restore"
+                label: qsTr("Automatic Session Restore")
+                description: qsTr("Reopen apps and restore their workspaces when you sign in again.")
+                detail: SettingsToggle {
+                    Accessible.name: qsTr("Automatic Session Restore")
+                    enabled: !!root.preferences?.writable
+                    checked: root.preferences?.busy && root.preferences.draft?.automaticSessionRestore !== undefined
+                        ? root.preferences.draft.automaticSessionRestore
+                        : root.preferences?.values?.automaticSessionRestore === true
+                    onToggled: root.preferences?.propose("automaticSessionRestore", checked)
+                }
+            }
+            SettingRow {
                 objectName: "workspaces"
                 stacked: true
                 label: qsTr("Workspaces")
@@ -719,8 +735,8 @@ ColumnLayout {
                     Label { text: shellSection.modelData[1]; font.pixelSize: 16; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
                     ShellPresentationSettings {
                         objectName: shellSection.modelData[0]
-                        activeFocusOnTab: true
                         Layout.fillWidth: true
+                        compact: root.compact
                         section: shellSection.modelData[0]
                         presentation: root.shellPresentation
                     }
@@ -751,7 +767,6 @@ ColumnLayout {
         id: launcher
         LauncherSettings {
             objectName: "launcher"
-            activeFocusOnTab: true
             store: root.launcherState
         }
     }
@@ -847,6 +862,10 @@ ColumnLayout {
             spacing: 16
             readonly property bool showingHotspot: root.detailRoute === "hotspot"
 
+            function openConnectionDetails(key: string): void {
+                if (!showingHotspot && networkDrawer.item) networkDrawer.item.openConnectionDetails(key);
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 18
@@ -891,6 +910,7 @@ ColumnLayout {
                 Item { Layout.fillWidth: true }
             }
             Loader {
+                id: networkDrawer
                 Layout.fillWidth: true
                 objectName: "settings-network-manager"
                 sourceComponent: networkPage.showingHotspot ? hotspotSettings : wifiSettings
@@ -1193,7 +1213,7 @@ ColumnLayout {
             spacing: 12
             property string copyStatus: ""
             readonly property var actions: [
-                { id: "regenerate-theme", label: qsTr("Regenerate adaptive palette"),
+                { id: "regenerate-theme", label: qsTr("Refresh wallpaper accent"),
                     summary: qsTr("Rebuild colors from the current wallpaper and color mode.") },
                 { id: "reload-compositor", label: qsTr("Reload Hyprland"),
                     summary: qsTr("Re-read the current compositor configuration.") },
@@ -1207,7 +1227,7 @@ ColumnLayout {
                         : qsTr("Hyprland version unavailable"),
                     qsTr("Outputs: %1").arg(Hyprland.monitors.values.length),
                     Audio.ready ? qsTr("Audio connected") : qsTr("Audio unavailable"),
-                    Tokens.isValid ? qsTr("Adaptive palette valid") : qsTr("Adaptive palette unavailable"),
+                    Tokens.isValid ? qsTr("Theme state valid") : qsTr("Theme state unavailable"),
                     DesktopControls.brightnessAvailable ? qsTr("Backlight available") : qsTr("Backlight unconfirmed")
                 ];
                 clipboard.command = ["wl-copy", "--", details.join("\n")];
@@ -1331,7 +1351,7 @@ ColumnLayout {
                             : compositor.error || qsTr("Reading compositor version…")
                     }
                     Label { text: Audio.ready ? qsTr("Audio service connected") : qsTr("Audio service unavailable") }
-                    Label { text: Tokens.isValid ? qsTr("Adaptive palette valid") : qsTr("Adaptive palette unavailable") }
+                    Label { text: Tokens.isValid ? qsTr("Theme state valid") : qsTr("Theme state unavailable") }
                     Label { text: DesktopControls.brightnessAvailable ? qsTr("Backlight available") : qsTr("No confirmed backlight") }
                     RowLayout {
                         SettingsActionButton {
@@ -1453,7 +1473,6 @@ ColumnLayout {
         implicitHeight: grouped
             ? Math.max(root.compact ? 46 : 55, body.implicitHeight + (root.compact ? 10 : 14))
             : Math.max(root.compact ? 58 : 68, body.implicitHeight + (root.compact ? 20 : 28))
-        activeFocusOnTab: true
         Accessible.role: Accessible.Grouping
         Accessible.name: label
         Accessible.description: description
@@ -1461,7 +1480,7 @@ ColumnLayout {
         Rectangle {
             anchors.fill: parent
             color: row.grouped ? "transparent" : root.card
-            radius: 10
+            radius: Tokens.cardRadius
             visible: !row.grouped || row.rowFocused
             border.width: row.rowFocused ? 2 : 1
             border.color: row.rowFocused ? Registry.readable(Tokens.focus_ring, root.card, 3) : root.rule
@@ -1480,11 +1499,11 @@ ColumnLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            anchors.leftMargin: 18
-            anchors.rightMargin: 18
+            anchors.leftMargin: Tokens.spaceLg
+            anchors.rightMargin: Tokens.spaceLg
             columns: row.sideBySide ? 2 : 1
-            rowSpacing: root.compact ? 8 : 12
-            columnSpacing: 20
+            rowSpacing: root.compact ? Tokens.spaceSm : Tokens.spaceMd
+            columnSpacing: Tokens.spaceXl
             ColumnLayout {
                 visible: row.showHeading
                 Layout.fillWidth: true
@@ -1493,8 +1512,9 @@ ColumnLayout {
                 Label {
                     Layout.fillWidth: true
                     text: row.label
+                    textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    font.pixelSize: 14
+                    font.pixelSize: Tokens.textSection
                     font.weight: Font.DemiBold
                     color: Registry.readable(Tokens.text_primary, root.card, 4.5)
                 }
@@ -1502,14 +1522,16 @@ ColumnLayout {
                     Layout.fillWidth: true
                     visible: text.length > 0
                     text: row.description
+                    textFormat: Text.PlainText
                     wrapMode: Text.Wrap
-                    font.pixelSize: 13
+                    font.pixelSize: Tokens.textBody
                     color: Registry.readable(Tokens.text_secondary, root.card, 4.5)
                 }
             }
             Item {
                 visible: !!row.detail
                 Layout.fillWidth: !row.sideBySide
+                Layout.minimumWidth: 0
                 Layout.preferredWidth: row.sideBySide && row.detail
                     ? Math.min(body.width * 0.48, Math.max(100, row.detail.implicitWidth)) : -1
                 implicitHeight: row.detail ? row.detail.implicitHeight : 0

@@ -28,7 +28,7 @@ class QmlInputTests(unittest.TestCase):
         for linked_root in (True, False):
             with self.subTest(linked_root=linked_root), tempfile.TemporaryDirectory() as temp:
                 base = Path(temp)
-                library = base / 'Ảnh/Wallpaper'
+                library = base / 'Pictures/Wallpaper'
                 library.parent.mkdir()
                 external = base / 'external'
                 external.mkdir()
@@ -59,14 +59,19 @@ class QmlInputTests(unittest.TestCase):
         source = SOURCE.read_text()
         # Use the actual input handlers, card hit testing, geometry and delegates.
         content = source[source.index('    // Bấm ra ngoài'):source.index('    // Hoạt ảnh xuất hiện')] if '    // Bấm ra ngoài' in source else source[source.index('    // Khung chứa nội dung'):source.index('    // Hoạt ảnh xuất hiện')]
+        button = source[source.index('    component PickerButton:'):source.index('    // Khung chứa nội dung')]
         props = source[source.index('    readonly property real rowWidth:'):source.index('    function transition(')]
         rebuild = re.search(r'    Timer \{\n        id: rebuildTimer.*?\n    \}', source, re.S).group()
         qml = '''import QtQuick
 import QtQuick.Window
 import QtQuick.Effects
 import QtQuick.Shapes
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import "theme" as Theme
 Window { id: root; width: 800; height: 600; visible: true
 property bool closing: false
+property bool reduceMotion: false
 property int closed: 0
 property int applied: 0
 property int selected: carousel.currentIndex
@@ -76,6 +81,7 @@ property var previewSwatches: []
 property var applyState: ({phase: "idle"})
 property int modelUpdates: 0
 property int rebuildInterval: rebuildTimer.interval
+property int carouselMoveDuration: carousel.highlightMoveDuration
 function closeShell() {closed++;}
 function applyCurrent() {applied++;}
 function syncSelection() {}
@@ -87,7 +93,7 @@ function coldModel() {displayModel.clear(); rebuildTimer.restart();}
 function refreshModel() {rebuildTimer.restart(); rebuildTimer.restart(); rebuildTimer.restart();}
 QtObject {id: enterAnimation; function start() {contentContainer.opacity=1; contentContainer.scale=1;}}
 ListModel {id: displayModel; Component.onCompleted: {for(var i=0;i<8;i++) append({thumbKey:String(i),thumbUrl:"",fileUrl:""});}}
-''' + props + rebuild + content + '\n}'
+''' + props + rebuild + button + content + '\n}'
         cpp = r'''
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
@@ -113,6 +119,8 @@ int main(int argc,char **argv) {
   for(int x=420;x<=600;x+=20)QTest::mouseMove(w,QPoint(x,300),20);
   QTest::mouseRelease(w,Qt::LeftButton,Qt::NoModifier,QPoint(600,300));QTest::qWait(200);save();
   reset();QTest::keyClick(w,Qt::Key_Escape);save();
+  w->setProperty("reduceMotion", true);
+  if (w->property("carouselMoveDuration").toInt() != 0) { app.exit(9); return; }
   QMetaObject::invokeMethod(w,"coldModel");
   const int initialInterval=w->property("rebuildInterval").toInt();QTest::qWait(200);
   const int initialBuilds=w->property("modelUpdates").toInt();
@@ -126,6 +134,8 @@ int main(int argc,char **argv) {
 }'''
         with tempfile.TemporaryDirectory(prefix='qml-input-test-') as temp:
             base = Path(temp)
+            from qml_fixture import offline_material
+            offline_material(base)
             (base / 'main.qml').write_text(qml)
             (base / 'main.cpp').write_text(cpp)
             built = subprocess.run(['c++', '-fPIC', str(base / 'main.cpp'), '-o', str(base / 'check')] + flags.stdout.split(), capture_output=True, text=True, timeout=30)

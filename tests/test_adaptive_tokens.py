@@ -13,6 +13,7 @@ from config.rice.theme.derive_tokens import (
     choose_surface_alpha,
     composite_rgb,
     contrast_ratio,
+    derive_neutral_tokens,
     derive_tokens,
     hex_to_srgb,
     relative_luminance,
@@ -297,6 +298,16 @@ class AdaptiveTokensTests(unittest.TestCase):
         self.assertEqual(json.loads(json.dumps(first, allow_nan=False)), first)
         self.assertEqual((palette, samples), before)
         self.assertEqual(first, tokens(palette, samples=samples))
+
+
+class GlassContrastTests(unittest.TestCase):
+    def test_glass_text_and_status_colors_hold_over_black_and_white(self):
+        for mode in ("dark", "light"):
+            with self.subTest(mode=mode):
+                result = derive_neutral_tokens(PALETTE, WALLPAPER_SHA, PALETTE_SHA, mode)
+                self.assertTrue(result["contrast"]["satisfied"], result["contrast"]["unsatisfied_roles"])
+                for material in ("bar", "panel", "notification"):
+                    self.assertLessEqual(result["materials"][material]["opacity"], 0.94)
 
 
 if __name__ == "__main__":

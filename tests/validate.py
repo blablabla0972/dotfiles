@@ -78,7 +78,7 @@ def _qmllint_options(tool):
     return [f"--{name}=disable" for name in categories if name != "syntax"]
 
 
-def validate(paths):
+def validate(paths, template_inputs=()):
     failures = []
     luac = shutil.which("luac")
     qmllint = shutil.which("qmllint")
@@ -87,6 +87,9 @@ def validate(paths):
     qml_options = _qmllint_options(qmllint) if qmllint else []
     for value in paths:
         path = Path(value)
+        if path in template_inputs:
+            # Matugen templates are validated after rendering by check_palette_matrix.py.
+            continue
         if path.is_symlink() or not path.is_file():
             continue
         try:
@@ -132,7 +135,22 @@ def main(root=None):
         print("SKIP QML syntax check: qmllint unavailable", file=sys.stderr)
     if not shutil.which("luac"):
         print("SKIP Lua syntax check: luac unavailable", file=sys.stderr)
-    failures = validate(tracked_paths(root))
+    config = root / "config/matugen/config.toml"
+    template_inputs = set()
+    if config.is_file():
+        try:
+            templates = tomllib.loads(config.read_text())["templates"]
+            for template in templates.values():
+                name = template["input_path"].removeprefix("~/.config/")
+                path = root / "config" / name
+                if path.is_relative_to(root / "config/matugen/templates"):
+                    template_inputs.add(path)
+            if template_inputs:
+                print("Matugen template inputs require rendered validation: python3 tests/check_palette_matrix.py --no-desktop")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"{config}: {error}", file=sys.stderr)
+            return 1
+    failures = validate(tracked_paths(root), template_inputs)
     for failure in failures:
         print(failure, file=sys.stderr)
     return int(bool(failures))

@@ -22,6 +22,9 @@ PanelWindow {
     WlrLayershell.namespace: "rice-window-switcher"
     WlrLayershell.keyboardFocus: visible ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
+    property bool reducedMotion: false
+    property real reveal: 1
+    property int openingNumber: 0
     property string origin: ""
     property string originWorkspace: ""
     property string selectedAddress: ""
@@ -30,12 +33,17 @@ PanelWindow {
     readonly property int selectedIndex: windows.findIndex(window => window.address === selectedAddress)
 
     function open(direction: int): void {
+        if (visible) {
+            step(direction);
+            return;
+        }
+        openingNumber++;
         originWorkspace = Hyprland.focusedWorkspace?.name ?? "";
         origin = Hyprland.activeToplevel?.address ?? "";
         visible = true;
         selectedAddress = State.stepAddress(windows, origin, direction);
-        backdrop.forceActiveFocus();
-        entrance.restart();
+        backdrop.forceActiveFocus(Qt.ShortcutFocusReason);
+        if (!reducedMotion) entrance.start();
     }
 
     function step(direction: int): void {
@@ -45,16 +53,39 @@ PanelWindow {
     function dismiss(): void {
         if (!visible) return;
         visible = false;
+        entrance.stop();
+        reveal = 1;
         origin = "";
         originWorkspace = "";
         selectedAddress = "";
     }
 
     function accept(address: string): void {
+        if (!visible) return;
         const commands = State.activationCommands(windows, address, Hyprland.usingLua);
+        const opening = openingNumber;
         dismiss();
-        // Unmap the keyboard-exclusive layer before asking Hyprland to focus a client.
-        if (commands.length) Qt.callLater(() => commands.forEach(command => Hyprland.dispatch(command)));
+        // Release exclusive keyboard focus before activating the selected client.
+        if (commands.length) Qt.callLater(() => {
+            if (root && root.openingNumber === opening)
+                commands.forEach(command => Hyprland.dispatch(command));
+        });
+    }
+
+    onReducedMotionChanged: {
+        if (!reducedMotion) return;
+        entrance.stop();
+        reveal = 1;
+    }
+
+    NumberAnimation {
+        id: entrance
+        target: root
+        property: "reveal"
+        from: 0
+        to: 1
+        duration: Tokens.surfaceMotion
+        easing.type: Easing.OutCubic
     }
 
     onWindowsChanged: {
@@ -66,7 +97,7 @@ PanelWindow {
         id: backdrop
         anchors.fill: parent
         focus: true
-        color: Qt.rgba(Tokens.background.r, Tokens.background.g, Tokens.background.b, 0.42)
+        color: Qt.alpha(Tokens.scrim, 0.46 * root.reveal)
 
         Keys.onPressed: event => {
             switch (event.key) {
@@ -91,6 +122,7 @@ PanelWindow {
                 break;
             case Qt.Key_Return:
             case Qt.Key_Enter:
+            case Qt.Key_Space:
                 root.accept(root.selectedAddress);
                 break;
             default:
@@ -105,54 +137,68 @@ PanelWindow {
             }
         }
 
-        Rectangle {
+        GlassSurface {
             id: panel
             anchors.centerIn: parent
-            width: Math.min(backdrop.width - 32, grid.columns * 420 + 36)
-            height: Math.min(body.implicitHeight + 36, backdrop.height - 32)
-            radius: 22
-            color: Tokens.surface
-            border.color: Tokens.outline
-
-            ParallelAnimation {
-                id: entrance
-                NumberAnimation { target: panel; property: "opacity"; from: 0; to: 1; duration: 120 }
-                NumberAnimation {
-                    target: panel; property: "scale"; from: 0.97; to: 1; duration: 160
-                    easing.type: Easing.OutCubic
-                }
-            }
+            width: Math.max(1, Math.min(backdrop.width - 2 * Tokens.spaceXl, grid.columns * 332 + 2 * Tokens.spaceLg))
+            height: Math.max(1, Math.min(body.implicitHeight + 2 * Tokens.spaceLg, backdrop.height - 2 * Tokens.spaceLg))
+            radius: Tokens.panelRadius
+            opacity: root.reveal
+            scale: 0.98 + 0.02 * root.reveal
 
             ColumnLayout {
                 id: body
                 anchors.fill: parent
-                anchors.margins: 18
-                spacing: 10
+                anchors.margins: Tokens.spaceLg
+                spacing: Tokens.spaceMd
 
-                Text {
-                    visible: !root.windows.length
+                RowLayout {
                     Layout.fillWidth: true
-                    text: "No open windows"
-                    color: Tokens.text_secondary
-                    font.pixelSize: 14
+                    Layout.leftMargin: Tokens.spaceXs
+                    Layout.rightMargin: Tokens.spaceXs
+                    spacing: Tokens.spaceMd
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.windows.length ? qsTr("Switch windows") : qsTr("No open windows")
+                        elide: Text.ElideRight
+                        color: Tokens.text_primary
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textTitle
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+
+                    Text {
+                        visible: panel.width > 240
+                        text: root.windows.length && panel.width > 540
+                            ? qsTr("Tab to move · Enter to switch") : qsTr("Esc to close")
+                        color: Tokens.text_secondary
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSmall
+                    }
                 }
 
                 GridView {
                     id: grid
-                    readonly property int columns: Math.min(3, Math.max(1, root.windows.length),
-                        Math.max(1, Math.floor((backdrop.width - 68) / 310)))
+                    readonly property int columns: Math.max(1, Math.min(3, root.windows.length,
+                        Math.floor((backdrop.width - 2 * Tokens.spaceXl - 2 * Tokens.spaceLg) / 250)))
+                    readonly property int rowCount: Math.ceil(count / columns)
+                    readonly property int visibleRows: Math.max(1, Math.min(rowCount, backdrop.height >= 800 ? 3 : 2))
                     visible: root.windows.length > 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.preferredHeight: Math.min(3, Math.ceil(count / columns)) * cellHeight
-                    cellWidth: Math.floor(width / columns)
-                    cellHeight: Math.round(cellWidth * 9 / 16) + 45
+                    Layout.preferredHeight: visibleRows * cellHeight
+                    cellWidth: Math.max(1, Math.floor(width / columns))
+                    cellHeight: Math.max(72, Math.min(Math.round(cellWidth * 9 / 16) + Tokens.rowHeight,
+                        Math.floor((backdrop.height - 116) / visibleRows)))
                     model: root.windows
                     currentIndex: root.selectedIndex
                     clip: true
+                    cacheBuffer: 0
                     keyNavigationEnabled: false
                     boundsBehavior: Flickable.StopAtBounds
-                    Accessible.name: "Open windows"
+                    Accessible.name: qsTr("Open windows")
                     ScrollBar.vertical: ScrollBar {}
 
                     delegate: Rectangle {
@@ -164,55 +210,60 @@ PanelWindow {
                         readonly property Toplevel toplevel: modelData.wayland
                         readonly property string appId: toplevel?.appId || modelData.lastIpcObject.class || ""
                         readonly property var app: appId ? DesktopEntries.heuristicLookup(appId) : null
-                        readonly property string title: modelData.title || app?.name || appId || "Untitled window"
+                        readonly property string title: modelData.title || app?.name || appId || qsTr("Untitled window")
                         readonly property string workspace: modelData.workspace?.name || ""
 
-                        width: grid.cellWidth - 8
-                        height: grid.cellHeight - 8
-                        radius: 12
-                        color: selected ? Qt.tint(Tokens.surface_high, Qt.alpha(Tokens.accent, 0.16))
-                            : rowHover.hovered ? Tokens.surface_high : Tokens.surface
-                        border.color: selected ? Tokens.accent : Tokens.outline
-                        Behavior on color { ColorAnimation { duration: 100 } }
+                        width: Math.max(1, grid.cellWidth - Tokens.spaceSm)
+                        height: grid.cellHeight - Tokens.spaceSm
+                        radius: Tokens.cardRadius
+                        color: rowTap.pressed ? Tokens.pressedFill : selected ? Tokens.selectedFill
+                            : rowHover.hovered ? Tokens.hoverFill : Tokens.cardFill
+                        border.width: selected ? 2 : 1
+                        border.color: selected ? Tokens.focus_ring : Tokens.panelLine
+                        Behavior on color {
+                            enabled: !root.reducedMotion
+                            ColorAnimation { duration: Tokens.fastMotion }
+                        }
 
                         Accessible.role: Accessible.ListItem
-                        Accessible.name: title + ", workspace " + workspace + (wasActive ? ", active window" : "")
+                        Accessible.name: workspace ? qsTr("%1, workspace %2").arg(title).arg(workspace) : title
+                        Accessible.description: wasActive ? qsTr("Active window") : ""
                         Accessible.selected: selected
+                        Accessible.onPressAction: row.activate()
+
+                        function activate(): void {
+                            root.accept(modelData.address);
+                        }
 
                         HoverHandler { id: rowHover }
-                        TapHandler { onTapped: root.accept(row.modelData.address) }
+                        TapHandler { id: rowTap; onTapped: row.activate() }
 
                         ColumnLayout {
                             anchors.fill: parent
-                            anchors.margins: 7
-                            spacing: 5
+                            anchors.margins: Tokens.spaceSm
+                            spacing: Tokens.spaceXs
 
                             Rectangle {
                                 id: previewFrame
                                 Layout.fillWidth: true
                                 Layout.fillHeight: true
                                 color: Tokens.background
-                                radius: 6
+                                radius: Tokens.controlRadius
 
                                 ScreencopyView {
                                     id: preview
                                     anchors.centerIn: parent
-                                    constraintSize: Qt.size(previewFrame.width - 8, previewFrame.height - 8)
+                                    constraintSize: Qt.size(Math.max(1, previewFrame.width - Tokens.spaceSm),
+                                        Math.max(1, previewFrame.height - Tokens.spaceSm))
                                     captureSource: root.visible ? row.toplevel : null
                                     paintCursor: false
                                     visible: hasContent
-                                    // shortcut: one frame per tile, add live updates if requested.
-                                    onCaptureSourceChanged: {
-                                        if (captureSource) Qt.callLater(() => {
-                                            if (preview.captureSource) preview.captureFrame();
-                                        });
-                                    }
                                 }
 
                                 Image {
                                     anchors.centerIn: parent
-                                    width: 44
-                                    height: 44
+                                    width: Math.min(40, previewFrame.width, previewFrame.height)
+                                    height: width
                                     visible: !preview.hasContent
                                     source: appIcon.source
                                     fillMode: Image.PreserveAspectFit
@@ -240,16 +291,19 @@ PanelWindow {
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: Tokens.text_primary
-                                    font.pixelSize: 13
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textBody
                                     font.weight: Font.Medium
                                 }
                                 Text {
-                                    Layout.maximumWidth: 50
-                                    text: row.workspace ? "WS " + row.workspace : ""
+                                    visible: row.workspace.length > 0
+                                    Layout.maximumWidth: Math.min(110, row.width / 3)
+                                    text: qsTr("Workspace %1").arg(row.workspace)
                                     textFormat: Text.PlainText
                                     elide: Text.ElideRight
                                     color: row.wasActive ? Tokens.accent : Tokens.text_secondary
-                                    font.pixelSize: 12
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textSmall
                                 }
                             }
 

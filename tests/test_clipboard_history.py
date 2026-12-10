@@ -70,6 +70,31 @@ class ClipboardHistoryTests(unittest.TestCase):
                 self.assertEqual((self.home / "copied").read_bytes(), payload)
                 self.assertEqual(json.loads((self.home / "copy-args").read_text()), ["--type", "text/plain;charset=utf-8"])
 
+    def test_paste_checks_focus_and_uses_the_target_apps_shortcut(self):
+        for name, body in {
+            "hyprctl": 'test "$*" = "activewindow -j" && cat "$HOME/active-window"',
+            "wtype": 'printf "%s\\n" "$@" > "$HOME/paste-args"',
+        }.items():
+            script = self.home / "bin" / name
+            script.write_text("#!/bin/sh\n" + body + "\n")
+            script.chmod(0o755)
+
+        active = self.home / "active-window"
+        args = self.home / "paste-args"
+        active.write_text(json.dumps({"address": "0x20", "initialClass": "editor"}))
+        result = subprocess.run([sys.executable, str(BACKEND), "paste", "0x10"], env=self.env,
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("error", json.loads(result.stdout))
+        self.assertFalse(args.exists())
+        for app, expected in (
+                ("editor", ["-M", "ctrl", "-k", "v", "-m", "ctrl"]),
+                ("kitty", ["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"])):
+            with self.subTest(app=app):
+                active.write_text(json.dumps({"address": "0x10", "initialClass": app}))
+                self.assertEqual(self.backend("paste", "0x10"), {"ok": True})
+                self.assertEqual(args.read_text().splitlines(), expected)
+
     def test_delete_preserves_other_entries(self):
         keep = self.store(b"keep this")
         remove = self.store(b"delete this")

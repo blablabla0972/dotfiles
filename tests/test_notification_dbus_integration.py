@@ -25,7 +25,7 @@ REQUIRED_TOOLS = ("dbus-run-session", "quickshell", "gdbus")
 
 
 def _make_config(directory):
-    for folder in ("overlays", "services", "theme", "runtime", "config", "cache"):
+    for folder in ("overlays", "services", "theme", "runtime", "config", "cache", "launcher"):
         (directory / folder).mkdir()
     (directory / "runtime").chmod(0o700)
 
@@ -47,7 +47,7 @@ def _make_config(directory):
     )
     record_call = '''DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-            notif.lastGeneration, root.actionMetadata(notif));'''
+            notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);'''
     if source.count(record_call) != 1:
         raise AssertionError("Notification history call changed; update D-Bus probe")
     source = source.replace(
@@ -58,6 +58,8 @@ def _make_config(directory):
     (directory / "overlays/Notifications.qml").write_text(source)
     (directory / "services/qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
     shutil.copyfile(DESKTOP_CONTROLS, directory / "services/DesktopControls.qml")
+    shutil.copyfile(DESKTOP_CONTROLS.with_name("DesktopControlTiming.js"), directory / "services/DesktopControlTiming.js")
+    shutil.copyfile(SOURCE.parent.parent / "launcher/LaunchCommand.js", directory / "launcher/LaunchCommand.js")
     (directory / "theme/Stub.qml").write_text("import QtQuick\nQtObject {}\n")
     shell_source = SHELL_SOURCE.read_text()
     ipc_start = shell_source.index("        function islandNotification(")
@@ -96,6 +98,8 @@ ShellRoot {
     function instanceOnScreen(instances: var, requestedScreen: var): var { return instances.length ? instances[0] : null; }
     Item {
         id: mockIsland
+        function hasNotification(notificationId): bool { return false; }
+        function retireNotification(notificationId): void {}
         function triggerNotification(summary: string, body: string, app: string, icon: string,
                                      notificationId: int, actions): void {
             console.log("DBUS_PROBE_FORWARD", summary);

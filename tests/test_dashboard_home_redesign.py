@@ -64,8 +64,9 @@ class DashboardHomeRedesignTests(unittest.TestCase):
         self.assertContains(self.player, "Media.activePlayer.canSeek")
         self.assertContains(self.player, "Media.length")
         self.assertContains(self.player, "asynchronous: true")
-        self.assertContains(self.player, "Math.min(840")
-        self.assertContains(self.player, "Math.min(660")
+        self.assertContains(self.player, "Math.min(132, Math.floor(root.width * 0.31))")
+        self.assertContains(self.player, "Math.min(3, Math.max(1, Screen.devicePixelRatio || 1))")
+        self.assertContains(self.player, "sourceSize: Qt.size(root.artworkPixels, root.artworkPixels)")
 
 
 if __name__ == "__main__":

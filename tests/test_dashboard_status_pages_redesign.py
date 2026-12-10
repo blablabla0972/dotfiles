@@ -23,18 +23,32 @@ class DashboardStatusPagesRedesignTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix="status-pages-") as tmp:
             temp = Path(tmp)
+            from qml_fixture import status_dependencies, isolated_qs_env
+            status_dependencies(temp)
+            system = temp / "dashboard/System.qml"
+            system.write_text(system.read_text().replace("id: root", "id: root\n    readonly property int probeColumns: metricsGrid.columns", 1))
+            center = temp / "dashboard/NotificationCenter.qml"
+            center.write_text(center.read_text().replace("id: root", "id: root\n    readonly property Item probeEmpty: emptyState.children[0]", 1))
+            (temp / "dashboard/telemetry.py").write_text(
+                "import json, sys, time\n"
+                "if '--processes' in sys.argv: print('[]', flush=True)\n"
+                "else:\n"
+                "    for cpu in (None, 37, None): print(json.dumps({'cpu_pct': cpu}), flush=True); time.sleep(.03)\n"
+                "    time.sleep(10)\n"
+            )
             config = temp / "config"
             config.mkdir()
             harness = temp / "status-pages.qml"
             harness.write_text(
                 f'''import QtQuick
 import QtQuick.Window
-import "{DASHBOARD.as_uri()}" as Pages
-import "{SERVICES.as_uri()}" as Services
+import Quickshell
+import "./dashboard" as Pages
+import "./services" as Services
 
 Window {{
     id: host
-    visible: false
+    visible: true
     width: 724
     height: 370
 
@@ -43,8 +57,6 @@ Window {{
         width: host.width
         height: host.height
         visible: false
-        sample: ({{ cpu_pct: null }})
-        cpuHistory: [null, 37, null]
     }}
 
     Pages.NotificationCenter {{
@@ -54,12 +66,14 @@ Window {{
         visible: false
     }}
 
-    Component.onCompleted: Qt.callLater(function() {{
-        systemPage.cpuHistory = [null, 37, null];
+    Component.onCompleted: Services.SystemTelemetry.start()
+    Timer {{
+        interval: 50; running: true; repeat: true
+        onTriggered: {{
+        if (Services.SystemTelemetry.history.length < 3) return;
+        stop();
         const startsEmpty = !alertsPage.hasNotifications;
-        const body = alertsPage.children[0].children[1];
-        const emptyState = body.children[1];
-        const emptyContent = emptyState.children[0];
+        const emptyContent = alertsPage.probeEmpty;
         const emptyCenter = emptyContent.mapToItem(
             alertsPage, emptyContent.width / 2, emptyContent.height / 2);
         const emptyCentered = Math.abs(emptyCenter.x - alertsPage.width / 2) < 1;
@@ -69,9 +83,10 @@ Window {{
             appIcon: "",
             time: "12:34",
             summary: "Fixture summary",
-            body: "Fixture body"
+            body: "Fixture body",
+            actions: [], desktopEntry: ""
         }}];
-        Services.DesktopControls.doNotDisturb = true;
+        Services.DesktopControls.setDndEnabled(true);
         Qt.callLater(function() {{
             const populated = alertsPage.hasNotifications
                 && alertsPage.notificationCount === 1
@@ -80,10 +95,10 @@ Window {{
             Qt.callLater(function() {{
                 console.log("{RESULT_PREFIX}" + JSON.stringify({{
                     pageWidth: systemPage.width,
-                    columns: systemPage.layoutColumns,
+                    columns: systemPage.probeColumns,
                     cpuUnavailable: systemPage.cpuPct === null,
-                    partialNullAccepted: systemPage.validSnapshot({{ cpu_pct: null }}),
-                    historySamples: systemPage.cpuHistory.length,
+                    partialNullAccepted: Services.SystemTelemetry.validSnapshot({{ cpu_pct: null }}),
+                    historySamples: systemPage.history.length,
                     startsEmpty: startsEmpty,
                     emptyCentered: emptyCentered,
                     populated: populated,
@@ -93,21 +108,13 @@ Window {{
                 Qt.quit();
             }});
         }});
-    }});
+        }}
+    }}
 }}
 ''',
                 encoding="utf-8",
             )
-            env = os.environ.copy()
-            env.update(
-                {
-                    "QT_QPA_PLATFORM": "offscreen",
-                    "XDG_CONFIG_HOME": str(config),
-                    "XDG_CACHE_HOME": str(temp / "cache"),
-                    "XDG_DATA_HOME": str(temp / "data"),
-                    "XDG_STATE_HOME": str(temp / "state"),
-                }
-            )
+            env = isolated_qs_env(temp)
             result = subprocess.run(
                 [quickshell, "--path", str(harness), "--no-duplicate"],
                 env=env,
@@ -125,7 +132,7 @@ Window {{
                     for line in output.splitlines() if RESULT_PREFIX in line]
         self.assertTrue(payloads, output[-4000:])
         state = json.loads(payloads[-1])
-        self.assertEqual(state["columns"], 2, state)
+        self.assertEqual(state["columns"], 3, state)
         self.assertTrue(state["cpuUnavailable"])
         self.assertTrue(state["partialNullAccepted"])
         self.assertEqual(state["historySamples"], 3)

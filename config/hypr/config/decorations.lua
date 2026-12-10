@@ -9,6 +9,7 @@ hl.config({
         extend_border_grab_area = 10,
         resize_on_border = true,
     },
+    render = { use_shader_blur_blend = true, new_render_scheduling = true },
     decoration = {
         dim_special = 0.3,
         rounding = 16,
@@ -16,11 +17,17 @@ hl.config({
         inactive_opacity = 1,
         fullscreen_opacity = 1,
         blur = {
-            size = 6,
-            passes = 1,
+            enabled = true,
+            size = 5,
+            passes = 3,
             new_optimizations = true,
+            ignore_opacity = true,
             xray = false,
-            vibrancy = 0.10,
+            noise = 0.012,
+            contrast = 1.096,
+            brightness = 1.0,
+            vibrancy = 0.2,
+            vibrancy_darkness = 0.2,
             special = false,
         },
         shadow = {

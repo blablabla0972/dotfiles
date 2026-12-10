@@ -43,6 +43,9 @@ def _write_harness(directory):
         property bool doNotDisturb: false
         property var notificationHistory: []
         signal notificationActionRequested(int notificationId, string actionId)
+        signal notificationActivationRequested(int notificationId)
+        signal notificationDismissRequested(int notificationId)
+        function deactivateNotification(id) {}
         function recordNotification(id, summary, body, appName, appIcon, lastGeneration, actions) {
             notificationHistory = [{ id: id, summary: summary, body: body, appName: appName }].concat(notificationHistory);
         }
@@ -51,6 +54,8 @@ def _write_harness(directory):
     signal notificationReceived(""",
         1,
     )
+    source = source.replace('import "../launcher/LaunchCommand.js"', 'import "./LaunchCommand.js"')
+    shutil.copyfile(SOURCE.parent.parent / "launcher/LaunchCommand.js", directory / "LaunchCommand.js")
     (directory / "Instrumented.qml").write_text(source)
     (directory / "MockState.js").write_text(".pragma library\nvar lastNotification = null;\n")
     (directory / "MockNotificationServer.qml").write_text(
@@ -89,6 +94,8 @@ QtObject {
     property string body: "Body"
     property string appName: "App"
     property string appIcon: "icon"
+    property string desktopEntry: ""
+    property var actions: []
     property int expireCalls: 0
     function expire() { expireCalls++; tracked = false; closed(); }
     function close() { tracked = false; closed(); }

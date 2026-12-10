@@ -23,6 +23,7 @@ namespace Cod29 {
  *     RESET
  * - Upstream (Quickshell -> Plugin):
  *     STRIP_READY
+ *     STRIP_MOTION <output> <reduceMotion:0|1>
  *     REGISTER_BOUNDS <json>
  *     CARD_HOVER <wsId>
  *     CARD_LEAVE [wsId]
@@ -47,6 +48,7 @@ public:
     void broadcastHideStrip() noexcept;
     void broadcastTargetChanged(int targetWorkspaceId) noexcept;
     void broadcastReset() noexcept;
+    bool stripMotionReduced(const std::string& output) const noexcept;
 
     // Upstream message callbacks
     void setHoverCallback(HoverCallback cb) noexcept { m_onHover = std::move(cb); }
@@ -74,6 +76,7 @@ private:
     mutable std::mutex m_clientsMutex;
     std::vector<int> m_clientFds;
     std::string m_stripMessage = "HIDE_STRIP\n";
+    std::map<int, std::string> m_reducedMotionOutputs;
     std::map<int, std::vector<WorkspaceCard>> m_clientCards;
 
     HoverCallback m_onHover;

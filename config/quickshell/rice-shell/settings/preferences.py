@@ -16,7 +16,7 @@ from urllib.parse import unquote, urlsplit
 LIMIT = 65536
 FILE = "preferences.json"
 BACKUP = "last-good.json"
-DEFAULTS = {"reduceMotion": False, "compactRows": False}
+DEFAULTS = {"reduceMotion": False, "compactRows": False, "automaticSessionRestore": False}
 
 
 class Invalid(ValueError):

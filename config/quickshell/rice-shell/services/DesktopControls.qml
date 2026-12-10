@@ -2,13 +2,47 @@ pragma Singleton
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtCore
 import Quickshell
 import Quickshell.Io
+import "DesktopControlTiming.js" as Timing
 
 QtObject {
     id: root
 
-    property bool doNotDisturb: false
+    readonly property bool doNotDisturb: dndEnabled
+    property bool dndEnabled: false
+    property double dndUntil: 0
+
+    function setDndEnabled(enabled: bool): void {
+        dndTimer.stop();
+        dndUntil = 0;
+        dndEnabled = enabled;
+    }
+
+    function enableTimedDnd(minutes: int): void {
+        if (minutes < 1 || minutes > 240) return;
+        dndUntil = Date.now() + minutes * 60000;
+        dndEnabled = true;
+        dndTimer.interval = minutes * 60000;
+        dndTimer.restart();
+    }
+
+    function expireTimedDnd(): void {
+        if (!dndUntil) return;
+        const remaining = dndUntil - Date.now();
+        if (remaining <= 0) setDndEnabled(false);
+        else if (!dndTimer.running) {
+            dndTimer.interval = Math.min(remaining, 240 * 60000);
+            dndTimer.start();
+        }
+    }
+
+    property Timer dndExpiry: Timer {
+        id: dndTimer
+        onTriggered: root.expireTimedDnd()
+    }
+
     readonly property bool nightLightActive: nightLight.running
     readonly property bool caffeineActive: caffeine.running
     property string lastSummary: "No recent notifications"
@@ -24,12 +58,13 @@ QtObject {
     signal errorOccurred(string message)
     signal brightnessRefreshed(real level, bool showOsd)
     signal notificationActionRequested(int notificationId, string actionId)
+    signal notificationActivationRequested(int notificationId)
     signal notificationDismissRequested(int notificationId)
     readonly property bool brightnessPending: brightnessWriter.running
         || brightnessWriteTimer.running || pendingBrightnessPercent >= 0
 
     function recordNotification(notificationId: int, summary: string, body: string,
-                                appName: string, appIcon: string, lastGeneration: bool, actions): void {
+                                appName: string, appIcon: string, lastGeneration: bool, actions, desktopEntry): void {
         var existingIndex = -1;
         for (var i = 0; i < notificationHistory.length; i++) {
             if (notificationHistory[i].id === notificationId) {
@@ -42,6 +77,7 @@ QtObject {
         var entry = {
             id: notificationId,
             summary: summary, body: body, appName: appName, appIcon: appIcon,
+            desktopEntry: desktopEntry || "",
             actions: Array.isArray(actions) ? actions : [],
             time: Qt.formatTime(new Date(), "hh:mm")
         };
@@ -167,24 +203,108 @@ QtObject {
         }
     }
 
-    property bool nightLightRequested: false
-    property bool caffeineRequested: false
+    readonly property int nightLightKelvin: nightSettings.kelvin
+    readonly property bool nightScheduleEnabled: nightSettings.scheduled
+    readonly property string nightStartText: Timing.formatTime(nightSettings.start)
+    readonly property string nightEndText: Timing.formatTime(nightSettings.end)
+    property bool manualNightLight: false
+    property bool scheduledNightLight: false
+    property double nightOverrideUntil: 0
+    readonly property bool nightLightRequested: nightScheduleEnabled && nightOverrideUntil === 0
+        ? scheduledNightLight : manualNightLight
     property string nightLightError: ""
+    property bool stoppingNightLight: false
+    property bool caffeineRequested: false
     property string caffeineError: ""
-    onNightLightRequestedChanged: if (nightLightRequested) nightLightError = ""
     onCaffeineRequestedChanged: if (caffeineRequested) caffeineError = ""
 
-    function toggleNightLight(): void { nightLightRequested = !nightLightRequested; }
+    property Settings nightLightSettings: Settings {
+        id: nightSettings
+        location: "file://" + Quickshell.stateDir + "/desktop-controls.ini"
+        category: "NightLight"
+        property int kelvin: 4000
+        property bool scheduled: false
+        property int start: 1320
+        property int end: 420
+    }
+
+    property SystemClock controlsClock: SystemClock {
+        precision: SystemClock.Minutes
+        onDateChanged: {
+            root.refreshNightSchedule(date);
+            root.expireTimedDnd();
+        }
+    }
+
+    Component.onCompleted: refreshNightSchedule(new Date())
+
+    function refreshNightSchedule(now: date): void {
+        const next = Timing.scheduled(now, nightSettings.start, nightSettings.end);
+        const expired = nightOverrideUntil > 0 && now.getTime() >= nightOverrideUntil;
+        if (next !== scheduledNightLight || expired) nightLightError = "";
+        scheduledNightLight = next;
+        if (expired) nightOverrideUntil = 0;
+        syncNightLight();
+    }
+
+    function setNightLight(enabled: bool): void {
+        nightLightError = "";
+        manualNightLight = enabled;
+        if (nightScheduleEnabled) {
+            nightOverrideUntil = Timing.nextBoundary(new Date(), nightSettings.start, nightSettings.end);
+        }
+        syncNightLight();
+    }
+
+    function toggleNightLight(): void { setNightLight(!nightLightRequested || nightLightError !== ""); }
+
+    function setNightLightKelvin(kelvin: int): void {
+        if (kelvin < 3000 || kelvin > 6500 || kelvin === nightSettings.kelvin) return;
+        nightSettings.kelvin = kelvin;
+        nightLightError = "";
+        if (nightLight.running) {
+            stoppingNightLight = true;
+            nightLight.running = false;
+        } else syncNightLight();
+    }
+
+    function setNightSchedule(enabled: bool, startText: string, endText: string): bool {
+        const start = Timing.parseTime(startText);
+        const end = Timing.parseTime(endText);
+        if (start < 0 || end < 0 || start === end) return false;
+        if (!enabled) manualNightLight = nightLightRequested;
+        nightSettings.start = start;
+        nightSettings.end = end;
+        nightSettings.scheduled = enabled;
+        nightOverrideUntil = 0;
+        nightLightError = "";
+        refreshNightSchedule(new Date());
+        return true;
+    }
+
+    function syncNightLight(): void {
+        if (stoppingNightLight) return;
+        if (!nightLightRequested && nightLight.running) {
+            stoppingNightLight = true;
+            nightLight.running = false;
+        } else if (nightLightRequested && !nightLight.running && !nightLightError) {
+            nightLight.command = ["gammastep", "-m", "wayland", "-l", "0:0", "-t",
+                nightLightKelvin + ":" + nightLightKelvin, "-r"];
+            nightLight.running = true;
+        }
+    }
+
     function toggleCaffeine(): void { caffeineRequested = !caffeineRequested; }
 
     property Process nightLight: Process {
-        command: ["gammastep", "-m", "wayland", "-l", "0:0", "-t", "4000:4000", "-r"]
-        running: root.nightLightRequested
-        onRunningChanged: {
-            if (running || !root.nightLightRequested) return;
-            root.nightLightRequested = false;
-            root.nightLightError = qsTr("Night Light could not start.");
-            root.errorOccurred(root.nightLightError);
+        onExited: {
+            if (root.stoppingNightLight) {
+                root.stoppingNightLight = false;
+                root.syncNightLight();
+            } else if (root.nightLightRequested) {
+                root.nightLightError = qsTr("Night Light stopped or could not start.");
+                root.errorOccurred(root.nightLightError);
+            }
         }
     }
 

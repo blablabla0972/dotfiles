@@ -4,7 +4,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "../services"
-import "../theme"
+import "material"
 
 Item {
     id: root
@@ -126,7 +126,8 @@ Item {
                             border.width: selected ? 1 : 0
 
                             Behavior on color {
-                                ColorAnimation { duration: 140 }
+                                enabled: !Tokens.reduceMotion
+                                ColorAnimation { duration: Tokens.fastMotion }
                             }
 
                             RowLayout {
@@ -240,7 +241,7 @@ Item {
 
                         Text {
                             text: root.selectedCategory === 0
-                                ? "Color mode and wallpaper palette"
+                                ? "Color mode and wallpaper accent"
                                 : "Reload the shell and compositor"
                             font.pixelSize: 9
                             color: Tokens.text_secondary
@@ -376,7 +377,8 @@ Item {
                                             border.width: selected ? 1.2 : 1
 
                                             Behavior on color {
-                                                ColorAnimation { duration: 140 }
+                                                enabled: !Tokens.reduceMotion
+                                                ColorAnimation { duration: Tokens.fastMotion }
                                             }
 
                                             RowLayout {
@@ -448,15 +450,15 @@ Item {
                                         spacing: 2
 
                                         Text {
-                                            text: "Adaptive palette"
+                                            text: qsTr("Wallpaper accent")
                                             font.pixelSize: 11
                                             font.bold: true
                                             color: Tokens.text_primary
                                         }
 
                                         Text {
-                                            text: Tokens.isValid ? "Adaptive wallpaper palette active"
-                                                : "Using fallback colors; adaptive palette unavailable"
+                                            text: Tokens.hasWallpaperAccent ? qsTr("Wallpaper accent active")
+                                                : qsTr("Using the default focus color")
                                             font.pixelSize: 9
                                             color: Tokens.isValid ? Tokens.text_secondary : Tokens.danger
                                             elide: Text.ElideRight
@@ -495,7 +497,7 @@ Item {
                                         Button {
                                             id: regenerateButton
                                             anchors.fill: parent
-                                            text: qsTr("Regenerate palette")
+                                            text: qsTr("Refresh wallpaper accent")
                                             focusPolicy: Qt.StrongFocus
                                             contentItem: Item {}
                                             background: Rectangle {

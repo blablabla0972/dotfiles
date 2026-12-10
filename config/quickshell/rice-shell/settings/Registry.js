@@ -1,62 +1,76 @@
+.import "../launcher/LauncherSearch.js" as Match
+
 var pages = [
-    { id: "appearance", label: qsTr("Appearance"), group: qsTr("Personalization"), icon: "appearance", summary: qsTr("Choose a color mode, wallpaper, and adaptive palette."), rows: [
+    { id: "appearance", label: qsTr("Appearance"), group: qsTr("Personalization"), icon: "appearance", summary: qsTr("Choose Dark or Light and set your wallpaper."),
+        launcherAction: ["wallpaper color theme font giao dien", "󰏘"], rows: [
         ["color-mode", qsTr("Color mode"), "light dark theme giao diện sáng tối"],
         ["wallpaper", qsTr("Wallpaper"), "background hình nền"],
-        ["palette", qsTr("Adaptive palette"), "accent colors matugen bảng màu"],
+        ["palette", qsTr("Wallpaper accent"), "accent colors matugen bảng màu"],
         ["reduce-motion", qsTr("Reduce motion"), "animation transitions accessibility motion giảm chuyển động hiệu ứng"],
         ["compact-rows", qsTr("Compact layout"), "density spacing giao diện gọn khoảng cách"],
         ["fonts", qsTr("Interface font"), "typography font phông chữ"],
         ["icons", qsTr("GTK icon theme"), "icons glyphs biểu tượng"]
     ] },
-    { id: "desktop", label: qsTr("Windows & workspaces"), group: qsTr("Personalization"), icon: "windows", summary: qsTr("Set window spacing and inspect workspaces and rules."), rows: [
+    { id: "desktop", label: qsTr("Windows & workspaces"), group: qsTr("Personalization"), icon: "windows", summary: qsTr("Set window spacing and inspect workspaces and rules."),
+        launcherAction: ["gaps border tiling cua so", "󰖲"], rows: [
         ["workspaces", qsTr("Workspaces"), "virtual desktops không gian làm việc"],
         ["gaps", qsTr("Window spacing"), "gaps border tiling inner outer viền khoảng cách cửa sổ"],
         ["window-effects", qsTr("Window effects"), "rounding blur shadows animation bo góc bóng mờ hiệu ứng"],
         ["window-rules", qsTr("Window rules"), "windowrule floating fullscreen rules quy tắc cửa sổ"]
     ] },
-    { id: "shell", label: qsTr("Desktop shell"), group: qsTr("Personalization"), icon: "shell", summary: qsTr("Customize the Control Center, bar, Dynamic Island, and on-screen feedback."), rows: [
+    { id: "shell", label: qsTr("Desktop shell"), group: qsTr("Personalization"), icon: "shell", summary: qsTr("Customize the Control Center, bar, Dynamic Island, and on-screen feedback."),
+        launcherAction: ["dynamic island top bar control center", "󰒓"], rows: [
         ["control-center", qsTr("Control Center"), "opening tab quick settings dashboard trung tâm điều khiển"],
         ["top-bar", qsTr("Top Bar"), "system tray network status battery clock seconds thanh trên đồng hồ khay hệ thống"],
         ["dynamic-island", qsTr("Dynamic Island"), "music media preview nhạc trình phát"],
         ["osd", qsTr("On-screen feedback"), "osd popup volume brightness microphone phản hồi trên màn hình"]
     ] },
-    { id: "launcher", label: qsTr("Launcher"), group: qsTr("Personalization"), icon: "launcher", summary: qsTr("Choose which results and quick actions appear in Launcher."), rows: [
+    { id: "launcher", label: qsTr("Launcher"), group: qsTr("Personalization"), icon: "launcher", summary: qsTr("Choose which results and quick actions appear in Launcher."),
+        launcherAction: ["calculator favorites history launcher", "󰕰"], rows: [
         ["launcher", qsTr("Launcher"), "app search quick actions trình khởi chạy ứng dụng"]
     ] },
-    { id: "network", label: qsTr("Wi-Fi & Hotspot"), group: qsTr("Connectivity"), icon: "wifi", summary: qsTr("Connect to a wireless network or share your connection."), rows: [
+    { id: "network", label: qsTr("Wi-Fi & Hotspot"), group: qsTr("Connectivity"), icon: "wifi", summary: qsTr("Connect to a wireless network or share your connection."),
+        launcherAction: ["network wireless internet mang", "󰖩", "Wi-Fi & hotspot"], rows: [
         ["wifi", qsTr("Wi-Fi"), "wifi wi-fi wireless internet network mạng không dây"],
         ["hotspot", qsTr("Hotspot"), "tethering chia sẻ mạng"]
     ] },
-    { id: "bluetooth", label: qsTr("Bluetooth"), group: qsTr("Connectivity"), icon: "bluetooth", summary: qsTr("Pair, connect, and manage nearby devices."), rows: [
+    { id: "bluetooth", label: qsTr("Bluetooth"), group: qsTr("Connectivity"), icon: "bluetooth", summary: qsTr("Pair, connect, and manage nearby devices."),
+        launcherAction: ["pair devices ghep doi", "󰂯"], rows: [
         ["bluetooth", qsTr("Bluetooth"), "pairing ghép đôi"]
     ] },
-    { id: "display", label: qsTr("Displays"), group: qsTr("Devices"), icon: "display", summary: qsTr("Configure your screens, backlight, and Night Light."), rows: [
+    { id: "display", label: qsTr("Displays"), group: qsTr("Devices"), icon: "display", summary: qsTr("Configure your screens, backlight, and Night Light."),
+        launcherAction: ["monitor resolution refresh scale man hinh", "󰍹", "Display"], rows: [
         ["displays", qsTr("Displays"), "monitor resolution refresh rate hz scale screen màn hình độ phân giải tần số quét"],
         ["night-light", qsTr("Night Light"), "blue light warm color ánh sáng đêm"],
         ["brightness", qsTr("Brightness"), "backlight độ sáng"]
     ] },
-    { id: "sound", label: qsTr("Sound"), group: qsTr("Devices"), icon: "sound", summary: qsTr("Manage playback and recording devices."), rows: [
+    { id: "sound", label: qsTr("Sound"), group: qsTr("Devices"), icon: "sound", summary: qsTr("Manage playback and recording devices."),
+        launcherAction: ["audio output input speaker am luong", "󰕾"], rows: [
         ["output-volume", qsTr("Output volume"), "audio sound amplification âm lượng"],
         ["output-mute", qsTr("Output mute"), "audio sound unmute tắt tiếng"],
         ["output-device", qsTr("Output device"), "audio speakers headphones loa tai nghe"],
         ["microphone", qsTr("Microphone"), "audio input mute mic âm lượng"]
     ] },
-    { id: "keyboard", label: qsTr("Keyboard"), group: qsTr("Devices"), icon: "keyboard", summary: qsTr("Check keyboard layouts and look up system shortcuts."), rows: [
+    { id: "keyboard", label: qsTr("Keyboard"), group: qsTr("Devices"), icon: "keyboard", summary: qsTr("Check keyboard layouts and look up system shortcuts."),
+        launcherAction: ["shortcuts keybinds layout phim tat", "󰌌"], rows: [
         ["keyboard-layout", qsTr("Keyboard layout"), "input language bàn phím ngôn ngữ"],
         ["shortcuts", qsTr("Keyboard shortcuts"), "keybinds hotkeys phím tắt"]
     ] },
-    { id: "power-input", label: qsTr("Power & sleep"), group: qsTr("System"), icon: "power", summary: qsTr("Manage power modes, battery, and idle behavior."), rows: [
+    { id: "power-input", label: qsTr("Power & sleep"), group: qsTr("System"), icon: "power", summary: qsTr("Manage power modes, battery, and idle behavior."),
+        launcherAction: ["battery idle lock pin", "󰐥"], rows: [
         ["battery", qsTr("Battery"), "charge energy pin sạc"],
         ["power-profile", qsTr("Power mode"), "battery saver balanced performance tiết kiệm hiệu năng"],
         ["awake", qsTr("Keep awake"), "caffeine idle sleep thức tắt ngủ"],
         ["lock-idle", qsTr("Lock and idle"), "screen timeout sleep khóa ngủ"]
     ] },
-    { id: "notifications", label: qsTr("Notifications"), group: qsTr("System"), icon: "notifications", summary: qsTr("Choose when notification popups appear."), rows: [
+    { id: "notifications", label: qsTr("Notifications"), group: qsTr("System"), icon: "notifications", summary: qsTr("Choose when notification popups appear."),
+        launcherAction: ["alerts dnd thong bao", "󰂚", "Notification"], rows: [
         ["do-not-disturb", qsTr("Do Not Disturb"), "dnd notifications popups không làm phiền thông báo"]
     ] },
-    { id: "maintenance", label: qsTr("Maintenance"), group: qsTr("System"), icon: "maintenance", summary: qsTr("Check shell health and manage settings backups."), rows: [
+    { id: "maintenance", label: qsTr("Maintenance"), group: qsTr("System"), icon: "maintenance", summary: qsTr("Check shell health and manage settings backups."),
+        launcherAction: ["diagnostics backups recovery", "󰒔"], rows: [
         ["diagnostics", qsTr("Diagnostics"), "capabilities version logs chẩn đoán phiên bản"],
-        ["regenerate-theme", qsTr("Regenerate adaptive palette"), "matugen colors tạo lại bảng màu"],
+        ["regenerate-theme", qsTr("Refresh wallpaper accent"), "matugen colors tạo lại bảng màu"],
         ["reload-compositor", qsTr("Reload Hyprland"), "compositor reload configuration nạp lại hyprland"],
         ["reload-shell", qsTr("Reload Rice Shell"), "quickshell shell reload nạp lại rice shell"],
         ["settings-preferences", qsTr("Settings preferences"), "restore preferences recovery khôi phục tùy chọn"],
@@ -79,7 +93,10 @@ var extraRows = {
     launcher: [
         ["launcher-apps", qsTr("Recently used apps"), "history recent applications lịch sử ứng dụng"],
         ["launcher-calculations", qsTr("Calculator history"), "calculator calculation clear history máy tính lịch sử"],
-        ["launcher-favorites", qsTr("Favorites"), "pin unpin pinned apps yêu thích ghim ứng dụng"]
+        ["launcher-favorites", qsTr("Favorites"), "pin unpin pinned apps yêu thích ghim ứng dụng"],
+        ["launcher-sources", qsTr("Search sources"), "universal search file window clipboard emoji nguồn tìm kiếm"],
+        ["launcher-exclusions", qsTr("Excluded folders"), "privacy private sensitive exclude riêng tư loại trừ"],
+        ["launcher-quicklinks", qsTr("Quicklinks"), "links bookmarks shortcuts liên kết lối tắt"]
     ]
 };
 
@@ -116,10 +133,29 @@ function pageFor(route) {
     return pages.find(page => page.id === canonicalRoute(route).split("#", 1)[0]);
 }
 
+function detailTarget(route) {
+    const [page, anchor, encoded, extra] = canonicalRoute(route).split("#");
+    if (!encoded || extra !== undefined
+            || !["network#wifi", "bluetooth#bluetooth"].includes(page + "#" + anchor)) return "";
+    try {
+        return decodeURIComponent(encoded);
+    } catch (error) {
+        return "";
+    }
+}
+
 function validRoute(route) {
     const next = canonicalRoute(route);
     const page = pageFor(next);
-    return !!page && (next === page.id || rowsFor(page).some(row => next === page.id + "#" + row[0]));
+    return !!page && (next === page.id || rowsFor(page).some(row => next === page.id + "#" + row[0])
+        || detailTarget(next).length > 0);
+}
+
+function launcherActions() {
+    return pages.filter(page => page.launcherAction).map(page => {
+        const [aliases, icon, title = page.label] = page.launcherAction;
+        return {action: "settings-" + page.id, name: title + " settings", aliases, icon, category: "Settings"};
+    });
 }
 
 function normalize(text) {
@@ -144,36 +180,27 @@ function activeDisplayMode(output, mode) {
         && Math.abs(Number(match[3]) - output.refreshRate) < 0.08;
 }
 
-// A small local catalog: rank exact labels first, then prefixes and aliases.
-// One edit (including a swapped adjacent pair) is tolerated for longer words.
-function nearWord(a, b) {
-    if (a.length < 4 || Math.abs(a.length - b.length) > 1) return false;
-    if (a.length === b.length) {
-        const diff = [];
-        for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
-        return diff.length === 1 || (diff.length === 2 && diff[1] === diff[0] + 1
-            && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]);
-    }
-    const shorter = a.length < b.length ? a : b;
-    const longer = a.length < b.length ? b : a;
-    for (let i = 0; i < longer.length; i++)
-        if (longer.slice(0, i) + longer.slice(i + 1) === shorter) return true;
-    return false;
-}
+const searchCatalog = pages.map(page => {
+    const title = normalize(page.label);
+    const pageEntry = {route: page.id, label: page.label, page: page.group, icon: page.icon};
+    const rows = rowsFor(page).map(([id, label, aliases]) => {
+        const title = normalize(label);
+        return {entry: {route: page.id + "#" + id, label, page: page.label, icon: page.icon},
+            title, words: title.split(" "), keywords: normalize(aliases).split(" "),
+            extra: extraRows[page.id]?.some(row => row[0] === id)};
+    });
+    return {title, words: title.split(" "), pageEntry, rows, keywords: normalize(page.id + " " + page.summary).split(" ")};
+});
 
 function search(text) {
     const query = normalize(text);
     if (!query) return [];
     const terms = query.split(" ");
     const matches = [];
-    function rank(label, aliases, context) {
-        const title = normalize(label);
+    function rank({title, words, keywords}, parents = []) {
         if (title === query) return 0;
         if (title.startsWith(query)) return 1;
         if (query.length === 1) return -1;
-        const words = title.split(" ");
-        const keywords = normalize(aliases).split(" ");
-        const parents = normalize(context).split(" ");
         let score = 3;
         let ownMatch = false;
         for (const term of terms) {
@@ -183,21 +210,21 @@ function search(text) {
             else if (keywords.some(word => word.startsWith(term))) { score += 3; ownMatch = true; }
             else if (parents.some(word => word.startsWith(term))) score += 4;
             else if (words.some(word => word.includes(term))) { score += 5; ownMatch = true; }
-            else if (words.concat(keywords).some(word => nearWord(term, word))) { score += 8; ownMatch = true; }
+            else if (term.length >= 4 && words.concat(keywords).some(word => Match.oneEditAway(term, word))) {
+                score += 8;
+                ownMatch = true;
+            }
             else return -1;
         }
         return ownMatch ? score : -1;
     }
-    for (const page of pages) {
-        const pageRank = rank(page.label, page.id + " " + page.summary, "");
-        if (pageRank >= 0)
-            matches.push({ route: page.id, label: page.label, page: page.group, icon: page.icon,
-                rank: pageRank === 0 ? -1 : pageRank + 1 });
-        for (const row of rowsFor(page)) {
-            if (normalize(row[1]) === normalize(page.label) && pageRank >= 0) continue;
-            const score = rank(row[1], row[2], page.label);
-            if (score >= 0)
-                matches.push({ route: page.id + "#" + row[0], label: row[1], page: page.label, icon: page.icon, rank: score + (score >= 3 && (extraRows[page.id] || []).some(extra => extra[0] === row[0]) ? 1 : 0) });
+    for (const page of searchCatalog) {
+        const pageRank = rank(page);
+        if (pageRank >= 0) matches.push(Object.assign({}, page.pageEntry, {rank: pageRank === 0 ? -1 : pageRank + 1}));
+        for (const row of page.rows) {
+            if (row.title === page.title && pageRank >= 0) continue;
+            const score = rank(row, page.words);
+            if (score >= 0) matches.push(Object.assign({}, row.entry, {rank: score + (score >= 3 && row.extra ? 1 : 0)}));
         }
     }
     return matches.sort((a, b) => a.rank - b.rank);

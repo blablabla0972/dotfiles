@@ -1,4 +1,5 @@
 -- Window rules wiki https://wiki.hypr.land/Configuring/Basics/Window-Rules/
+local colors = require("config.colors")
 
 -- Generic floating position
 local persistentFloatApps = "^(org\\.kde\\.dolphin|org\\.kde\\.ark|org\\.pulseaudio\\.pavucontrol)$"
@@ -6,15 +7,6 @@ hl.window_rule({ match = { class = persistentFloatApps }, float = true, persiste
 
 -- Fast-path for modal dialogs
 hl.window_rule({ match = { modal = true }, float = true, center = true })
-
--- Keep screenshot tools below Dynamic Island without resizing the captured image.
-hl.window_rule({
-    match  = { class = "^local\\.screenshot\\.Editor$" },
-    float  = true,
-    center = true,
-    size   = { "monitor_w*0.80", "monitor_h*0.80" },
-    opacity = "1.0 override",
-})
 
 -- Picture-in-Picture
 hl.window_rule({
@@ -80,10 +72,24 @@ hl.window_rule({
     },
 })
 
+hl.window_rule({ match = { class = "negative:^Alacritty$" }, no_blur = true })
+
 -- Opacity Overrides
-local terminals = "^(kitty|ghostty|[Kk]onsole|Alacritty|gnome-terminal|xfce[0-9]?-terminal)$"
+local terminals = "^(kitty|ghostty|[Kk]onsole|gnome-terminal|xfce[0-9]?-terminal)$"
+local alacritty_border = colors.wallpaper_accent or colors.primary
+local alacritty_inactive_border = alacritty_border:gsub("ff%)$", "99)")
 
 hl.window_rule({ match = { class = "^(firefox|zen|Brave-origin|brave|chromium|chrome)$" }, opacity = "1.0 override" })
+hl.window_rule({
+    name = "velvet-alacritty-glass",
+    match = { class = "^Alacritty$" },
+    opacity = "1.0 override",
+    rounding = 20,
+})
+hl.window_rule({
+    match = { class = "^Alacritty$" },
+    border_color = alacritty_border .. " " .. alacritty_inactive_border,
+})
 hl.window_rule({ match = { class = terminals }, opacity = "1.0 override" }) -- Override opacity in favor of terminal settings for opacity. If your terminal doesn't support transparency, you can remove this rule.
 hl.window_rule({ match = { class = "^(mpv|org.kde.haruna|.*plex.*|org\\.kde\\.gwenview|.*vlc.*)$" }, opacity = "1.0 override" })
 
@@ -167,6 +173,41 @@ hl.layer_rule({
     name = "screenshot-overlays",
     match = { namespace = "^(hyprpicker|selection)$" },
     no_anim = true,
+})
+
+hl.layer_rule({
+    name = "rice-glass",
+    match = { namespace = "^(rice-(island|connectivity-menu|power-menu|window-switcher)|clipboard-history)$" },
+    blur = true,
+    ignore_alpha = 0.50,
+})
+
+-- These transient surfaces own their reveal and dismissal in QML.
+hl.layer_rule({
+    name = "rice-shell-motion",
+    match = { namespace = "^(rice-(connectivity-menu|notifications|power-menu|wallpaper-switcher|window-switcher)|clipboard-history)$" },
+    no_anim = true,
+})
+
+-- Animate the palette in QML and keep blur off the transparent backdrop.
+hl.layer_rule({
+    name = "rice-launcher",
+    match = { namespace = "^rice-launcher$" },
+    blur = true,
+    ignore_alpha = 0.50,
+    xray = true,
+    no_anim = true,
+})
+
+-- Reuse the wallpaper blur across frames of the animated Island.
+hl.layer_rule({ match = { namespace = "^rice-island$" }, xray = true })
+-- The transparent click catcher has no pixels to animate.
+hl.layer_rule({ match = { namespace = "^rice-island-dismiss$" }, no_anim = true })
+
+hl.layer_rule({
+    name = "rice-tray-popups",
+    match = { namespace = "^rice-bar$" },
+    blur_popups = true,
 })
 
 -- Exclude the workspace selector itself from its capture.

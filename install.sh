@@ -276,8 +276,16 @@ if [ -d "$BIN_SRC" ]; then
     fi
 fi
 
-# 5) Reload systemd daemon nếu cấu hình systemd được cài
-if [ "$DRY_RUN" -eq 0 ] && should_install "config" "systemd"; then
+# 5) Cài riêng các dịch vụ Rice cùng Hyprland.
+reload_user_units=0
+rice_units="$CONFIG_SRC/systemd/user"
+if should_install "config" "hypr" && [ -f "$rice_units/rice-shell.service" ]; then
+    for unit in rice-shell.service rice-shell-safe.service graphical-session.target.wants/rice-shell.service; do
+        link "$rice_units/$unit" "$TARGET/systemd/user/$unit"
+    done
+    reload_user_units=1
+fi
+if [ "$DRY_RUN" -eq 0 ] && { [ "$reload_user_units" -eq 1 ] || should_install "config" "systemd"; }; then
     if [ -d "/run/user/$UID/systemd" ] && command -v systemctl >/dev/null 2>&1; then
         systemctl --user daemon-reload >/dev/null 2>&1 || true
         info "Đã reload systemd user daemon."

@@ -937,6 +937,22 @@ bool test_IT19_preserve_existing_socket() {
     return connected;
 }
 
+bool test_IT20_strip_motion_preference() {
+    const auto path = makeTestSocketPath("it20");
+    IpcServer server(path);
+    if (!server.start()) return false;
+    TestIpcClient laptop, external;
+    if (!laptop.connect(path) || !external.connect(path)) return false;
+    if (!laptop.sendLine("STRIP_MOTION eDP-1 1") || !laptop.sendLine("STRIP_MOTION eDP-1 42bad") ||
+        !laptop.sendLine("STRIP_READY") || laptop.readLines().empty() ||
+        !external.sendLine("STRIP_MOTION DP-1 0") || !external.sendLine("STRIP_READY") || external.readLines().empty())
+        return false;
+    if (!server.stripMotionReduced("eDP-1") || server.stripMotionReduced("DP-1"))
+        return false;
+    return laptop.sendLine("STRIP_MOTION eDP-1 0") && laptop.sendLine("STRIP_READY") && !laptop.readLines().empty() &&
+           !server.stripMotionReduced("eDP-1");
+}
+
 int main() {
     std::cout << "====================================================================\n";
     std::cout << " COD-29 Phase D: Integration & Verification Test Suite (IT01-IT13)  \n";
@@ -967,7 +983,8 @@ int main() {
         {"IT16", "Reject malformed bounds", test_IT16_bounds_validation},
         {"IT17", "Monitor change resets dwell and hover", test_IT17_monitor_transition},
         {"IT18", "Reentrant cancel and native cross-monitor move", test_IT18_release_reentry_and_native_workspace_change},
-        {"IT19", "Duplicate server preserves active socket", test_IT19_preserve_existing_socket}
+        {"IT19", "Duplicate server preserves active socket", test_IT19_preserve_existing_socket},
+        {"IT20", "Reduced motion preference stays scoped to its output", test_IT20_strip_motion_preference}
     };
 
     int passed = 0;

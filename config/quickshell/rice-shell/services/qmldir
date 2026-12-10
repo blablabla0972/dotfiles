@@ -3,4 +3,8 @@ singleton Media 1.0 Media.qml
 singleton DesktopControls 1.0 DesktopControls.qml
 singleton ThemeCommandQueue 1.0 ThemeCommandQueue.qml
 singleton Hotspot 1.0 Hotspot.qml
+singleton ScreenRecorder 1.0 ScreenRecorder.qml
+singleton SystemTelemetry 1.0 SystemTelemetry.qml
 ShellPresentation 1.0 ShellPresentation.qml
+singleton CaptureActivity 1.0 CaptureActivity.qml
+LowBatteryNotice 1.0 LowBatteryNotice.qml

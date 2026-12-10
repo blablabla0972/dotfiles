@@ -1,76 +1,60 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-# Prevent overlapping screenshot sessions (including repeated Print presses).
 exec 9>"${XDG_RUNTIME_DIR:?}/hypr-screenshot-region.lock"
 flock -n 9 || exit 0
-
-for command in hyprpicker hyprctl jq slurp grim satty xdg-user-dir wl-copy; do
-    if ! command -v "$command" >/dev/null; then
-        notify-send "Ảnh chụp màn hình" "Thiếu lệnh $command."
-        exit 1
-    fi
+mode=${1:-region}
+case "$mode" in
+    region) tools=(grim wl-copy hyprpicker hyprctl jq slurp) ;;
+    full) tools=(grim satty wl-copy) ;;
+    *) exit 2 ;;
+esac
+for tool in "${tools[@]}"; do
+    command -v "$tool" >/dev/null && continue
+    notify-send "Ảnh chụp màn hình" "Thiếu lệnh $tool."
+    exit 1
 done
+tmp=$(mktemp -d "$XDG_RUNTIME_DIR/hypr-screenshot.XXXXXX")
+trap 'kill ${selector:+"$selector"} ${picker:+"$picker"} 2>/dev/null || true; wait; rm -rf -- "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 
-tmp=$(mktemp -d "${XDG_RUNTIME_DIR}/hypr-screenshot.XXXXXX")
-picker=
-selector=
-cleanup() {
-    if [[ -n $selector ]]; then
-        kill "$selector" 2>/dev/null || true
-        wait "$selector" 2>/dev/null || true
-    fi
-    if [[ -n $picker ]]; then
-        kill "$picker" 2>/dev/null || true
-        wait "$picker" 2>/dev/null || true
-    fi
-    rm -rf -- "$tmp"
+preview() {
+    local pictures
+    pictures=$(xdg-user-dir PICTURES 2>/dev/null) || pictures="$HOME/Pictures"
+    pictures=${pictures:-"$HOME/Pictures"}
+    mkdir -p -- "$pictures"
+    satty --filename "$tmp/capture.png" --copy-command wl-copy \
+        --output-filename "$pictures/Screenshot-%Y%m%d-%H%M%S-%f.png" \
+        --actions-on-enter save-to-clipboard 9>&-
 }
-trap cleanup EXIT
-trap "exit 130" INT
-trap "exit 143" TERM HUP
 
-# Freeze every output before starting the region selector.
-hyprpicker -r -z -d >/dev/null 2>&1 &
-picker=$!
-ready=false
-for ((i = 0; i < 40; i++)); do
+if [[ $mode == full ]]; then
+    grim -l 0 "$tmp/capture.png"
+    preview
+    exit
+fi
+
+hyprpicker -r -z -d >/dev/null 2>&1 & picker=$!
+for ((attempt = 0; attempt < 40; attempt++)); do
     kill -0 "$picker" 2>/dev/null || exit 1
-    if hyprctl -j layers | jq -e --argjson pid "$picker" \
-        'length > 0 and all(.[]; any(.levels[][]; .pid == $pid and .namespace == "hyprpicker" and .alpha >= 0.99))' >/dev/null; then
-        ready=true
-        break
-    fi
+    hyprctl -j layers | jq -e --argjson pid "$picker" \
+        'length > 0 and all(.[]; any(.levels[][]; .pid == $pid and .namespace == "hyprpicker" and .alpha >= 0.99))' >/dev/null && break
     sleep 0.025
 done
-[[ $ready == true ]] || exit 1
-# A mapped layer can precede its first committed image buffer.
+(( attempt < 40 )) || exit 1
+# A mapped freeze layer can precede its first image buffer.
 sleep 0.08
-
-# Escape cancels without changing the clipboard.
-slurp -b '#18161188' -s '#e6c57222' -c '#e6c572ff' -w 2 > "$tmp/geometry" &
-selector=$!
-wait "$selector" || exit 0
+slurp -b '#18161188' -s '#e6c57222' -c '#e6c572ff' -w 2 > "$tmp/geometry" & selector=$!
+wait "$selector" && read -r geometry < "$tmp/geometry" && [[ -n $geometry ]] || exit 0
 selector=
-read -r geometry < "$tmp/geometry" || exit 0
-[[ -n $geometry ]] || exit 0
-# Let the compositor remove the selector before capturing the frozen layer.
-sleep 0.03
-
-# Capture the frozen layer, not the live desktop or the selection overlay.
 kill -0 "$picker" 2>/dev/null || exit 1
-grim -g "$geometry" "$tmp/region.png"
-kill -0 "$picker" 2>/dev/null || exit 1
-kill "$picker" 2>/dev/null || true
+grim -l 0 -g "$geometry" "$tmp/capture.png"
+kill "$picker" 2>/dev/null
 wait "$picker" 2>/dev/null || true
 picker=
-
-# Keep the clipboard unchanged until Copy; Escape discards the temporary image.
-pictures=$(xdg-user-dir PICTURES)
-mkdir -p -- "$pictures/Screenshots"
-GTK_THEME=Adwaita:dark satty --config /dev/null --filename "$tmp/region.png" \
-    --output-filename "$pictures/Screenshots/Screenshot-%Y-%m-%d_%H-%M-%S-%f.png" \
-    --app-id local.screenshot.Editor --title "Chỉnh sửa ảnh chụp" \
-    --initial-tool pointer --early-exit all \
-    --copy-command "wl-copy --type image/png" \
-    --actions-on-enter save-to-clipboard --actions-on-escape exit 9>&-
+pictures=$(xdg-user-dir PICTURES 2>/dev/null) || pictures="$HOME/Pictures"
+pictures=${pictures:-"$HOME/Pictures"}
+mkdir -p -- "$pictures"
+output="$pictures/$(date +Screenshot-%Y%m%d-%H%M%S-%N).png"
+mv -- "$tmp/capture.png" "$output"
+wl-copy --type image/png < "$output" 9>&-

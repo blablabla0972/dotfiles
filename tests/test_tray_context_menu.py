@@ -48,7 +48,9 @@ ShellRoot {
         interval: 120; running: true; repeat: true
         onTriggered: {
             if (root.phase === 0) {
-                root.rows = menu.contentItem.children[0].children[0].contentItem.children[0];
+                const viewport = input.findChild(menu.contentItem, "trayMenuViewport");
+                root.check(viewport, "tray viewport is missing");
+                root.rows = viewport.contentItem.children[0];
                 root.repeater = root.rows.children[root.rows.children.length - 1];
                 // QsMenuEntry is uncreatable; inject app entries at its model boundary.
                 root.repeater.model = [
@@ -90,7 +92,7 @@ ShellRoot {
                 menu.visible = true;
                 root.phase++;
             } else {
-                const viewport = menu.contentItem.children[0].children[0];
+                const viewport = input.findChild(menu.contentItem, "trayMenuViewport");
                 root.check(menu.height <= Math.min(520, bar.screen.height - bar.height - 16),
                     "long app menu exceeds available screen height");
                 root.check(viewport.interactive && viewport.contentHeight > viewport.height,
@@ -118,7 +120,7 @@ class TrayContextMenuTest(unittest.TestCase):
             (folder / "bar").mkdir()
             (folder / "theme").mkdir()
             shutil.copy2(SHELL / "bar/TrayContextMenu.qml", folder / "bar")
-            for name in ("Tokens.qml", "qmldir"):
+            for name in ("Tokens.qml", "GlassSurface.qml", "glass-rim.frag.qsb", "qmldir"):
                 shutil.copy2(SHELL / "theme" / name, folder / "theme")
             (folder / "shell.qml").write_text(QML)
             env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software",

@@ -7,6 +7,7 @@ import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import "../theme"
 import "../services"
+import "../launcher/LaunchCommand.js" as LaunchCommand
 
 Item {
     id: root
@@ -14,6 +15,7 @@ Item {
     property var liveNotifications: ({})
     signal notificationReceived(int notificationId, string summary, string body,
                                 string appName, string appIcon, string actionsJson)
+    signal notificationRetired(int notificationId)
 
     function actionMetadata(notification): var {
         var result = [];
@@ -38,28 +40,60 @@ Item {
     }
 
     function unregisterNotification(notificationId: int): void {
+        if (!liveNotifications[notificationId]) return;
         delete liveNotifications[notificationId];
         DesktopControls.deactivateNotification(notificationId);
+        root.notificationRetired(notificationId);
     }
 
-    function invokeNotificationAction(notificationId: int, actionId: string): void {
+    function invokeNotificationAction(notificationId: int, actionId: string): bool {
         var live = liveNotifications[notificationId];
-        if (!live || !live.notification || !live.notification.tracked
-                || live.invokedActions[actionId]) return;
+        if (!live || !live.notification || !live.notification.tracked) return false;
+        if (live.invokedActions[actionId]) return true;
         var actions = live.notification.actions || [];
         for (var i = 0; i < actions.length; i++) {
             var action = actions[i];
             if (!action || action.identifier !== actionId) continue;
             live.invokedActions[actionId] = true;
             action.invoke();
-            return;
+            return true;
+        }
+        return false;
+    }
+
+    function activateNotification(notificationId: int): void {
+        const invokedDefault = invokeNotificationAction(notificationId, "default");
+
+        const entry = DesktopControls.notificationHistory.find(item => item.id === notificationId);
+        if (!entry) return;
+        const desktopId = (entry.desktopEntry || "").trim().replace(/\.desktop$/i, "");
+        const appName = (entry.appName || "").trim().toLowerCase();
+        if (!desktopId && !appName) return;
+        const apps = DesktopEntries.applications.values;
+        const app = DesktopEntries.byId(desktopId)
+            ?? apps.find(item => item.id.toLowerCase() === desktopId.toLowerCase())
+            ?? apps.find(item => appName && (item.id.toLowerCase() === appName
+                || item.name.toLowerCase() === appName || item.startupClass.toLowerCase() === appName));
+        const appIds = app ? [app.id.toLowerCase(), app.startupClass.toLowerCase()]
+            : [desktopId.toLowerCase(), appName];
+        const window = ToplevelManager.toplevels.values.find(item => item.appId && appIds.includes(item.appId.toLowerCase()));
+        if (window) {
+            window.activate();
+        } else if (app && !invokedDefault) {
+            const context = LaunchCommand.launchContext(app, Quickshell.env("TERMINAL"), Quickshell.env("HOME"));
+            if (context) Quickshell.execDetached(context);
+            else app.execute();
         }
     }
 
     Connections {
         target: DesktopControls
         function onNotificationActionRequested(notificationId, actionId) {
-            root.invokeNotificationAction(notificationId, actionId);
+            if (actionId === "default") root.activateNotification(notificationId);
+            else root.invokeNotificationAction(notificationId, actionId);
+        }
+        function onNotificationActivationRequested(notificationId) {
+            root.activateNotification(notificationId);
         }
         function onNotificationDismissRequested(notificationId) {
             var live = root.liveNotifications[notificationId];
@@ -73,7 +107,7 @@ Item {
         DesktopControls.lastBody = notif.body || "";
         DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-            notif.lastGeneration, root.actionMetadata(notif));
+            notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);
         if (!notif.lastGeneration && !DesktopControls.doNotDisturb)
             root.notificationReceived(notif.id, DesktopControls.lastSummary,
                 DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",

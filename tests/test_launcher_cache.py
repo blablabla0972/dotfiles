@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +17,13 @@ class LauncherSearchTests(unittest.TestCase):
                   / "config/quickshell/rice-shell/launcher/LauncherSearch.js")
         source = r'''
 const assert = require("node:assert/strict");
+const scoreText = (text, query, metadata) => textScorer(query)(text, metadata);
+const searchApps = (...args) => searchRankedApps(...args).map(match => match.item);
+assert.equal(scoreText("Google Chrome", "chrme"), 24);
+assert.equal(scoreText("Google Chrome", "chroem"), 32);
+assert.equal(scoreText("Ứng dụng dọn dẹp", "uddd"), 13);
+assert.equal(scoreText("Name", "foo bar", ["foo", "bar"]), 80);
+assert.equal(scoreText("Name", "x".repeat(200)), Infinity);
 const apps = indexApps([
     { id: "note", name: "Ghi ch\u00fa", categories: ["Office"] },
     { id: "settings", name: "C\u00e0i \u0111\u1eb7t", categories: ["Settings"] },
@@ -52,6 +60,92 @@ assert.equal(searchApps(browsers, "coc coc")[0].id, "coc");
 @unittest.skipUnless(shutil.which("qs") and os.environ.get("WAYLAND_DISPLAY"),
                      "requires Quickshell and a live Wayland session")
 class LauncherCacheTests(unittest.TestCase):
+    def test_reused_rows_never_overlap_when_files_arrive_late(self):
+        launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            shutil.copytree(launcher, root / "launcher")
+            for component in ("theme", "settings"):
+                (root / component).symlink_to(launcher.parent / component, target_is_directory=True)
+            path = root / "launcher/Launcher.qml"
+            source = path.read_text().replace("PanelWindow {", "Window {", 1).replace("import Quickshell.Wayland\n", "")
+            source = re.sub(r"(?m)^    (required property ShellScreen targetScreen|screen: targetScreen|"
+                            r"exclusiveZone:.*|WlrLayershell\..*)\n", "", source)
+            source = re.sub(r"    (anchors|mask: Region) \{.*?\n    \}\n", "", source, count=2, flags=re.S)
+            source = source.replace("id: launcherWindow\n", """id: launcherWindow
+    width: 900
+    height: 720
+    property alias testRows: sources.queryRows
+    property alias testList: appList
+    readonly property var testLocalMatches: sources.localMatches
+""")
+            path.write_text(source)
+            path = root / "launcher/UniversalSources.qml"
+            path.write_text(path.read_text().replace("readonly property var queryRows: searchJob.result.rows || []",
+                                                     "property var queryRows: []")
+                            .replace("request: root.remoteRequest", "request: null"))
+            path = root / "check.qml"
+            path.write_text('''
+import QtQuick
+import Quickshell
+import "./launcher"
+import "./launcher/LauncherSearch.js" as Match
+ShellRoot {
+    Launcher {
+        id: launcher
+        reduceMotion: true
+        store: ({favorites: [], recents: [], disabledSources: {windows: true, workspaces: true}})
+        sharedIndex: Match.indexApps(Array.from({length: 25}, (_, i) => ({
+            id: "app" + i, name: "Search App " + i, comment: "Edit faces and surfaces"
+        })))
+    }
+    Timer {
+        interval: 30; repeat: true; running: true
+        property int tick: 0
+        property var localMatches
+        onTriggered: {
+            const list = launcher.testList;
+            const rows = list.contentItem.children.filter(row => ("result" in row) && row.visible
+                && row.y + row.height > list.contentY + 1 && row.y < list.contentY + list.height - 1)
+                .sort((a, b) => a.y - b.y);
+            const invalid = rows.some((row, i) => row.index < 0 || row.text !== launcher.filteredApps[row.index]?.name
+                || (i > 0 && row.y < rows[i-1].y + rows[i-1].height - 0.01));
+            if (invalid || (tick % 4 === 3 && !rows.some(row => row.result.kind === "files"))) {
+                console.error("Invalid result rows at phase", tick);
+                Qt.exit(1);
+                return;
+            }
+            switch (tick++ % 4) {
+            case 0:
+                if (!launcher.visible) launcher.toggle();
+                launcher.searchText = "fac";
+                launcher.testRows = [];
+                break;
+            case 1: launcher.searchText = "face"; break;
+            case 2:
+                localMatches = launcher.testLocalMatches;
+                launcher.testRows = Array.from({length: 10}, (_, i) => ({
+                    kind: "files", name: "face " + i + ".txt", path: "/fixture/" + i
+                }));
+                break;
+            case 3:
+                if (localMatches !== launcher.testLocalMatches) {
+                    console.error("Delayed file results invalidated local matches");
+                    Qt.exit(1);
+                }
+                break;
+            }
+            if (tick === 40) Qt.quit();
+        }
+    }
+}
+''')
+            result = subprocess.run(["qs", "--no-color", "-p", str(path)], capture_output=True, text=True, timeout=10,
+                                    env={**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software"})
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output[-2400:])
+            self.assertNotIn("TypeError", output)
+
     def test_cache_and_search_results(self):
         launcher = (Path(__file__).resolve().parents[1]
                     / "config/quickshell/rice-shell/launcher")
@@ -66,17 +160,18 @@ ShellRoot {
         interval: 150; running: true
         onTriggered: {
             var errors = [];
-            var first = launcher.getZeroStateApps();
-            if (first !== launcher.getZeroStateApps()) errors.push("zero-state cache miss");
+            launcher.toggle();
+            const first = launcher.zeroStateApps;
+            if (first !== launcher.zeroStateApps) errors.push("zero-state cache miss");
             launcher.searchText = "rnote";
             launcher.searchText = "";
-            if (first !== launcher.getZeroStateApps()) errors.push("typing invalidated zero state");
+            if (first !== launcher.zeroStateApps) errors.push("typing invalidated zero state");
             testStore.recordLaunch("local-other");
             if (launcher.filteredApps[0]?.id !== "local-other") errors.push("recent app priority");
             testStore.toggleFavorite("local-settings");
             if (launcher.filteredApps[0]?.id !== "local-settings") errors.push("favorite priority");
             launcher.searchText = "cai dat";
-            if (launcher.filteredApps.map(app => app.id).join() !== "local-settings,local-other")
+            if (launcher.filteredApps.filter(app => !app.universal).map(app => app.id).join() !== "local-settings,local-other")
                 errors.push("native search ranking");
             launcher.selectedCategory = "Settings";
             if (launcher.filteredApps.map(app => app.id).join() !== "local-settings")
@@ -85,17 +180,18 @@ ShellRoot {
             if (launcher.filteredApps.map(app => app.id).join() !== "local-settings")
                 errors.push("native fuzzy matching");
             launcher.openContext(launcher.filteredApps[0]);
-            if (launcher.filteredApps[2]?.name !== "Test desktop action") {
+            const actionIndex = launcher.filteredApps.findIndex(item => item.name === "Test desktop action");
+            if (actionIndex < 0) {
                 errors.push("missing desktop action");
             } else {
-                launcher.selectedIndex = 2;
+                launcher.selectedIndex = actionIndex;
                 launcher.launchSelected();
             }
             launcher.closeContext();
             launcher.searchText = "unmatched-xyz";
             if (launcher.filteredApps.length) errors.push("unexpected result");
             launcher.searchText = "> echo test";
-            if (launcher.filteredApps.length !== 1 || !launcher.filteredApps[0].isCommand
+            if (launcher.filteredApps.length !== 1 || launcher.filteredApps[0].kind !== "command"
                 || launcher.filteredApps[0].command !== "echo test") errors.push("command mode");
             console.log(errors.length ? "LAUNCHER_FAIL " + errors.join("; ") : "LAUNCHER_PASS");
             Qt.quit();
@@ -106,7 +202,8 @@ ShellRoot {
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "launcher").symlink_to(launcher, target_is_directory=True)
-            (root / "theme").symlink_to(launcher.parent / "theme", target_is_directory=True)
+            for component in ("theme", "settings"):
+                (root / component).symlink_to(launcher.parent / component, target_is_directory=True)
             path = root / "check.qml"
             path.write_text(source)
             desktop = root / "applications"

@@ -119,6 +119,7 @@ void IpcServer::stop() noexcept {
         }
     }
     m_clientFds.clear();
+    m_reducedMotionOutputs.clear();
     m_clientCards.clear();
 
     if (m_serverFd >= 0) {
@@ -158,10 +159,16 @@ void IpcServer::broadcastReset() noexcept {
     sendToAllClients("RESET\n");
 }
 
+bool IpcServer::stripMotionReduced(const std::string& output) const noexcept {
+    std::lock_guard lock(m_clientsMutex);
+    return std::ranges::any_of(m_reducedMotionOutputs, [&output](const auto& entry) { return entry.second == output; });
+}
+
 void IpcServer::sendToAllClients(const std::string& line) noexcept {
     std::lock_guard<std::mutex> lock(m_clientsMutex);
-    if (line.starts_with("SHOW_STRIP ") || line == "HIDE_STRIP\n" || line == "RESET\n")
+    if (line.starts_with("SHOW_STRIP ") || line == "HIDE_STRIP\n" || line == "RESET\n") {
         m_stripMessage = line;
+    }
 
     for (int fd : m_clientFds) {
         if (fd < 0) continue;
@@ -177,6 +184,7 @@ void IpcServer::cleanupClient(int clientFd) noexcept {
 
     {
         std::lock_guard<std::mutex> lock(m_clientsMutex);
+        m_reducedMotionOutputs.erase(clientFd);
         auto it = std::find(m_clientFds.begin(), m_clientFds.end(), clientFd);
         if (it != m_clientFds.end()) {
             m_clientFds.erase(it);
@@ -255,6 +263,20 @@ void IpcServer::handleClientMessage(int clientFd, const std::string& line) noexc
     if (line.rfind("REGISTER_BOUNDS ", 0) == 0) {
         m_clientCards[clientFd] = parseBoundsJson(line.substr(16));
         publishCards();
+        return;
+    }
+
+    if (line.starts_with("STRIP_MOTION ")) {
+        std::istringstream payload(line.substr(13));
+        std::string output;
+        std::string reduced;
+        if ((payload >> output >> reduced) && (reduced == "0" || reduced == "1") && (payload >> std::ws).eof()) {
+            std::lock_guard lock(m_clientsMutex);
+            if (reduced == "1")
+                m_reducedMotionOutputs[clientFd] = std::move(output);
+            else
+                m_reducedMotionOutputs.erase(clientFd);
+        }
         return;
     }
 

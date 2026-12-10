@@ -382,7 +382,7 @@ class InstallerSafetyTest(unittest.TestCase):
         self.assertIn(str(bdir), proc.stdout)
 
     def test_default_install_excludes_snapshot_systemd(self):
-        # Default install should NOT link systemd
+        # The default installs the Rice units without linking the systemd snapshot.
         proc = subprocess.run(
             ['bash', str(self.install_script)],
             capture_output=True,
@@ -391,7 +391,14 @@ class InstallerSafetyTest(unittest.TestCase):
             cwd=str(self.repo)
         )
         self.assertEqual(proc.returncode, 0)
-        self.assertFalse((self.home / '.config/systemd').exists(), 'Default install should not link systemd')
+        systemd = self.home / '.config/systemd'
+        self.assertFalse(systemd.is_symlink(), 'Default install should not link the systemd snapshot')
+        user_units = systemd / 'user'
+        self.assertTrue((user_units / 'rice-shell.service').is_symlink())
+        self.assertTrue((user_units / 'rice-shell-safe.service').is_symlink())
+        self.assertTrue((user_units / 'graphical-session.target.wants/rice-shell.service').is_symlink())
+        self.assertEqual({path.name for path in user_units.iterdir()},
+                         {'rice-shell.service', 'rice-shell-safe.service', 'graphical-session.target.wants'})
         # Core configs should be linked
         self.assertTrue((self.home / '.config/hypr').is_symlink())
         self.assertFalse((self.home / '.config/noctalia').is_symlink())

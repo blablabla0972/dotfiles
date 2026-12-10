@@ -62,7 +62,8 @@ class PreviewSnapshotTests(unittest.TestCase):
             first = preview.preview(str(self.image), 'dark', 'first')
         with patch.object(preview.subprocess, 'run', return_value=palette('#aaaaaa')) as run:
             second = preview.preview(str(self.image), 'dark', 'fresh-request')
-        self.assertEqual(second['swatches'], ['#aaaaaa'] * 5)
+        neutral = preview.tokens.load_scheme('dark')['neutral']
+        self.assertEqual(second['swatches'][0], preview.tokens.wallpaper_accent('#aaaaaa', neutral))
         self.assertEqual(first['swatches'], second['swatches'])
         self.assertEqual(second['request_id'], 'fresh-request')
         self.assertEqual(second['wallpaper'], str(self.image))

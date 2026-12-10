@@ -2,6 +2,7 @@
 """Read-only Matugen 4.2 preview with stdlib disk caching in XDG_CACHE_HOME."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,11 @@ import shutil
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+tokens_path = Path(__file__).resolve().parents[2] / 'rice/theme/derive_tokens.py'
+tokens_spec = importlib.util.spec_from_file_location('rice_preview_tokens', tokens_path)
+tokens = importlib.util.module_from_spec(tokens_spec)
+tokens_spec.loader.exec_module(tokens)
 
 SCHEMA_VERSION = 1
 CONFIG_CONTENT = '[config.wallpaper]\nset = false\ncommand = ""\n\n[templates]\n'
@@ -49,9 +55,9 @@ def compute_image_sha256(path: Path) -> str:
         return hasher.hexdigest()
 
 
-def compute_cache_key(image_hash: str, mode: str, real_path: str, stat_id: str) -> str:
+def compute_cache_key(image_hash: str, mode: str, real_path: str, stat_id: str, neutral: dict) -> str:
     identity = [SCHEMA_VERSION, real_path, stat_id, CONFIG_CONTENT,
-                JSON_FLAGS, FIXED_FLAGS, mode, image_hash]
+                JSON_FLAGS, FIXED_FLAGS, mode, image_hash, neutral]
     return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
 
 
@@ -77,36 +83,25 @@ def read_cached_swatches(cache_path: Path):
 
 
 def write_cached_swatches(cache_path: Path, swatches: list) -> None:
+    temporary = None
     try:
-        target_dir = cache_path.parent
-        target_dir.mkdir(parents=True, exist_ok=True)
-        tmp = NamedTemporaryFile(
-            mode='w',
-            dir=target_dir,
-            prefix='preview-cache-',
-            suffix='.tmp',
-            delete=False,
-            encoding='utf-8',
-        )
-        try:
-            json.dump({'schema_version': SCHEMA_VERSION, 'swatches': swatches}, tmp, separators=(',', ':'))
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            tmp.close()
-            os.replace(tmp.name, cache_path)
-        except Exception:
-            try:
-                tmp.close()
-            except Exception:
-                pass
-            if os.path.exists(tmp.name):
-                try:
-                    os.unlink(tmp.name)
-                except OSError:
-                    pass
-            raise
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(mode='w', dir=cache_path.parent, prefix='preview-cache-',
+                                suffix='.tmp', delete=False, encoding='utf-8') as stream:
+            temporary = stream.name
+            json.dump({'schema_version': SCHEMA_VERSION, 'swatches': swatches}, stream, separators=(',', ':'))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, cache_path)
+        temporary = None
     except (OSError, ValueError):
         pass
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
 
 
 def preview(wallpaper, mode, request_id):
@@ -114,6 +109,7 @@ def preview(wallpaper, mode, request_id):
     if not request_id or mode not in ('dark', 'light') or not Path(wallpaper).is_file():
         raise ValueError('Invalid preview request')
 
+    neutral = tokens.load_scheme(mode)['neutral']
     matugen_info = get_matugen_identity()
     cache_path = None
     image_hash = None
@@ -121,7 +117,7 @@ def preview(wallpaper, mode, request_id):
         real_path, stat_id = matugen_info
         try:
             image_hash = compute_image_sha256(Path(wallpaper))
-            cache_key = compute_cache_key(image_hash, mode, real_path, stat_id)
+            cache_key = compute_cache_key(image_hash, mode, real_path, stat_id, neutral)
             cache_path = get_cache_dir() / f'{cache_key}.json'
             cached = read_cached_swatches(cache_path)
             if cached is not None:
@@ -152,9 +148,11 @@ def preview(wallpaper, mode, request_id):
              '--mode', mode, *FIXED_FLAGS],
             capture_output=True, text=True, check=True, timeout=8, cwd=directory, env=env,
         )
-        colors = json.loads(result.stdout)['colors']
-        swatches = [colors[role][mode]['color']
-                    for role in ('primary', 'secondary', 'tertiary', 'surface', 'on_surface')]
+        primary = json.loads(result.stdout)['colors']['primary'][mode]['color']
+        if not isinstance(primary, str) or not SWATCH_RE.fullmatch(primary):
+            raise ValueError("Invalid Matugen primary color")
+        swatches = [tokens.wallpaper_accent(primary, neutral), neutral['accent'],
+                    neutral['surface_low'], neutral['surface'], neutral['text_primary']]
         if not validate_swatches(swatches):
             raise ValueError('Invalid Matugen preview colors')
 

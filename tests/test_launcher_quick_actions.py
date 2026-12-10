@@ -8,7 +8,10 @@ LAUNCHER = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/l
 
 class LauncherQuickActionsTests(unittest.TestCase):
     def test_parser_and_action_allowlist(self):
-        script = (LAUNCHER / "QuickActions.js").read_text().removeprefix(".pragma library\n")
+        script = (LAUNCHER / "LauncherSearch.js").read_text() + "\nconst Match = {normalize, oneEditAway};\n"
+        registry = (LAUNCHER.parent / "settings/Registry.js").read_text().split("\n\n", 1)[1]
+        script += "const Registry = (() => { const qsTr = text => text;\n" + registry + "\nreturn {launcherActions}; })();\n"
+        script += (LAUNCHER / "QuickActions.js").read_text().split("\n\n", 1)[1]
         subprocess.run(["node", "-e", script + r"""
 const assert = require("node:assert/strict");
 for (const [input, expected] of [
@@ -35,7 +38,7 @@ for (const input of ["vol " + "9".repeat(400), "vol 37 extra", "backlight 60 ext
     assert.equal(row.action, undefined, input);
     assert.equal(row.argument, undefined, input);
 }
-assert.deepEqual(findActions("shutdown"), []);
+assert.deepEqual(findActions("shutdown").map(item => item.action), ["session"], "Open the power menu for shutdown");
 for (const input of ["dnd on", "DND ON", "Do Not Disturb ON"])
     assert.equal(findActions(input, {dnd: "Off"})[0].action, "dnd-on", input);
 for (const input of ["dnd off", "DND OFF", "Do Not Disturb OFF"])
@@ -64,6 +67,9 @@ const actionIds = new Set(findActions("").map(item => item.action));
 for (const id of ["home", "config", "notifications", "system", "power", "clipboard",
     "screenshot", "windows", "wallpaper"])
     assert.ok(actionIds.has(id), "missing navigation action: " + id);
+const settings = findActions("wireless settings")[0];
+assert.equal(settings.action, "settings-network");
+assert.equal(settings.name, "Wi-Fi & hotspot settings");
 const unavailable = findActions("system", {}, {system: false})[0];
 assert.equal(unavailable.action, "system");
 assert.equal(unavailable.disabled, true);

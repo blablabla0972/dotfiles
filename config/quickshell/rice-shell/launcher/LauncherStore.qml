@@ -1,27 +1,30 @@
 pragma ComponentBehavior: Bound
 
-import QtQuick
 import Quickshell
 import Quickshell.Io
 
-Item {
+FileView {
     id: store
-    visible: false
-
-    property alias path: stateFile.path
-    property var favorites: []
-    property var savedRecents: []
-    property var savedFrequency: ({})
-    property var savedCalculations: []
-    property bool recordApps: true
-    property bool recordCalculations: true
+    path: Quickshell.stateDir + "/launcher.json"
+    printErrors: false
+    property var stored: ({
+        favorites: [], recents: [], frequency: {}, calculations: [],
+        history: {apps: true, calculations: true},
+        search: {disabled: {}, exclusions: [], quicklinks: []}
+    })
+    readonly property var favorites: stored.favorites
+    readonly property var savedRecents: stored.recents
+    readonly property var savedCalculations: stored.calculations
+    readonly property var disabledSources: stored.search.disabled
+    readonly property var excludedPaths: stored.search.exclusions
+    readonly property var quicklinks: stored.search.quicklinks
     readonly property bool appsAllowed: Quickshell.env("RICE_LAUNCHER_MRU") !== "0"
     readonly property bool calculationsAllowed: Quickshell.env("RICE_LAUNCHER_CALC_HISTORY") !== "0"
     readonly property var recents: appsAllowed ? savedRecents : []
-    readonly property var frequency: appsAllowed ? savedFrequency : ({})
+    readonly property var frequency: appsAllowed ? stored.frequency : ({})
     readonly property var calculations: calculationsAllowed ? savedCalculations : []
-    readonly property bool rememberApps: appsAllowed && recordApps
-    readonly property bool rememberCalculations: calculationsAllowed && recordCalculations
+    readonly property bool rememberApps: appsAllowed && stored.history.apps
+    readonly property bool rememberCalculations: calculationsAllowed && stored.history.calculations
     property bool ready: false
     property bool writable: true
     property bool saveFailed: false
@@ -29,24 +32,38 @@ Item {
     property bool dirty: false
     property var beforeLoad: []
 
+    function strings(values, limit = Infinity): var {
+        return Array.from(new Set(values.filter(value => typeof value === "string"))).slice(0, limit);
+    }
+
     function load(contents: string): void {
         if (ready) return;
         try {
             const data = JSON.parse(contents);
-            if (!Array.isArray(data.favorites) || !Array.isArray(data.recents)
-                    || !Array.isArray(data.calculations)) throw new Error("Invalid fields");
-            favorites = Array.from(new Set(data.favorites.filter(value => typeof value === "string")));
-            recordApps = data.history?.apps !== false;
-            recordCalculations = data.history?.calculations !== false;
-            savedRecents = Array.from(new Set(data.recents.filter(value => typeof value === "string"))).slice(0, 32);
-            const counts = Object.create(null);
-            for (const id of savedRecents) {
+            if (![data.favorites, data.recents, data.calculations].every(value => Array.isArray(value)))
+                throw new Error("Invalid fields");
+            const recents = strings(data.recents, 32), frequency = Object.create(null);
+            for (const id of recents) {
                 const count = data.frequency?.[id];
-                if (Number.isInteger(count) && count > 0) counts[id] = Math.min(count, 10000);
+                if (Number.isInteger(count) && count > 0) frequency[id] = Math.min(count, 10000);
             }
-            savedFrequency = counts;
-            savedCalculations = data.calculations.filter(entry => entry
-                && typeof entry.expression === "string" && typeof entry.value === "string").slice(0, 20);
+            const search = data.search || {}, disabled = Object.create(null);
+            for (const key of Object.keys(search.disabled || {}))
+                if (/^[a-z]+$/.test(key) && search.disabled[key] === true) disabled[key] = true;
+            stored = {
+                favorites: strings(data.favorites), recents, frequency,
+                calculations: data.calculations.filter(entry => typeof entry?.expression === "string"
+                    && typeof entry.value === "string").slice(0, 20),
+                history: {apps: data.history?.apps !== false, calculations: data.history?.calculations !== false},
+                search: {
+                    disabled,
+                    exclusions: Array.isArray(search.exclusions)
+                        ? search.exclusions.filter(value => typeof value === "string").slice(0, 64) : [],
+                    quicklinks: Array.isArray(search.quicklinks) ? search.quicklinks.filter(link =>
+                        typeof link?.name === "string" && typeof link.target === "string"
+                        && link.name.length <= 96 && link.target.length <= 2048).slice(0, 50) : []
+                }
+            };
         } catch (error) {
             writable = false;
             console.warn("Could not read launcher state:", error.message);
@@ -57,11 +74,10 @@ Item {
     }
 
     function update(operation): void {
-        if (!ready) {
-            beforeLoad.push(operation);
-            return;
-        }
-        operation();
+        if (!ready) { beforeLoad.push(operation); return; }
+        const next = Object.assign({}, stored);
+        if (operation(next) === false) return;
+        stored = next;
         dirty = true;
         save();
     }
@@ -70,76 +86,86 @@ Item {
         if (!writable || !dirty || saving) return;
         saving = true;
         dirty = false;
-        stateFile.setText(JSON.stringify({
-            favorites, recents: savedRecents, frequency: savedFrequency, calculations: savedCalculations,
-            history: { apps: recordApps, calculations: recordCalculations }
-        }));
+        setText(JSON.stringify(stored));
     }
 
     function setHistoryRecording(kind: string, enabled: bool): void {
-        if (!ready || !writable) return;
-        if (kind === "apps" && appsAllowed && enabled !== recordApps)
-            update(() => { recordApps = enabled; });
-        else if (kind === "calculations" && calculationsAllowed && enabled !== recordCalculations)
-            update(() => { recordCalculations = enabled; });
+        const allowed = kind === "apps" ? appsAllowed : kind === "calculations" && calculationsAllowed;
+        if (allowed && stored.history[kind] !== enabled) setPreference("history", kind, enabled);
+    }
+
+    function setPreference(section: string, key: string, value): void {
+        if (ready && writable) update(next => { next[section] = Object.assign({}, next[section], {[key]: value}); });
+    }
+
+    function setSource(key: string, enabled: bool): void {
+        if (!/^[a-z]+$/.test(key)) return;
+        const disabled = Object.assign(Object.create(null), disabledSources);
+        if (enabled) delete disabled[key];
+        else disabled[key] = true;
+        setPreference("search", "disabled", disabled);
+    }
+
+    function setExclusions(paths): void {
+        setPreference("search", "exclusions", strings(paths.filter(value => typeof value === "string"
+            && /^(?:\/|~\/)/.test(value) && value.length <= 1024), 64));
+    }
+
+    function prepend(values, entry, matches, limit): var {
+        return [entry].concat(values.filter(value => !matches(value))).slice(0, limit);
+    }
+
+    function saveQuicklink(name: string, target: string): void {
+        if (!name.trim() || !target.trim() || target.length > 2048) return;
+        setPreference("search", "quicklinks", prepend(quicklinks, {name: name.trim().slice(0, 96), target},
+            link => link.target === target, 50));
+    }
+
+    function removeQuicklink(target: string): void {
+        setPreference("search", "quicklinks", quicklinks.filter(link => link.target !== target));
     }
 
     function toggleFavorite(id: string): void {
-        if (id) update(() => {
-            favorites = favorites.includes(id) ? favorites.filter(value => value !== id) : favorites.concat(id);
+        if (id) update(next => {
+            next.favorites = next.favorites.includes(id) ? next.favorites.filter(value => value !== id) : next.favorites.concat(id);
         });
     }
 
     function recordLaunch(id: string): void {
-        if (id && rememberApps) update(() => {
-            if (!rememberApps) return;
-            savedRecents = [id].concat(savedRecents.filter(value => value !== id)).slice(0, 32);
+        if (id && rememberApps) update(next => {
+            if (!rememberApps) return false;
+            next.recents = prepend(next.recents, id, recent => recent === id, 32);
             const counts = Object.create(null);
-            for (const recent of savedRecents) counts[recent] = savedFrequency[recent] || 0;
+            for (const recent of next.recents) counts[recent] = next.frequency[recent] || 0;
             counts[id] = Math.min(10000, counts[id] + 1);
-            savedFrequency = counts;
+            next.frequency = counts;
         });
     }
 
     function clearHistory(calculator: bool): void {
-        update(() => {
-            if (calculator) savedCalculations = [];
-            else {
-                savedRecents = [];
-                savedFrequency = Object.create(null);
-            }
-        });
+        update(next => Object.assign(next, calculator ? {calculations: []} : {recents: [], frequency: {}}));
     }
 
     function recordCalculation(expression: string, value: string): void {
-        if (!rememberCalculations || !expression || !value) return;
-        update(() => {
-            if (!rememberCalculations) return;
-            savedCalculations = [{expression, value}].concat(
-                savedCalculations.filter(entry => entry.expression !== expression)).slice(0, 20);
+        if (rememberCalculations && expression && value) update(next => {
+            if (!rememberCalculations) return false;
+            next.calculations = prepend(next.calculations, {expression, value}, entry => entry.expression === expression, 20);
         });
     }
 
-    FileView {
-        id: stateFile
-        path: Quickshell.stateDir + "/launcher.json"
-        printErrors: false
-        onLoaded: store.load(text())
-        onLoadFailed: (error) => {
-            store.writable = error === FileViewError.FileNotFound;
-            if (!store.writable) console.warn("Could not load launcher state:", error);
-            store.load('{"favorites":[],"recents":[],"calculations":[]}');
-        }
-        onSaved: {
-            store.saveFailed = false;
-            store.saving = false;
-            store.save();
-        }
-        onSaveFailed: (error) => {
-            console.warn("Could not save launcher state:", error);
-            store.saveFailed = true;
-            store.saving = false;
-            store.dirty = true;
-        }
+    onLoaded: load(text())
+    onLoadFailed: error => {
+        writable = error === FileViewError.FileNotFound;
+        if (!writable) console.warn("Could not load launcher state:", error);
+        load('{"favorites":[],"recents":[],"calculations":[]}');
+    }
+    onSaved: {
+        saveFailed = saving = false;
+        save();
+    }
+    onSaveFailed: error => {
+        console.warn("Could not save launcher state:", error);
+        saveFailed = dirty = true;
+        saving = false;
     }
 }

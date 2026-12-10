@@ -41,7 +41,7 @@ cd ~/Projects/dotfiles
 
 `--all` and an explicit `noctalia` selector can install `state/noctalia/settings.toml`; add `--no-state` to preserve the destination machine's runtime session settings. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for test commands, file ownership, and task completion checks.
 
-Để bật kéo cửa sổ sang workspace ở mép trên, build plugin và trình chụp preview với header khớp bản Hyprland đang chạy, cùng `json-c`, `wayland-client`, `wayland-protocols` và `wayland-scanner`. Rice Shell sẽ nạp plugin đã build khi đăng nhập.
+Để bật kéo cửa sổ sang workspace ở mép trên, build plugin với header khớp bản Hyprland đang chạy và `json-c`. Rice Shell sẽ nạp plugin đã build khi đăng nhập.
 
 ```bash
 cmake -S . -B build
@@ -79,7 +79,17 @@ Mục `state/noctalia/settings.toml` lưu trạng thái session và bố cục w
 
 ## Hệ sinh thái và đường chạy mặc định
 
-`config/hypr/config/autostart.lua` gọi `config/hypr/scripts/start-rice-shell.sh`. Script kiểm tra đúng config `rice-shell`, chờ IPC `rice health` sẵn sàng rồi mới xác nhận khởi động; wallpaper switcher chạy riêng không chặn shell. Noctalia chỉ được khởi động khi Quickshell không còn instance rice nào. Rice bật notification mặc định; chạy preview với `ENABLE_NOTIFICATIONS=0` để không chiếm `org.freedesktop.Notifications`. Cấu hình và state Noctalia vẫn được giữ để khôi phục hệ cũ.
+UWSM khởi động `rice-shell.service` trong phiên Hyprland. Systemd quản lý cây tiến trình,
+chờ IPC theo PID và chuyển sang Safe Mode nếu Quickshell không khởi động được sau ba lần.
+Quickshell phải khớp phiên bản Qt đang chạy. `~/.local/bin/quickshell` và `qs` ưu tiên gói hệ thống
+tương thích, rồi dùng bản build cục bộ tại `~/.local/opt/quickshell/current` nếu bản đó khớp Qt.
+
+Trên máy live, `~/.config/{hypr,quickshell,rice}` trỏ vào `~/Projects/dotfiles-live/config/`.
+Bật Safe Mode bằng **Super+Ctrl+Shift+F12** và khởi động lại Rice bằng **Super+Ctrl+Shift+R**.
+**Super+Enter** mở terminal để kiểm tra hoặc sửa cấu hình khi Rice dừng.
+Dùng `journalctl --user -b -u rice-shell.service` để xem lỗi khởi động.
+Wallpaper switcher là một cấu hình Quickshell riêng. Với preview trực tiếp, dùng
+`ENABLE_NOTIFICATIONS=0` để preview không chiếm `org.freedesktop.Notifications`.
 
 ### Noctalia legacy / khôi phục
 

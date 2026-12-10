@@ -31,18 +31,17 @@ FloatingWindow {
     property WindowLayoutStore layoutState: null
     readonly property bool reducedMotion: !!preferences?.reduceMotion
     readonly property bool compact: !!preferences?.compactRows
-    readonly property bool wide: contentItem.width > 880
-    readonly property int sidebarWidth: 232
-    readonly property int pageGutter: wide ? 28 : 22
+    readonly property int sidebarWidth: 244
+    // Leave room for two-column controls and their labels beside the sidebar.
+    readonly property bool wide: contentItem.width >= sidebarWidth + 2 * Tokens.spaceXl + 600
+    readonly property int pageGutter: wide ? Tokens.spaceXl : Tokens.spaceLg
     readonly property int pageLimit: 820
     readonly property var page: Registry.pageFor(route || "appearance")
     readonly property bool showingResults: Registry.normalize(searchField.text).length > 0
+    readonly property var matchingRoutes: showingResults ? Registry.search(searchField.text) : []
     readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.background, 4.5)
-    readonly property color subdued: Registry.readable(Tokens.text_secondary, Tokens.surface_low, 4.5)
-    readonly property color selection: Qt.tint(Tokens.surface_low,
-        Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18))
-    readonly property color divider: Qt.tint(Tokens.surface_low,
-        Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.55))
+    readonly property color subdued: Registry.readable(Tokens.text_secondary, Tokens.cardFill, 4.5)
+    readonly property color divider: Tokens.panelLine
 
     signal dismissed()
     signal openWallpaper()
@@ -89,6 +88,7 @@ FloatingWindow {
         routeMessage = "";
         categories = false;
         route = next;
+        nav.currentIndex = Registry.pages.indexOf(page);
         generation++;
         scheduleFocus();
     }
@@ -118,6 +118,32 @@ FloatingWindow {
         else currentPage.heading.forceActiveFocus();
     }
 
+    function selectCategory(): void {
+        const category = Registry.pages[nav.currentIndex];
+        if (category) navigate(category.id);
+    }
+
+    function openSearchResult(): void {
+        const result = matchingRoutes[results.currentIndex];
+        if (result) navigate(result.route);
+    }
+
+    function revealFocusedControl(item: Item): void {
+        if (!view.visible || !item || item === currentPage.heading) return;
+        for (let owner = item.parent; owner; owner = owner.parent) {
+            if (owner !== currentPage) continue;
+            const top = item.mapToItem(view, 0, 0).y;
+            const bottom = top + item.height;
+            const inset = Tokens.spaceSm;
+            let dy = 0;
+            if (top < inset) dy = top - inset;
+            else if (bottom > view.height - inset) dy = bottom - view.height + inset;
+            if (dy)
+                view.contentY = Math.max(0, Math.min(view.contentY + dy, view.contentHeight - view.height));
+            return;
+        }
+    }
+
     function scheduleFocus(): void {
         if (!currentPage.loaded) return;
         const request = generation;
@@ -125,7 +151,10 @@ FloatingWindow {
             if (!root || request !== root.generation || !root.visible || !currentPage.loaded
                     || searchField.text.length || (!root.wide && root.categories)) return;
             const target = (restore && restore.focus) || route.split("#")[1];
-            const row = target && currentPage.findItem(target);
+            const details = Registry.detailTarget(route);
+            if (details) currentPage.openConnectionDetails(details);
+            const row = (!restore && details && currentPage.findItem(details))
+                || (target && currentPage.findItem(target));
             if (!restore && target && !row)
                 root.routeMessage = qsTr("The requested setting is no longer available.");
             view.contentY = Math.max(0, Math.min(
@@ -148,13 +177,15 @@ FloatingWindow {
             const focusItem = target.activeFocusItem;
             if (focusItem && !searchField.activeFocus && !results.activeFocus)
                 root.beforeSearch = focusItem;
+            if (focusItem?.focusReason === Qt.TabFocusReason || focusItem?.focusReason === Qt.BacktabFocusReason)
+                root.revealFocusedControl(focusItem);
         }
     }
 
     Control {
         anchors.fill: parent
-        font.family: "Noto Sans"
-        font.pixelSize: 14
+        font.family: Tokens.fontFamily
+        font.pixelSize: Tokens.textSection
         palette.window: Tokens.background
         palette.windowText: root.ink
         palette.base: Tokens.surface_low
@@ -164,32 +195,53 @@ FloatingWindow {
         palette.highlight: Tokens.accent
         palette.highlightedText: Registry.readable(Tokens.on_accent, Tokens.accent, 4.5)
 
+        Keys.onEscapePressed: event => {
+            if (searchField.activeFocus && searchField.inputMethodComposing) {
+                event.accepted = false;
+                return;
+            }
+            if (searchField.text.length) root.endSearch();
+            else root.visible = false;
+        }
+
         contentItem: ColumnLayout {
             spacing: 0
 
             RowLayout {
+                id: header
                 Layout.fillWidth: true
-                Layout.leftMargin: 16
-                Layout.rightMargin: 16
-                Layout.topMargin: 10
-                Layout.bottomMargin: 10
-                spacing: 10
+                Layout.leftMargin: Tokens.spaceLg
+                Layout.rightMargin: Tokens.spaceLg
+                Layout.topMargin: Tokens.spaceMd
+                Layout.bottomMargin: Tokens.spaceMd
+                spacing: Tokens.spaceMd
 
                 Choice {
+                    id: backButton
                     symbol: "back"
                     opacity: enabled ? 1 : 0.35
                     enabled: root.showingResults || root.history.length > 0 || (!root.wide && !root.categories)
                     Accessible.name: root.wide ? qsTr("Back") : qsTr("Back to categories")
                     onClicked: root.back()
                 }
-                Item { Layout.fillWidth: root.wide; visible: root.wide }
+                Label {
+                    visible: root.wide
+                    Layout.preferredWidth: root.sidebarWidth + 1 + root.pageGutter
+                        - header.Layout.leftMargin - backButton.implicitWidth - 2 * header.spacing
+                    text: qsTr("Settings")
+                    elide: Text.ElideRight
+                    font.pixelSize: Tokens.textTitle
+                    font.weight: Font.DemiBold
+                    color: root.ink
+                    Accessible.role: Accessible.Heading
+                }
                 TextField {
                     id: searchField
                     objectName: "settings-search"
                     Layout.fillWidth: true
                     Layout.preferredWidth: 400
                     Layout.minimumWidth: 130
-                    Layout.maximumWidth: root.wide ? 620 : Infinity
+                    Layout.maximumWidth: root.wide ? 480 : Infinity
                     implicitHeight: 40
                     leftPadding: 40
                     rightPadding: searchField.text.length ? 44 : (root.wide ? 80 : 14)
@@ -199,8 +251,8 @@ FloatingWindow {
                     selectByMouse: true
                     maximumLength: 128
                     background: Rectangle {
-                        radius: 9
-                        color: Tokens.surface
+                        radius: Tokens.controlRadius
+                        color: Tokens.panelFill
                         border.width: searchField.activeFocus ? 2 : 1
                         border.color: searchField.activeFocus ? Registry.readable(Tokens.focus_ring, color, 3) : root.divider
                         SettingsIcon {
@@ -242,7 +294,7 @@ FloatingWindow {
                         Accessible.name: qsTr("Clear search")
                         onClicked: root.endSearch()
                     }
-                    onAccepted: if (!inputMethodComposing && results.currentItem) root.navigate(results.currentItem.modelData.route)
+                    onAccepted: if (!inputMethodComposing) root.openSearchResult()
                     Keys.onEscapePressed: event => {
                         if (inputMethodComposing) event.accepted = false;
                         else root.endSearch();
@@ -286,19 +338,22 @@ FloatingWindow {
                     Layout.preferredWidth: root.sidebarWidth
                     Layout.fillWidth: !root.wide
                     Layout.fillHeight: true
-                    color: Tokens.surface_low
+                    color: Tokens.cardFill
 
                     ListView {
                         id: nav
                         anchors.fill: parent
-                        anchors.margins: 10
-                        anchors.topMargin: 14
-                        spacing: 2
+                        anchors.margins: Tokens.spaceMd
+                        anchors.topMargin: Tokens.spaceLg
+                        spacing: Tokens.spaceXs
                         clip: true
+                        activeFocusOnTab: visible
                         keyNavigationEnabled: true
                         model: Registry.pages
-                        Keys.onReturnPressed: if (currentItem) root.navigate(currentItem.modelData.id)
-                        Keys.onEnterPressed: if (currentItem) root.navigate(currentItem.modelData.id)
+                        Accessible.name: qsTr("Settings categories")
+                        Keys.onReturnPressed: root.selectCategory()
+                        Keys.onEnterPressed: root.selectCategory()
+                        Keys.onSpacePressed: root.selectCategory()
                         delegate: ColumnLayout {
                             id: navRow
                             required property int index
@@ -308,12 +363,12 @@ FloatingWindow {
 
                             Label {
                                 Layout.leftMargin: 12
-                                Layout.topMargin: navRow.index === 0 ? 3 : 15
-                                Layout.bottomMargin: 3
+                                Layout.topMargin: navRow.index === 0 ? Tokens.spaceXs : Tokens.spaceMd
+                                Layout.bottomMargin: Tokens.spaceXs
                                 visible: navRow.index === 0
                                     || Registry.pages[navRow.index - 1].group !== navRow.modelData.group
                                 text: navRow.modelData.group
-                                font.pixelSize: 12
+                                font.pixelSize: Tokens.textSmall
                                 font.weight: Font.DemiBold
                                 color: root.subdued
                                 Accessible.role: Accessible.Heading
@@ -326,9 +381,10 @@ FloatingWindow {
                                 symbol: navRow.modelData.icon
                                 Accessible.name: text
                                 selectedPage: !root.showingResults && navRow.modelData.id === root.page.id
-                                highlighted: selectedPage || (nav.activeFocus && navRow.ListView.isCurrentItem)
+                                highlighted: selectedPage
+                                keyboardCurrent: nav.activeFocus && navRow.ListView.isCurrentItem
                                 Accessible.selected: selectedPage
-                                onActiveFocusChanged: if (activeFocus) nav.currentIndex = navRow.index
+                                focusPolicy: Qt.NoFocus
                                 onClicked: root.navigate(navRow.modelData.id)
                             }
                         }
@@ -351,7 +407,7 @@ FloatingWindow {
                         id: currentPage
                         objectName: "settings-page"
                         x: Math.max(root.pageGutter, (view.width - width) / 2)
-                        y: root.wide ? 26 : 20
+                        y: root.wide ? Tokens.spaceXl : Tokens.spaceLg
                         width: Math.max(0, Math.min(root.pageLimit, view.width - 2 * root.pageGutter))
                         page: root.page
                         detailRoute: root.route.split("#")[1] || ""
@@ -366,7 +422,7 @@ FloatingWindow {
                         opacity: loaded ? 1 : 0
                         Behavior on opacity {
                             enabled: !root.reducedMotion
-                            NumberAnimation { duration: 150 }
+                            NumberAnimation { duration: Tokens.surfaceMotion; easing.type: Easing.OutCubic }
                         }
                     }
 
@@ -384,24 +440,20 @@ FloatingWindow {
                     Layout.margins: root.pageGutter
                     spacing: 10
 
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("Search results")
-                        font.pixelSize: 25
-                        font.weight: Font.DemiBold
-                        Accessible.role: Accessible.Heading
-                    }
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: Tokens.spaceMd
                         Label {
                             Layout.fillWidth: true
-                            text: results.count === 1 ? qsTr("1 matching setting") : qsTr("%1 matching settings").arg(results.count)
-                            color: root.subdued
+                            text: qsTr("Search results")
+                            font.pixelSize: Tokens.textTitle
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
                         }
                         Label {
-                            visible: root.wide && results.count > 0
-                            text: qsTr("↑ ↓  Navigate   ·   Enter  Open")
-                            font.pixelSize: 12
+                            visible: results.count > 0
+                            text: results.count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(results.count)
+                            font.pixelSize: Tokens.textSmall
                             color: root.subdued
                         }
                     }
@@ -412,12 +464,14 @@ FloatingWindow {
                         clip: true
                         spacing: 4
                         activeFocusOnTab: root.showingResults && count > 0
-                        model: root.showingResults ? Registry.search(searchField.text) : []
+                        model: root.matchingRoutes
                         onModelChanged: currentIndex = model.length ? 0 : -1
                         onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
                         keyNavigationEnabled: true
-                        Keys.onReturnPressed: if (currentItem) root.navigate(currentItem.modelData.route)
-                        Keys.onEnterPressed: if (currentItem) root.navigate(currentItem.modelData.route)
+                        Accessible.name: qsTr("Search results")
+                        Keys.onReturnPressed: root.openSearchResult()
+                        Keys.onEnterPressed: root.openSearchResult()
+                        Keys.onSpacePressed: root.openSearchResult()
                         Keys.onEscapePressed: root.endSearch()
                         Keys.onUpPressed: event => {
                             event.accepted = currentIndex === 0;
@@ -431,7 +485,9 @@ FloatingWindow {
                             subtitle: modelData.page
                             symbol: modelData.icon
                             Accessible.description: modelData.page
-                            highlighted: activeFocus || ListView.isCurrentItem
+                            highlighted: ListView.isCurrentItem
+                            keyboardCurrent: results.activeFocus && ListView.isCurrentItem
+                            focusPolicy: Qt.NoFocus
                             onClicked: root.navigate(modelData.route)
                         }
                         ColumnLayout {
@@ -471,15 +527,16 @@ FloatingWindow {
         id: choice
         property string symbol
         property bool selectedPage: false
+        property bool keyboardCurrent: false
         property string subtitle
-        readonly property color textBase: fill.color.a ? fill.color : Tokens.surface_low
+        readonly property color textBase: fill.color.a ? fill.color : Tokens.cardFill
         readonly property color foreground: Registry.readable(Tokens.text_primary, textBase, 4.5)
-        implicitWidth: text ? contentItem.implicitWidth + leftPadding + rightPadding : 38
-        implicitHeight: subtitle ? 58 : root.compact ? 32 : 36
-        leftPadding: text ? 11 : 0
-        rightPadding: text ? 8 : 0
+        implicitWidth: text ? contentItem.implicitWidth + leftPadding + rightPadding : Tokens.rowHeight + 2
+        implicitHeight: subtitle ? 56 : root.compact ? Tokens.rowHeight - 4 : Tokens.rowHeight
+        leftPadding: text ? Tokens.spaceMd : 0
+        rightPadding: text ? Tokens.spaceSm : 0
         contentItem: RowLayout {
-            spacing: 10
+            spacing: Tokens.spaceMd
             Item {
                 visible: choice.symbol.length > 0
                 implicitWidth: 20
@@ -503,25 +560,27 @@ FloatingWindow {
                     Layout.fillWidth: true
                     text: choice.text
                     elide: Text.ElideRight
-                    font.pixelSize: choice.subtitle ? 14 : 13
+                    font.pixelSize: choice.subtitle ? Tokens.textSection : Tokens.textBody
                     font.weight: choice.highlighted ? Font.DemiBold : Font.Medium
                     color: choice.foreground
                 }
                 Label {
                     visible: choice.subtitle.length > 0
                     text: choice.subtitle
-                    font.pixelSize: 12
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    font.pixelSize: Tokens.textSmall
                     color: Registry.readable(Tokens.text_secondary, choice.textBase, 4.5)
                 }
             }
         }
         background: Rectangle {
             id: fill
-            radius: 8
-            color: choice.down ? Tokens.surface_high : choice.highlighted ? root.selection
-                : choice.hovered ? Tokens.surface : "transparent"
-            border.width: choice.visualFocus ? 2 : 0
-            border.color: Registry.readable(Tokens.focus_ring, choice.highlighted ? root.selection : Tokens.surface_low, 3)
+            radius: Tokens.controlRadius
+            color: choice.down ? Tokens.pressedFill : choice.highlighted ? Tokens.selectedFill
+                : choice.hovered ? Tokens.hoverFill : "transparent"
+            border.width: choice.visualFocus || choice.keyboardCurrent ? 2 : 0
+            border.color: Registry.readable(Tokens.focus_ring, choice.textBase, 3)
             Rectangle {
                 anchors.left: parent.left
                 anchors.leftMargin: 2
@@ -530,11 +589,11 @@ FloatingWindow {
                 height: 16
                 radius: 2
                 visible: choice.selectedPage
-                color: Registry.readable(Tokens.accent, root.selection, 3)
+                color: Registry.readable(Tokens.accent, Tokens.selectedFill, 3)
             }
             Behavior on color {
                 enabled: !root.reducedMotion
-                ColorAnimation { duration: 120 }
+                ColorAnimation { duration: Tokens.fastMotion }
             }
         }
     }

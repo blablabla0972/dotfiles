@@ -38,7 +38,7 @@ SpinBox {
         color: field.ink
         background: Rectangle {
             radius: 6
-            color: field.down.pressed ? Tokens.surface_high : Tokens.surface_low
+            color: field.down.pressed ? Tokens.pressedFill : Tokens.cardFill
         }
     }
     up.indicator: Label {
@@ -53,13 +53,13 @@ SpinBox {
         color: field.ink
         background: Rectangle {
             radius: 6
-            color: field.up.pressed ? Tokens.surface_high : Tokens.surface_low
+            color: field.up.pressed ? Tokens.pressedFill : Tokens.cardFill
         }
     }
     background: Rectangle {
-        color: Tokens.surface
-        radius: 9
+        color: Tokens.panelFill
+        radius: Tokens.controlRadius
         border.width: field.activeFocus ? 2 : 1
-        border.color: field.activeFocus ? Registry.readable(Tokens.focus_ring, color, 3) : Tokens.outline
+        border.color: field.activeFocus ? Registry.readable(Tokens.focus_ring, color, 3) : Tokens.panelLine
     }
 }

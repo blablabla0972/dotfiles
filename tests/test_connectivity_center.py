@@ -9,6 +9,41 @@ from pathlib import Path
 
 
 class ConnectivityCenterTest(unittest.TestCase):
+    def test_settings_detail_routes_round_trip(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js executable is unavailable")
+
+        registry = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/settings/Registry.js"
+        result = subprocess.run(
+            [node, "-e", r'''
+const assert = require("node:assert/strict");
+const { readFileSync } = require("node:fs");
+const { runInNewContext } = require("node:vm");
+const registry = { qsTr: value => value };
+runInNewContext(readFileSync(process.argv[1], "utf8").replace(/^\.(pragma|import)\b.*$/gm, ""), registry);
+
+for (const [section, target] of [
+    ["network#wifi", JSON.stringify(["wlan1", "Café #2 / guest", 4])],
+    ["bluetooth#bluetooth", "/org/bluez/hci0/dev_00_11_22_33_44_55"]
+]) {
+    const route = section + "#" + encodeURIComponent(target);
+    assert.equal(registry.validRoute(route), true, "valid detail route: " + route);
+    assert.equal(registry.detailTarget(route), target);
+}
+assert.equal(registry.validRoute("connectivity#wifi"), true);
+assert.equal(registry.validRoute("network#hotspot"), true);
+assert.equal(registry.detailTarget("network#wifi"), "");
+assert.equal(registry.validRoute("network#hotspot#anything"), false);
+assert.equal(registry.validRoute("network#wifi#one#two"), false);
+assert.equal(registry.validRoute("bluetooth#bluetooth#%E0%A4%A"), false);
+''', str(registry)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_connectivity_center_loads_only_selected_menu_and_routes_escape_offscreen(self):
         qs = shutil.which("qs")
         if qs is None:
@@ -78,6 +113,15 @@ class ConnectivityCenterTest(unittest.TestCase):
                     center.pageSelected.connect(selected => center.currentPage = selected);
                     if (center.handleEscape() !== false || closeRequests !== 0)
                         return fail("idle Wi-Fi Escape should pass through to the owner");
+                    center.compactMenu = true;
+                    const hotspotSettings = findObject(wifiPage,
+                        object => object.objectName === "wifiCompactHotspotSettings");
+                    if (!hotspotSettings || !hotspotSettings.visible) return fail("Hotspot Settings shortcut is missing");
+                    let requestedRoute = "";
+                    center.requestSettings.connect(route => requestedRoute = route);
+                    hotspotSettings.clicked();
+                    if (requestedRoute !== "network#hotspot") return fail("Hotspot Settings route was not forwarded");
+                    center.compactMenu = false;
                     center.selectPage("bluetooth");
                 }} else if (step === 1) {{
                     if (!bluetoothPage || wifiPage) return fail("Bluetooth menu should be isolated");
@@ -101,6 +145,13 @@ class ConnectivityCenterTest(unittest.TestCase):
                     hotspotPage.visible = false;
                     if (hotspotPage.passwordText !== "" || hotspotPage.revealPassword !== false)
                         return fail("HotspotDrawer should clear secrets on invisible");
+                    center.compactMenu = true;
+                    center.currentPage = "";
+                    if (center.wifiLoaded || center.bluetoothLoaded || center.hotspotLoaded)
+                        return fail("closed anchored menu kept a page loaded");
+                    center.currentPage = "bluetooth";
+                    if (!center.bluetoothLoaded || center.wifiLoaded || center.hotspotLoaded)
+                        return fail("reopened anchored menu did not load its selected page");
                     console.log("CONNECTIVITY_CENTER_PASS");
                     Qt.quit();
                 }}
