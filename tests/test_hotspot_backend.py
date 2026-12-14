@@ -754,5 +754,70 @@ class HotspotBackendTests(unittest.TestCase):
         self.assertNotIn(foreign_active, self.nm.deactivate_calls)
 
 
+    def test_qml_worker_retry_stops_after_error_snapshot_and_can_reopen(self):
+        import os
+        import shutil
+        import subprocess
+        from tempfile import TemporaryDirectory
+
+        from qml_fixture import copy_component, isolated_qs_env
+
+        if not shutil.which("quickshell"):
+            self.skipTest("Quickshell required")
+        with TemporaryDirectory(prefix="rice-hotspot-recovery-") as directory:
+            base = Path(directory)
+            copy_component(base, "services/Hotspot.qml")
+            source = base / "services/Hotspot.qml"
+            source.write_text(source.read_text().replace("interval: 1200", "interval: 60"))
+            (base / "services/qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\n")
+            (base / "services/hotspot_backend.py").write_text('''import json, os, pathlib, sys
+base = pathlib.Path(os.environ["HOME"])
+with (base / "starts").open("a") as starts:
+    starts.write("start\\n")
+available = (base / "available").exists()
+print(json.dumps({"ok": available, "snapshot": {"available": available}}), flush=True)
+if not available:
+    sys.exit(1)
+for ignored in sys.stdin:
+    raise RuntimeError("no operation should be replayed")
+''')
+            (base / "shell.qml").write_text('''import QtQuick
+import Quickshell
+import Quickshell.Io
+import "services"
+ShellRoot {
+    property bool workerAvailable: Hotspot.available
+    FileView {
+        id: starts; path: Quickshell.shellDir + "/starts"
+        blockAllReads: true; printErrors: false
+    }
+    Timer {
+        interval: 600; running: true
+        onTriggered: {
+            starts.reload();
+            if (starts.text().trim().split("\n").length !== 3 || Hotspot.backendProcess.running)
+                return Qt.exit(31);
+            ready.exec(["touch", Quickshell.shellDir + "/available"]);
+        }
+    }
+    Process { id: ready; onExited: Hotspot.refresh() }
+    Timer {
+        interval: 1050; running: true
+        onTriggered: {
+            starts.reload();
+            if (!Hotspot.available || Hotspot.errorMessage || starts.text().trim().split("\n").length !== 4)
+                return Qt.exit(32);
+            Qt.quit();
+        }
+    }
+}
+'''.replace('split("\n")', 'split("\\n")'))
+            env = dict(isolated_qs_env(base), DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no-bus")
+            result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr +
+                             (base / "starts").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

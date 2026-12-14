@@ -25,7 +25,7 @@ Rectangle {
             model: [
                 { kind: "microphone", icon: "󰍬", label: qsTr("Microphone in use") },
                 { kind: "camera", icon: "󰄀", label: qsTr("Camera in use") },
-                { kind: "screen", icon: "󰍹", label: qsTr("Screen sharing active") }
+                { kind: "screen", icon: "󰍹", label: qsTr("Portal screen sharing active") }
             ].filter(entry => CaptureActivity.active.includes(entry.kind))
 
             Text {

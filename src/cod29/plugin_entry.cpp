@@ -648,16 +648,20 @@ static void schedulePreview(SP<CEventLoopTimer> timer, void*) {
     const auto output = monitor->logicalBox();
     const auto now = Time::steadyNow();
     const auto pointer = g_pInputManager->getMouseCoordsInternal();
+    const auto target = g_layoutManager->dragController()->target();
+    const auto dragged = g_overviewWindow ? g_overviewWindow : (target ? target->window() : nullptr);
+    const auto source = dragged && dragged->m_workspace ? dragged->m_workspace->numberedID().value_or(-1) : -1;
     const auto queue = [&](const WorkspaceCard& card, size_t slot) {
         const auto box = previewBox(card);
         if (box.empty() || !output.containsPoint(box.middle()))
             return false;
-        if (card.id == hovered) {
+        const bool isHovered = card.id == hovered;
+        if (isHovered && (card.id != source || g_projectedGeometry)) {
             if (g_projectedGeometry && g_projectedGeometry->placement.workspaceId == hovered &&
                 g_projectedGeometry->pointer == pointer && now - g_projectedGeometry->refreshedAt < IDLE_TARGET_INTERVAL)
                 return false;
         } else if (const auto cached = g_cardFrames.find(card.id); cached != g_cardFrames.end() && cached->second.ready &&
-                   now - cached->second.refreshedAt < BACKGROUND_PREVIEW_INTERVAL) {
+                   now - cached->second.refreshedAt < (isHovered ? IDLE_TARGET_INTERVAL : BACKGROUND_PREVIEW_INTERVAL)) {
             return false;
         }
         const auto workspace = workspaceById(card.id);

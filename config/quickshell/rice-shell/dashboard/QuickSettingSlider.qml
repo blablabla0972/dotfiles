@@ -56,7 +56,7 @@ FocusScope {
             width: visible ? 16 : 0
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: root.icon
+            text: root.compact ? root.icon : ""
             font.family: Tokens.iconFamily
             font.pixelSize: 15
             color: root.previewing ? Tokens.statusAccent : Tokens.text_secondary
@@ -168,7 +168,7 @@ FocusScope {
 
             Behavior on scale {
                 enabled: !Tokens.reduceMotion
-                onEnabledChanged: if (!enabled && animation.running)
+                onEnabledChanged: if (!enabled && animation?.running)
                     thumb.scale = Qt.binding(() => thumb.targetScale)
                 NumberAnimation { duration: pointer.pressed ? Tokens.pressMotion : Tokens.fastMotion; easing.type: Easing.OutCubic }
             }
@@ -179,7 +179,9 @@ FocusScope {
             x: 4
             width: 16
             anchors.verticalCenter: parent.verticalCenter
-            text: root.icon
+            // Hidden labels still lay out text and can trigger font fallback.
+            text: root.compact ? "" : root.icon
+            font.family: Tokens.iconFamily
             font.pixelSize: 14
             horizontalAlignment: Text.AlignHCenter
             color: Tokens.on_accent
@@ -236,7 +238,7 @@ FocusScope {
     Behavior on displayedValue {
         enabled: !pointer.pressed && !Tokens.reduceMotion
         // Resubmit the target to stop an animation already in flight.
-        onEnabledChanged: if (!enabled && animation.running)
+        onEnabledChanged: if (!enabled && animation?.running)
             root.displayedValue = Qt.binding(() => root.displayTarget)
         NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
     }

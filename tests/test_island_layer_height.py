@@ -1,4 +1,4 @@
-"""Check the native QML layer span and delayed height release across reversals."""
+"""Check the native QML layer span and delayed buffer release across reversals."""
 
 import json
 import os
@@ -93,6 +93,10 @@ ShellRoot {
                         islandWindow.targetScreen.width = 1101;
                         break;
                     case 7:
+                        islandWindow.hasMedia = false;
+                        islandWindow.activeMode = IslandState.State.ACTIVITY_EXPANDED;
+                        break;
+                    case 8:
                         console.log("LAYER_BOUNDS:" + JSON.stringify(islandWindow.samples));
                         Qt.quit();
                         return;
@@ -119,15 +123,17 @@ ShellRoot {
         lines = [line.split("LAYER_BOUNDS:", 1)[1] for line in result.stdout.splitlines()
                  if "LAYER_BOUNDS:" in line]
         self.assertEqual(len(lines), 1, result.stdout[-1800:])
-        idle, osd, dashboard, closing, reversed_motion, settled, media, narrow = json.loads(lines[0])
-        self.assertEqual(idle, [248, 712, 1622, 46])
-        self.assertEqual(osd, [248, 712, 1622, 65])
-        self.assertEqual(dashboard, [248, 712, 1622, 602])
+        idle, osd, dashboard, closing, reversed_motion, settled, media, narrow, activity = json.loads(lines[0])
+        # Hyprland can scale a previous buffer as the layer resizes. A fixed
+        # QML center alone cannot prevent a horizontal jump in that frame.
+        for sample in (idle, osd, dashboard, closing, reversed_motion, settled, media):
+            self.assertEqual(sample[:3], [248, 712, 1622], sample)
+            self.assertEqual(sample[0] + sample[1], 960, sample)
+        self.assertEqual((idle[3], osd[3], dashboard[3], media[3]), (46, 65, 602, 198))
         self.assertEqual(closing, dashboard)
         self.assertEqual(reversed_motion, dashboard)
         self.assertEqual(settled, dashboard)
-        self.assertEqual(media, [248, 712, 1622, 198])
-        for sample in (idle, osd, dashboard, closing, reversed_motion, settled, media):
-            self.assertEqual(sample[0] + sample[1], 960, sample)
         self.assertEqual(narrow[0] + narrow[1], 550.5)
         self.assertLessEqual(narrow[0] + narrow[2], 1101)
+        self.assertEqual(activity[:3], narrow[:3])
+        self.assertGreaterEqual(activity[3], 206)

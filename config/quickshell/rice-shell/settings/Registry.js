@@ -60,12 +60,15 @@ var pages = [
         launcherAction: ["battery idle lock pin", "󰐥"], rows: [
         ["battery", qsTr("Battery"), "charge energy pin sạc"],
         ["power-profile", qsTr("Power mode"), "battery saver balanced performance tiết kiệm hiệu năng"],
+        ["adaptive-presentation", qsTr("Adaptive presentation"), "adaptive presentation efficiency power saver balanced"],
         ["awake", qsTr("Keep awake"), "caffeine idle sleep thức tắt ngủ"],
         ["lock-idle", qsTr("Lock and idle"), "screen timeout sleep khóa ngủ"]
     ] },
     { id: "notifications", label: qsTr("Notifications"), group: qsTr("System"), icon: "notifications", summary: qsTr("Choose when notification popups appear."),
         launcherAction: ["alerts dnd thong bao", "󰂚", "Notification"], rows: [
-        ["do-not-disturb", qsTr("Do Not Disturb"), "dnd notifications popups không làm phiền thông báo"]
+        ["do-not-disturb", qsTr("Do Not Disturb"), "dnd notifications popups không làm phiền thông báo"],
+        ["auto-dnd-focus", qsTr("During Focus Timer"), "automatic dnd focus timer tập trung"],
+        ["auto-dnd-fullscreen", qsTr("During fullscreen"), "automatic dnd fullscreen toàn màn hình"]
     ] },
     { id: "maintenance", label: qsTr("Maintenance"), group: qsTr("System"), icon: "maintenance", summary: qsTr("Check shell health and manage settings backups."),
         launcherAction: ["diagnostics backups recovery", "󰒔"], rows: [
@@ -86,6 +89,9 @@ var extraRows = {
         ["shell-showBattery", qsTr("Battery indicator"), "top bar battery pin"],
         ["shell-showClockSeconds", qsTr("Clock seconds"), "top bar time clock seconds giây đồng hồ"],
         ["shell-showMediaPreview", qsTr("Media preview"), "dynamic island music track artwork nhạc"],
+        ["shell-liveActivities", qsTr("Live Activities"), "dynamic island recording activity capsule tác vụ trực tiếp"],
+        ["shell-showFocusActivity", qsTr("Focus timer"), "countdown focus timer tập trung đếm ngược"],
+        ["shell-showExternalActivities", qsTr("Tracked tasks"), "task build download transfer tiến độ"],
         ["shell-volumeOsd", qsTr("Volume feedback"), "osd popup sound volume âm lượng"],
         ["shell-brightnessOsd", qsTr("Brightness feedback"), "osd popup backlight độ sáng"],
         ["shell-microphoneOsd", qsTr("Microphone feedback"), "osd popup microphone mute mic"]

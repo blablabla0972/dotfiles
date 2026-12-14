@@ -817,7 +817,7 @@ Item {
                                     color: wifiSwitch.checked ? Tokens.on_accent : (root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary)
                                     Behavior on x {
                                         enabled: !Tokens.reduceMotion
-                                        onEnabledChanged: if (!enabled && animation.running)
+                                        onEnabledChanged: if (!enabled && animation?.running)
                                             switchThumb.x = Qt.binding(() => switchThumb.targetX)
                                         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                                     }
@@ -859,7 +859,8 @@ Item {
                                     to: 360
                                     duration: 1000
                                     loops: Animation.Infinite
-                                    running: root.isScanning && !root.settingsPage && !Tokens.reduceMotion
+                                    running: refreshIcon.visible && root.isScanning
+                                        && !root.settingsPage && !Tokens.reduceMotion
                                 }
                             }
 

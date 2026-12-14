@@ -20,7 +20,11 @@ ShellRoot {
     property var rows
     property var repeater
     property int phase: 0
-    FloatingWindow { id: bar; implicitWidth: 800; implicitHeight: 48; visible: true }
+    FloatingWindow {
+        id: bar
+        property int barInset: 0
+        implicitWidth: 800; implicitHeight: 48; visible: true
+    }
     TrayContextMenu { id: menu; anchorWindow: bar }
     TestCase { id: input; when: false }
 
@@ -89,11 +93,12 @@ ShellRoot {
                 many[4].checkState = Qt.Checked;
                 many[5].hasChildren = true;
                 root.repeater.model = many;
+                bar.barInset = Math.max(0, bar.screen.height - bar.height - 416);
                 menu.visible = true;
                 root.phase++;
             } else {
                 const viewport = input.findChild(menu.contentItem, "trayMenuViewport");
-                root.check(menu.height <= Math.min(520, bar.screen.height - bar.height - 16),
+                root.check(menu.height <= Math.min(520, bar.screen.height - bar.height - bar.barInset - 16),
                     "long app menu exceeds available screen height");
                 root.check(viewport.interactive && viewport.contentHeight > viewport.height,
                     "long app menu cannot scroll");

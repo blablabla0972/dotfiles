@@ -6,6 +6,7 @@ import Quickshell
 import Quickshell.Wayland
 import "../services"
 import "../theme"
+import "IslandState.js" as IslandState
 
 PanelWindow {
     id: stack
@@ -25,7 +26,7 @@ PanelWindow {
     visible: cards.length > 0
     color: "transparent"
     anchors.top: true
-    margins.top: 40
+    margins.top: 40 + IslandState.barTopInset(targetScreen?.width ?? 1920)
     implicitWidth: Math.max(1, Math.min(402, (targetScreen?.width ?? 402) - 16))
     // Size the layer once for the stack. Each card moves within the buffer.
     implicitHeight: inset + capacity * stride - gap
@@ -112,12 +113,15 @@ PanelWindow {
             opacity: presence
             visible: presence > 0
             enabled: !closing
+            transformOrigin: Item.Top
+            scale: stack.reduceMotion ? 1 : 0.965 + 0.035 * presence
             transform: Translate { y: card.visualY }
             radius: 17
             color: Tokens.surface_high
             border.width: 1
             border.color: Qt.tint(Tokens.surface_high, Qt.alpha(Tokens.text_primary, 0.16))
-            layer.enabled: true
+            // Composite translucent text as a group only while fading.
+            layer.enabled: presence > 0 && presence < 1
 
             function place(destination: real): void {
                 if (reflow.running && reflow.to === destination) return;

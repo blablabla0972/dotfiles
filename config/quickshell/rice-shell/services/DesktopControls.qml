@@ -10,14 +10,49 @@ import "DesktopControlTiming.js" as Timing
 QtObject {
     id: root
 
-    readonly property bool doNotDisturb: dndEnabled
+    // Bits: 1 = running Focus Timer, 2 = focused fullscreen window.
+    // Own primitive state in this engine. Never bind the singleton to a
+    // ShellRoot-owned QObject: that object is destroyed before the old engine.
     property bool dndEnabled: false
     property double dndUntil: 0
+    property int activeDndReasons: 0
+    property int dndOverrides: 0
+    readonly property int automaticDnd: activeDndReasons & ~dndOverrides
+    readonly property bool doNotDisturb: dndEnabled || automaticDnd !== 0
+    readonly property string dndReason: describeDnd(false)
+    readonly property string dndStatus: doNotDisturb ? describeDnd(true) : qsTr("Off")
+
+    function describeDnd(withTime: bool): string {
+        const reasons = [];
+        if (dndEnabled) reasons.push(withTime && dndUntil
+            ? qsTr("Manual until %1").arg(Qt.formatTime(new Date(dndUntil), "hh:mm")) : qsTr("Manual"));
+        if (automaticDnd & 1) reasons.push(qsTr("Focus"));
+        if (automaticDnd & 2) reasons.push(qsTr("Fullscreen"));
+        return reasons.join(" · ");
+    }
+
+    function restoreDnd(manual: bool, until: double, reasons: int, overrides: int): void {
+        dndEnabled = manual;
+        dndUntil = until;
+        activeDndReasons = reasons;
+        dndOverrides = overrides;
+        expireTimedDnd();
+    }
+
+    function setAutomaticDnd(reasons: int): void {
+        activeDndReasons = reasons & 3;
+        dndOverrides &= activeDndReasons;
+    }
+
+    function allowsNotification(critical: bool): bool {
+        return !dndEnabled && (critical || !automaticDnd);
+    }
 
     function setDndEnabled(enabled: bool): void {
         dndTimer.stop();
         dndUntil = 0;
         dndEnabled = enabled;
+        if (!enabled) dndOverrides = activeDndReasons;
     }
 
     function enableTimedDnd(minutes: int): void {
@@ -31,7 +66,11 @@ QtObject {
     function expireTimedDnd(): void {
         if (!dndUntil) return;
         const remaining = dndUntil - Date.now();
-        if (remaining <= 0) setDndEnabled(false);
+        if (remaining <= 0) {
+            dndTimer.stop();
+            dndUntil = 0;
+            dndEnabled = false;
+        }
         else if (!dndTimer.running) {
             dndTimer.interval = Math.min(remaining, 240 * 60000);
             dndTimer.start();

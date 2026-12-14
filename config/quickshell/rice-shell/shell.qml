@@ -29,8 +29,72 @@ ShellRoot {
     Component.onCompleted: SystemTelemetry.start()
 
     LowBatteryNotice {}
+    DeviceActivities {
+        id: devices
+        output: Hyprland.focusedMonitor?.name ?? Quickshell.screens[0]?.name ?? ""
+        captures: CaptureActivity.active
+        quiet: DesktopControls.doNotDisturb || !presentationState.liveActivities
+        modalOpen: root.interactiveModal
+        readonly property var battery: UPower.displayDevice
+        percentage: Math.round(battery.percentage * 100)
+        powerState: !battery.ready || !battery.isPresent || !battery.isLaptopBattery ? ""
+            : UPower.onBattery ? "unplugged" : battery.state === UPowerDeviceState.FullyCharged ? "charged"
+            : battery.state === UPowerDeviceState.Charging ? "charging" : "connected"
+        connected: !Bluetooth.defaultAdapter ? null : Bluetooth.defaultAdapter.devices.values
+            .filter(device => device.connected).map(device => ({
+                id: device.address, title: device.name || device.deviceName || qsTr("Bluetooth device"),
+                audio: /headset|headphones|audio/.test(device.icon || ""),
+                level: device.batteryAvailable && Number.isFinite(device.battery) ? Math.round(device.battery * 100) : -1
+            }))
+    }
     LauncherStore { id: launcherStore }
-    ShellPresentation { id: presentationState }
+    ShellPresentation {
+        id: presentationState
+        preferences: settingsHost.preferences
+        focusRunning: liveActivityRegistry.focus?.status === "running"
+    }
+    // Restore DND values before reconciling the new engine's context.
+    property bool dndRestored: false
+    Connections {
+        target: presentationState.dndRuntime
+        function onLoaded(): void {
+            const runtime = presentationState.dndRuntime;
+            DesktopControls.restoreDnd(runtime.manual, runtime.until, runtime.activeReasons, runtime.overrides);
+            runtime.manual = Qt.binding(() => DesktopControls.dndEnabled);
+            runtime.until = Qt.binding(() => DesktopControls.dndUntil);
+            runtime.activeReasons = Qt.binding(() => DesktopControls.activeDndReasons);
+            runtime.overrides = Qt.binding(() => DesktopControls.dndOverrides);
+            root.dndRestored = true;
+        }
+    }
+    // Do not reconcile temporary defaults until runtime, focus and preferences
+    // have been restored. Otherwise an active override could be lost on reload.
+    readonly property int contextDndReasons: dndRestored && liveActivityRegistry.restored
+        && settingsHost.preferences.status !== "loading" && presentationState.automaticDndReady
+        ? presentationState.automaticDndReasons : -1
+    onContextDndReasonsChanged: syncAutomaticDnd()
+    function syncAutomaticDnd(): void {
+        if (contextDndReasons >= 0) DesktopControls.setAutomaticDnd(contextDndReasons);
+    }
+    PersistentProperties {
+        id: retainedActivities
+        reloadableId: "riceLiveActivities"
+        property string focusJson: ""
+        property string stopwatchJson: ""
+        property string externalJson: ""
+        property string recordingKey: ""
+        property string recordingMonitor: ""
+        property double recordingStartBoot: -1
+        property double recordingEndBoot: -1
+    }
+
+    LiveActivities {
+        id: liveActivityRegistry
+        storage: retainedActivities
+        outputs: Quickshell.screens.map(screen => screen.name)
+        focusedOutput: Hyprland.focusedMonitor?.name ?? ""
+        recorder: ScreenRecorder
+    }
     readonly property var launcherIndex: LauncherSearch.indexApps(DesktopEntries.applications.values)
     Variants {
         model: Quickshell.screens
@@ -70,7 +134,8 @@ ShellRoot {
     PwNodePeakMonitor {
         id: islandAudioPeak
         node: Audio.sink
-        enabled: Media.isPlaying && root.islandInstances.some(island => island?.waveformActive)
+        enabled: !presentationState.efficiencyPresentation && Media.isPlaying
+            && root.islandInstances.some(island => island?.waveformActive)
     }
     property list<ConnectivityMenu> connectivityMenuInstances: []
     property list<Launcher> launcherInstances: []
@@ -122,16 +187,18 @@ ShellRoot {
         for (var i = 0; i < connectivityMenuInstances.length; i++) {
             var menu = connectivityMenuInstances[i];
             if (menu && menu.targetScreen && menu.targetScreen.name === screenName) {
-                dismissOtherModals(menu);
+                if (!dismissOtherModals(menu)) return;
                 menu.open(type, anchorItem);
                 return;
             }
         }
     }
 
+    readonly property bool interactiveModal: hasInteractiveModal()
     function hasInteractiveModal(): bool {
         for (var i = 0; i < islandInstances.length; i++) {
-            if (islandInstances[i] && islandInstances[i].dashboardExpanded) return true;
+            const island = islandInstances[i];
+            if (island && (island.dashboardExpanded || island.isPinned || island.activityExpanded)) return true;
         }
         for (var j = 0; j < launcherInstances.length; j++) {
             if (launcherInstances[j]?.visible && !launcherInstances[j].closing) return true;
@@ -139,11 +206,14 @@ ShellRoot {
         for (var k = 0; k < powerMenuInstances.length; k++) {
             if (powerMenuInstances[k]?.opened) return true;
         }
-        if (clipboard.presented || switcherInstances.some(switcher => switcher && switcher.visible)) return true;
+        if (clipboard.presented || clipboard.busy || clipboard.pastePending
+                || switcherInstances.some(switcher => switcher && switcher.visible)) return true;
         return connectivityMenuInstances.some(menu => menu && menu.opened);
     }
 
-    function dismissOtherModals(target: var): void {
+    function dismissOtherModals(target: var): bool {
+        // A clipboard operation owns the foreground until its transaction settles.
+        if (clipboard !== target && (clipboard.busy || clipboard.pastePending)) return false;
         if (clipboard !== target && clipboard.presented) clipboard.dismiss();
         for (var menu of connectivityMenuInstances) {
             if (menu && menu !== target) menu.close();
@@ -152,7 +222,7 @@ ShellRoot {
             var island = islandInstances[i];
             if (!island) continue;
             if (island !== target) island.dismissDashboard();
-            island.isPinned = false;
+            island.collapse();
         }
         for (var j = 0; j < launcherInstances.length; j++) {
             var launcher = launcherInstances[j];
@@ -165,6 +235,7 @@ ShellRoot {
         for (var switcher of switcherInstances) {
             if (switcher && switcher !== target) switcher.dismiss();
         }
+        return true;
     }
 
     function stepWindowSwitcher(direction: int): void {
@@ -175,7 +246,7 @@ ShellRoot {
         }
         var inst = instanceOnScreen(switcherInstances, null);
         if (!inst) return;
-        dismissOtherModals(inst);
+        if (!dismissOtherModals(inst)) return;
         inst.open(direction);
     }
 
@@ -213,7 +284,8 @@ ShellRoot {
 
     function toggleClipboard(screen: var): void {
         if (clipboard.presented) { clipboard.dismiss(); return; }
-        dismissOtherModals(clipboard);
+        if (clipboard.busy || clipboard.pastePending) return;
+        if (!dismissOtherModals(clipboard)) return;
         clipboard.showOn(screen || Quickshell.screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) || Quickshell.screens[0]);
     }
 
@@ -224,10 +296,11 @@ ShellRoot {
         var inst = instanceOnScreen(launcherInstances, screen);
         if (!inst) return;
         if (inst.visible && !inst.closing) {
+            if (clipboard.busy || clipboard.pastePending) return;
             inst.dismiss();
             return;
         }
-        dismissOtherModals(inst);
+        if (!dismissOtherModals(inst)) return;
         inst.toggle();
     }
 
@@ -349,6 +422,7 @@ ShellRoot {
             ? Math.round(DesktopControls.brightnessLevel * 100) + "%" : "Backlight unavailable";
         return {
             "dnd": DesktopControls.doNotDisturb ? "On" : "Off",
+            "dndReason": DesktopControls.dndReason,
             "volume-up": output, "volume-down": output, "volume-mute": output,
             "mic-mute": !Audio.micAvailable ? "Microphone unavailable" : Audio.micMuted ? "Muted" : "On",
             "brightness-up": backlight, "brightness-down": backlight,
@@ -383,12 +457,19 @@ ShellRoot {
             return;
         }
         switch (action) {
+        case "focus-start": {
+            const issue = liveActivityRegistry.startFocus(argument, launcher.targetScreen?.name ?? "");
+            if (issue) launcher.feedback = issue;
+            else launcher.dismiss();
+            break;
+        }
         case "dnd":
         case "dnd-on":
         case "dnd-off":
             if (action === "dnd") riceIpc.toggleDnd();
             else DesktopControls.setDndEnabled(action === "dnd-on");
-            launcher.feedback = DesktopControls.doNotDisturb ? "Do Not Disturb on" : "Do Not Disturb off";
+            launcher.feedback = DesktopControls.doNotDisturb
+                ? qsTr("Do Not Disturb — %1").arg(DesktopControls.dndStatus) : qsTr("Do Not Disturb off");
             break;
         case "volume-up":
         case "volume-down":
@@ -553,7 +634,7 @@ ShellRoot {
                 launcher.feedback = "Window switcher unavailable";
                 break;
             }
-            dismissOtherModals(switcher);
+            if (!dismissOtherModals(switcher)) break;
             switcher.open(1);
             break;
         }
@@ -638,17 +719,19 @@ ShellRoot {
         if (tab && targetTab !== tab)
             console.warn("Unknown Dashboard tab '" + tab + "'; opening Home");
         if (inst.dashboardExpanded && inst.dashboardCurrentTab === targetTab) {
+            if (clipboard.busy || clipboard.pastePending) return;
             inst.toggleDashboard(targetTab);
             return;
         }
-        dismissOtherModals(inst);
+        if (!dismissOtherModals(inst)) return;
         inst.toggleDashboard(targetTab);
     }
 
     function togglePowerMenu(screen: var): void {
         var inst = instanceOnScreen(powerMenuInstances, screen);
         if (!inst) return;
-        if (!inst.opened) dismissOtherModals(inst);
+        if (inst.opened && (clipboard.busy || clipboard.pastePending)) return;
+        if (!inst.opened && !dismissOtherModals(inst)) return;
         inst.toggle();
     }
 
@@ -660,7 +743,7 @@ ShellRoot {
             console.warn("Ignoring unknown side drawer: " + type);
             return;
         }
-        dismissOtherModals(inst);
+        if (!dismissOtherModals(inst)) return;
         if (!inst.dashboardExpanded || inst.dashboardCurrentTab !== "Home")
             inst.toggleDashboard("Home");
         inst.toggleSideDrawer(drawer);
@@ -679,9 +762,15 @@ ShellRoot {
         readonly property string themeMode: Tokens.mode
         readonly property int screenCount: Quickshell.screens.length
 
+        function activityStart(payload: string): string { return liveActivityRegistry.external("start", payload); }
+        function activityUpdate(payload: string): string { return liveActivityRegistry.external("update", payload); }
+        function activityEnd(payload: string): string { return liveActivityRegistry.external("end", payload); }
+        function activityList(): string { return liveActivityRegistry.list(); }
+
         function desktopState(): string {
             return JSON.stringify({
                 dnd: DesktopControls.doNotDisturb,
+                dndReason: DesktopControls.dndReason,
                 night: DesktopControls.nightLightActive,
                 awake: DesktopControls.caffeineActive,
                 lastSummary: DesktopControls.lastSummary,
@@ -700,11 +789,14 @@ ShellRoot {
         }
 
         function islandToggle(): void {
+            if (clipboard.busy || clipboard.pastePending) return;
             var island = root.instanceOnScreen(islandInstances, null);
-            if (island) {
-                if (island.dashboardExpanded) island.dismissDashboard();
-                else island.isPinned = !island.isPinned;
-            }
+            if (!island) return;
+            if (island.dashboardExpanded) island.dismissDashboard();
+            else if (island.isPinned || island.activityExpanded) island.collapse();
+            else if (island.hasMedia && root.dismissOtherModals(island))
+                island.pinActivity("media");
+            else if (!island.hasMedia) root.toggleDashboard("Home", island.targetScreen);
         }
 
         function islandOsd(icon: string, progress: real): void {
@@ -718,7 +810,7 @@ ShellRoot {
 
         function islandNotification(notificationId: int, summary: string, body: string,
                                      appName: string, appIcon: string, actionsJson: string): void {
-            var island = islandInstances.find(instance => instance.hasNotification(notificationId))
+            var island = islandInstances.find(instance => instance?.hasNotification(notificationId))
                 ?? root.instanceOnScreen(islandInstances, null);
             var actions = [];
             try { actions = JSON.parse(actionsJson || "[]"); }
@@ -747,6 +839,7 @@ ShellRoot {
         }
 
         function dismissDashboard(): void {
+            if (clipboard.busy || clipboard.pastePending) return;
             for (var i = 0; i < islandInstances.length; i++) {
                 if (islandInstances[i]) islandInstances[i].dismissDashboard();
             }
@@ -855,8 +948,32 @@ ShellRoot {
                 required property var modelData
                 targetScreen: modelData
                 reduceMotion: settingsHost.preferences.reduceMotion
+                efficiencyPresentation: presentationState.efficiencyPresentation
                 audioPeak: islandAudioPeak.enabled ? islandAudioPeak.peak : 0
                 showMediaPreview: presentationState.showMediaPreview
+                activities: liveActivityRegistry.activities.concat(
+                    devices.privacy.map(row => Object.assign({}, row, { monitor: modelData.name })),
+                    devices.notice || [])
+                liveActivities: presentationState.liveActivities
+                showFocusActivity: presentationState.showFocusActivity
+                showExternalActivities: presentationState.showExternalActivities
+                suppressBanners: root.interactiveModal
+                onRequestPin: screenIsland.pinAllowed = root.dismissOtherModals(screenIsland)
+                onActivityControl: (key, action) => liveActivityRegistry.control(key, action)
+                onBrowseMediaRequested: {
+                    const launcher = root.instanceOnScreen(root.launcherInstances, modelData);
+                    if (launcher && root.dismissOtherModals(launcher)) {
+                        if (!launcher.visible || launcher.closing) launcher.toggle();
+                        launcher.searchText = "";
+                        launcher.selectCategory("Multimedia");
+                    }
+                }
+                onStopwatchStartRequested: {
+                    screenIsland.focusStartError = liveActivityRegistry.startStopwatch(modelData.name);
+                }
+                onFocusStartRequested: (minutes) => {
+                    screenIsland.focusStartError = liveActivityRegistry.startFocus(minutes, modelData.name);
+                }
                 onRequestSettings: root.openSettings("appearance", modelData)
 
                 onRequestDashboard: (tab) => {
@@ -883,10 +1000,11 @@ ShellRoot {
                 id: screenPowerMenu
                 required property var modelData
                 targetScreen: modelData
+                restoreEnabled: settingsHost.preferences.values.automaticSessionRestore === true
+                restoreReady: settingsHost.preferences.status === "ok" && !settingsHost.preferences.busy
 
                 onActionFailed: message => {
-                    root.dismissOtherModals(screenPowerMenu);
-                    screenPowerMenu.showMenu(message);
+                    if (root.dismissOtherModals(screenPowerMenu)) screenPowerMenu.showMenu(message);
                 }
 
                 Component.onCompleted: {
@@ -1010,7 +1128,7 @@ ShellRoot {
         onLoaded: {
             item.notificationReceived.connect(riceIpc.islandNotification);
             item.notificationRetired.connect(notificationId => {
-                for (const island of root.islandInstances) island.retireNotification(notificationId);
+                for (const island of root.islandInstances) island?.retireNotification(notificationId);
             });
         }
     }

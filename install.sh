@@ -20,8 +20,9 @@ STATE_TARGET="$HOME/.local/state"
 BIN_TARGET="$HOME/.local/bin"
 
 # Core live desktop targets (mặc định chỉ cài những mục này để đảm bảo tính an toàn & khả chuyển)
-CORE_CONFIGS=(hypr quickshell matugen rice kitty alacritty gtk-3.0 gtk-4.0 qt5ct qt6ct btop micro starship.toml)
-CORE_ROOTS=(kdeglobals)
+CORE_CONFIGS=(hypr quickshell matugen rice alacritty gtk-3.0 gtk-4.0 qt5ct qt6ct btop micro starship.toml
+              fcitx5 uwsm xkb satty menus)
+CORE_ROOTS=(kdeglobals brave-origin-flags.conf mimeapps.list)
 CORE_STATES=()
 
 DRY_RUN=0
@@ -279,11 +280,15 @@ fi
 # 5) Cài riêng các dịch vụ Rice cùng Hyprland.
 reload_user_units=0
 rice_units="$CONFIG_SRC/systemd/user"
-if should_install "config" "hypr" && [ -f "$rice_units/rice-shell.service" ]; then
-    for unit in rice-shell.service rice-shell-safe.service graphical-session.target.wants/rice-shell.service; do
+if should_install "config" "hypr"; then
+    for unit in rice-shell.service rice-shell-safe.service swww-daemon.service \
+        graphical-session.target.wants/{rice-shell,swww-daemon,hyprpolkitagent}.service \
+        wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf \
+        xdg-document-portal.service.d/90-restart-on-failure.conf; do
+        [ -e "$rice_units/$unit" ] || continue
         link "$rice_units/$unit" "$TARGET/systemd/user/$unit"
+        reload_user_units=1
     done
-    reload_user_units=1
 fi
 if [ "$DRY_RUN" -eq 0 ] && { [ "$reload_user_units" -eq 1 ] || should_install "config" "systemd"; }; then
     if [ -d "/run/user/$UID/systemd" ] && command -v systemctl >/dev/null 2>&1; then

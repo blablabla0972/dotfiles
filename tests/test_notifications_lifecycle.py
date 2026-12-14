@@ -17,7 +17,6 @@ def _write_harness(directory):
         "import Quickshell\n",
         "import Quickshell.Wayland\n",
         "import Quickshell.Services.Notifications\n",
-        'import "../theme"\n',
         'import "../services"\n',
     ):
         assert dependency in source, f"Unexpected notification import: {dependency}"
@@ -27,6 +26,7 @@ def _write_harness(directory):
     assert source.count("expiration.destroy();") == 1
     source = source.replace("NotificationServer {", "MockNotificationServer {", 1)
     source = source.replace("DesktopControls.", "root.mockControls.")
+    source = source.replace("NotificationUrgency.Critical", "2")
     source = source.replace("target: DesktopControls", "target: root.mockControls")
     # Observe the actual destruction call, including reentrancy via onClosed.
     source = source.replace("expiration.destroy();", "root.destroyCalls++; expiration.destroy();")
@@ -41,6 +41,7 @@ def _write_harness(directory):
         property string lastSummary: ""
         property string lastBody: ""
         property bool doNotDisturb: false
+        function allowsNotification(critical) { return !doNotDisturb; }
         property var notificationHistory: []
         signal notificationActionRequested(int notificationId, string actionId)
         signal notificationActivationRequested(int notificationId)
@@ -88,6 +89,7 @@ QtObject {
     signal closed()
     property bool tracked: false
     property bool lastGeneration: false
+    property int urgency: 1
     property int id: 1
     property real expireTimeout: 1000
     property string summary: "Summary"

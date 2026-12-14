@@ -394,11 +394,24 @@ class InstallerSafetyTest(unittest.TestCase):
         systemd = self.home / '.config/systemd'
         self.assertFalse(systemd.is_symlink(), 'Default install should not link the systemd snapshot')
         user_units = systemd / 'user'
-        self.assertTrue((user_units / 'rice-shell.service').is_symlink())
-        self.assertTrue((user_units / 'rice-shell-safe.service').is_symlink())
-        self.assertTrue((user_units / 'graphical-session.target.wants/rice-shell.service').is_symlink())
-        self.assertEqual({path.name for path in user_units.iterdir()},
-                         {'rice-shell.service', 'rice-shell-safe.service', 'graphical-session.target.wants'})
+        source_units = self.repo / 'config/systemd/user'
+        expected = {
+            'rice-shell.service',
+            'rice-shell-safe.service',
+            'swww-daemon.service',
+            'graphical-session.target.wants/rice-shell.service',
+            'graphical-session.target.wants/swww-daemon.service',
+            'wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf',
+            'xdg-document-portal.service.d/90-restart-on-failure.conf',
+        }
+        polkit = 'graphical-session.target.wants/hyprpolkitagent.service'
+        if (source_units / polkit).exists():
+            expected.add(polkit)
+        installed = {path.relative_to(user_units).as_posix()
+                     for path in user_units.rglob('*') if path.is_symlink()}
+        self.assertEqual(installed, expected)
+        for name in expected:
+            self.assertEqual((user_units / name).resolve(), (source_units / name).resolve())
         # Core configs should be linked
         self.assertTrue((self.home / '.config/hypr').is_symlink())
         self.assertFalse((self.home / '.config/noctalia').is_symlink())

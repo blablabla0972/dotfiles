@@ -20,7 +20,10 @@ Rectangle {
             ["showClockSeconds", qsTr("Clock seconds"), qsTr("Show seconds beside hours and minutes.")]
         ],
         "dynamic-island": [
-            ["showMediaPreview", qsTr("Media preview"), qsTr("Show the current track and artwork when media is available.")]
+            ["showMediaPreview", qsTr("Media preview"), qsTr("Show the current track and artwork when media is available.")],
+            ["liveActivities", qsTr("Live Activities"), qsTr("Show activities in the Island. Recording and privacy indicators stay in the bar."), true],
+            ["showFocusActivity", qsTr("Focus timer"), qsTr("Show the focus countdown and timer controls in the Island."), true],
+            ["showExternalActivities", qsTr("Tracked tasks"), qsTr("Show progress shared by local apps and scripts."), true]
         ],
         "osd": [
             ["volumeOsd", qsTr("Volume"), qsTr("Show feedback when output volume or mute changes.")],
@@ -74,9 +77,12 @@ Rectangle {
                 SettingsToggle {
                     objectName: "shell-" + option.modelData[0]
                     Accessible.name: option.modelData[1]
-                    enabled: !!root.presentation
+                    enabled: option.modelData[3] ? !!root.presentation?.preferences?.writable : !!root.presentation
                     checked: root.presentation?.[option.modelData[0]] === true
-                    onToggled: root.presentation[option.modelData[0]] = checked
+                    onToggled: {
+                        if (option.modelData[3]) root.presentation.preferences.propose(option.modelData[0], checked);
+                        else root.presentation[option.modelData[0]] = checked;
+                    }
                 }
             }
         }

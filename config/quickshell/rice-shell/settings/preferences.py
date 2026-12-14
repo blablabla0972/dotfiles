@@ -16,7 +16,12 @@ from urllib.parse import unquote, urlsplit
 LIMIT = 65536
 FILE = "preferences.json"
 BACKUP = "last-good.json"
-DEFAULTS = {"reduceMotion": False, "compactRows": False, "automaticSessionRestore": False}
+DEFAULTS = {
+    "reduceMotion": False, "compactRows": False, "automaticSessionRestore": False,
+    "liveActivities": True, "showFocusActivity": True, "showExternalActivities": True,
+    "adaptivePresentation": False,
+    "autoDndWhileFocusing": False, "autoDndWhileFullscreen": False,
+}
 
 
 class Invalid(ValueError):
@@ -83,8 +88,8 @@ def require_owner(info, kind, private):
 
 
 @contextmanager
-def open_store(create):
-    base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+def open_store(create, config_home=None):
+    base = Path(config_home or os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     if not base.is_absolute():
         raise Invalid("unsafe_file")
     if create:
@@ -149,6 +154,15 @@ def read_member(directory, name, *, private=True):
         if len(raw) > LIMIT:
             raise Invalid("too_large")
         return raw
+
+
+def reduce_motion_enabled(config_home):
+    try:
+        with open_store(False, config_home) as directory:
+            document = validate(read_member(directory, FILE))
+            return document["ui"].get("reduceMotion", DEFAULTS["reduceMotion"])
+    except (ValueError, OSError):
+        return DEFAULTS["reduceMotion"]
 
 
 def write_member(directory, name, data, expected, *, create_only=False):

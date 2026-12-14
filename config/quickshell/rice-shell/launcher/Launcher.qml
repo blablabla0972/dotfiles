@@ -21,6 +21,7 @@ PanelWindow {
     color: "transparent"
     visible: false
     property bool closing: false
+    property var closingSnapshot: null
 
     Timer {
         id: closeTimer
@@ -68,7 +69,6 @@ PanelWindow {
     property var emojiIndex: []
     property bool previewOpen: false
     readonly property bool previewAvailable: universalActions.canPreview(selectedResult)
-    property bool movingWindow: false
     signal settingRequested(string route)
     property bool browseAll: false
     readonly property bool homeMode: appMode && !query && !browseAll && selectedCategory === "All"
@@ -89,12 +89,59 @@ PanelWindow {
     property var sharedIndex: null
     property var actionStatuses: ({})
     property var actionAvailability: ({})
+    readonly property bool outlineIcons: Qt.fontFamilies().includes("Phosphor")
+    readonly property string interfaceIconFont: outlineIcons ? "Phosphor" : Tokens.iconFamily
+    readonly property var iconGlyphs: ({
+        search: "\ue30c", back: "\ue058", clear: "\ue4f6", chevron: "\ue136",
+        star: "\ue46a", action: "\ue2de",
+        "system-run": "\ue5de", "document-open": "\ue5de", "document-preview": "\ue220",
+        "document-new": "\ue236", "document-open-recent": "\ue1a0", "document-edit": "\ue3b4",
+        "text-x-generic": "\ue23a", "accessories-text-editor": "\ue3b4",
+        "accessories-calculator": "\ue538", "utilities-terminal": "\ueae8",
+        "utilities-system-monitor": "\ue150", "package-x-generic": "\ue390",
+        "applications-graphics": "\ue6c8", "preferences-system": "\ue270",
+        folder: "\ue24a", "folder-open": "\ue256", "edit-copy": "\ue1cc",
+        "edit-paste": "\ue196", "edit-delete": "\ue4a6", "bookmark-new": "\ue0ea",
+        window: "\ue5da", "window-close": "\ue4f6", "view-grid": "\ue464",
+        "view-list": "\ue0f6", "list-add": "\ue2f8", "web-browser": "\ue288"
+    })
     property var contextApp: null
-    property int returnIndex: 0
+    property var searchReturn: null
+    property var actionPages: []
+    readonly property var actionPage: actionPages[actionPages.length - 1] ?? null
+    readonly property var actionTarget: actionPage?.target ?? contextApp
+    readonly property bool editingLink: actionPage?.kind === "quicklink"
+    readonly property bool manageLinks: activeRequest.scope === "links" && sources.enabled("links")
+        && !!store?.ready && !!store?.writable
+    readonly property string editedLink: editingLink ? actionTarget.target || "" : ""
+    readonly property bool linkValid: editingLink && !!editLinkName.text.trim()
+        && !!Search.quicklinkTarget(editLinkAddress.text)
+    property int actionRevision: 0
     property int session: 0
     property string feedback: ""
     signal quickActionRequested(string action, real argument)
     signal copyResultRequested(string result, string expression)
+
+    component LauncherMotion: NumberAnimation {
+        property bool animateChanges: !launcherWindow.reducedMotion
+        property bool ready: false
+
+        function settle(): void {
+            stop();
+            target[property] = to;
+        }
+
+        onToChanged: {
+            if (!ready) return;
+            if (animateChanges) restart();
+            else settle();
+        }
+        onAnimateChangesChanged: if (ready && !animateChanges) settle();
+        Component.onCompleted: {
+            settle();
+            ready = true;
+        }
+    }
 
     component LauncherLabel: Text {
         Layout.fillWidth: true
@@ -107,7 +154,7 @@ PanelWindow {
 
     LauncherCalculator {
         id: calculator
-        active: launcherWindow.visible && (launcherWindow.calculatorMode
+        active: launcherWindow.visible && !launcherWindow.closing && (launcherWindow.calculatorMode
             || (launcherWindow.universalMode && sources.enabled("calculator")
                 && (launcherWindow.activeRequest.scope === "calculator"
                     || (!launcherWindow.activeRequest.scope && Search.mathQuery(launcherWindow.activeRequest.query)))))
@@ -122,8 +169,8 @@ PanelWindow {
 
     UniversalSources {
         id: sources
-        active: launcherWindow.visible && launcherWindow.universalMode
-        warm: launcherWindow.visible
+        active: launcherWindow.visible && !launcherWindow.closing && launcherWindow.universalMode
+        warm: launcherWindow.visible && !launcherWindow.closing
         search: launcherWindow.activeRequest
         store: launcherWindow.store
         statuses: launcherWindow.actionStatuses
@@ -153,8 +200,8 @@ PanelWindow {
 
     function resetSelection(): void {
         selectedIndex = filteredApps.length ? 0 : -1;
-        selectedKey = "";
-        if (appList) appList.positionViewAtBeginning();
+        selectedKey = resultKey(filteredApps[selectedIndex]);
+        if (appList && !closing) appList.positionViewAtBeginning();
     }
 
     function selectCategory(category: string): void {
@@ -167,18 +214,18 @@ PanelWindow {
     }
 
     function groupLabel(index: int): string {
-        const item = filteredApps[index];
+        const item = displayedRows[index];
         if (!item) return "";
-        if (contextApp) return index ? "" : movingWindow ? qsTr("Move to workspace") : qsTr("Actions for %1").arg(contextApp.name);
+        if (contextApp) return "";
         if (actionsMode) {
             if (query !== ":") return index ? "" : qsTr("Actions");
-            return filteredApps[index - 1]?.category === item.category ? "" : item.category || "";
+            return displayedRows[index - 1]?.category === item.category ? "" : item.category || "";
         }
         if (mode) return index === 0 && item.kind === "history" ? qsTr("History") : "";
         if (index === 0 && topHit) return qsTr("Top Hit");
         const kind = entry => entry?.kind === "quick-action" ? "actions" : entry?.kind || "apps";
         const group = kind(item);
-        if (index > 0 && !(index === 1 && topHit) && group === kind(filteredApps[index - 1])) return "";
+        if (index > 0 && !(index === 1 && topHit) && group === kind(displayedRows[index - 1])) return "";
         if (group === "actions") return qsTr("Actions");
         if (index === 0 && homeMode) return qsTr("Suggested");
         return group === "apps" && !Search.bySource[selectedCategory] && selectedCategory !== "All"
@@ -186,8 +233,8 @@ PanelWindow {
     }
 
     readonly property bool topHit: universalMode && !activeRequest.scope
-        && filteredApps.length > 0 && (["calculator", "units", "colors"].includes(filteredApps[0].kind)
-            || LauncherSearch.normalize(filteredApps[0].name) === LauncherSearch.normalize(activeRequest.query))
+        && displayedRows.length > 0 && (["calculator", "units", "colors"].includes(displayedRows[0].kind)
+            || LauncherSearch.normalize(displayedRows[0].name) === LauncherSearch.normalize(activeRequest.query))
 
     // Filter desktop entries based on search query and category
     readonly property var allApps: DesktopEntries.applications ? DesktopEntries.applications.values : []
@@ -197,6 +244,7 @@ PanelWindow {
     readonly property var alphabeticalApps: categoryApps.map(record => record.app)
         .sort((a, b) => a.name.localeCompare(b.name))
     readonly property var zeroStateApps: {
+        if (!sources.enabled("apps")) return [];
         const byId = new Map(alphabeticalApps.map(app => [app.id, app]));
         const recent = (store?.recents || []).slice()
             .sort((a, b) => (store?.frequency?.[b] || 0) - (store?.frequency?.[a] || 0));
@@ -209,7 +257,7 @@ PanelWindow {
     }
     readonly property var rankedApps: {
         const {scope, query} = activeRequest;
-        if (!query || contextApp || mode
+        if (!query || mode
                 || (universalMode && (!sources.enabled("apps") || (scope && scope !== "apps")))) return [];
         return LauncherSearch.searchRankedApps(categoryApps, query, store?.favorites, store?.recents, store?.frequency);
     }
@@ -221,9 +269,16 @@ PanelWindow {
         if (calculatorMode) row.icon = "";
         return row;
     }
-    readonly property var filteredApps: {
-        if (contextApp)
-            return movingWindow ? universalActions.workspaceActions(contextApp) : universalActions.entries(contextApp);
+    readonly property var actionRows: {
+        if (!actionTarget || editingLink) return [];
+        if (actionPage?.kind === "workspaces") return universalActions.workspaceActions(actionTarget);
+        if (actionPage?.kind === "windows") return universalActions.windowChoices(actionTarget);
+        if (actionPage?.kind === "open-with") return universalActions.associatedApps(actionTarget);
+        return universalActions.entries(actionTarget);
+    }
+    readonly property var filteredApps: contextApp ? Search.filterActions(actionRows, actionInput.text) : searchResults
+    readonly property var displayedRows: closing && closingSnapshot ? closingSnapshot.rows : filteredApps
+    readonly property var searchResults: {
         if (calculatorMode) {
             const history = store?.calculations || [];
             if (!calculationRow.expression && history.length) return history.map(entry => ({
@@ -232,6 +287,8 @@ PanelWindow {
             return [calculationRow];
         }
         if (actionsMode) return QuickActions.findActions(query.slice(1), actionStatuses, actionAvailability);
+        const focusActions = !mode && QuickActions.focusActions(query);
+        if (focusActions) return focusActions;
 
         if (mode === ">") {
             const command = query.slice(1).trim();
@@ -246,8 +303,13 @@ PanelWindow {
         }
 
         if (!universalMode && !query) {
-            if (!homeMode || !zeroStateApps.length) return zeroStateApps;
-            return zeroStateApps.slice(0, 9).concat(QuickActions.findActions("system", actionStatuses, actionAvailability)
+            if (!homeMode) return zeroStateApps;
+            if (!sources.enabled("system")) return zeroStateApps.slice(0, 9);
+            const pinned = (store?.pinnedActions || []).map(id =>
+                QuickActions.findActions(id, actionStatuses, actionAvailability)[0]).filter(item => item && !item.disabled);
+            const suggested = zeroStateApps.slice(0, pinned.length ? 7 - pinned.length : 9);
+            if (!zeroStateApps.length || pinned.some(item => item.action === "system")) return suggested.concat(pinned);
+            return suggested.concat(pinned, QuickActions.findActions("system", actionStatuses, actionAvailability)
                 .filter(item => item.action === "system"));
         }
 
@@ -255,7 +317,7 @@ PanelWindow {
             const request = activeRequest;
             if (request.scope && request.scope !== "path" && request.scope !== "url" && !sources.enabled(request.scope)) return [];
             if (request.scope === "apps" && !request.query) return zeroStateApps;
-            return Search.merge(sources.matches(rankedApps), request.scope);
+            return Search.merge(sources.matches(rankedApps), request.scope, request.query);
         }
         return rankedApps.map(match => match.item);
     }
@@ -265,8 +327,10 @@ PanelWindow {
             closeTimer.stop();
             session++;
             activationGuard.stop();
+            if (contextApp) closeContext();
             feedback = "";
             closing = false;
+            closingSnapshot = null;
             searchInput.forceActiveFocus();
         } else if (visible) dismiss();
         else visible = true;
@@ -274,6 +338,8 @@ PanelWindow {
 
     function dismiss(): void {
         if (!visible || closing) return;
+        cancelConfirmation();
+        closingSnapshot = {rows: filteredApps, index: selectedIndex};
         closing = true;
         closeTimer.restart();
     }
@@ -311,30 +377,77 @@ PanelWindow {
     }
 
     function canOpenActions(app): bool {
-        return !!app && !app.disabled && (!app.kind || !!app.universal);
+        return !!app && !app.disabled && (!app.kind || !!app.universal
+            || (app.kind === "quick-action" && store?.writable && QuickActions.pinnable(app.action)));
     }
 
     function openContext(app): void {
         if (contextApp) { closeContext(); return; }
+        if (app && app === selectedResult && selectedKey && resultKey(app) !== selectedKey) {
+            app = filteredApps.find(row => resultKey(row) === selectedKey);
+            if (!app) return;
+            syncSelection();
+        }
+        if (!app && manageLinks)
+            app = Search.result("links", "manage", qsTr("Quicklinks"), "");
         if (closing || !canOpenActions(app)) return;
+        cancelConfirmation();
+        searchReturn = {selection: selectionSnapshot(), preview: previewOpen};
+        actionPages = [];
         previewOpen = false;
-        returnIndex = selectedIndex;
+        actionInput.clear();
         contextApp = app;
         resetSelection();
+        actionInput.forceActiveFocus();
+    }
+
+    function selectionSnapshot(): var {
+        return {key: resultKey(selectedResult), index: selectedIndex, scroll: appList.contentY - appList.originY};
+    }
+
+    function restoreSelection(snapshot): void {
+        if (!snapshot) { resetSelection(); return; }
+        const row = filteredApps.findIndex(item => resultKey(item) === snapshot.key);
+        selectedIndex = row >= 0 ? row : Math.min(snapshot.index, filteredApps.length - 1);
+        selectedKey = resultKey(filteredApps[selectedIndex]);
+        if (row < 0) return;
+        const revision = actionRevision;
+        Qt.callLater(() => {
+            if (closing || !visible || revision !== actionRevision) return;
+            appList.forceLayout();
+            const maximum = Math.max(0, appList.contentHeight - appList.height);
+            appList.contentY = appList.originY + Math.max(0, Math.min(snapshot.scroll, maximum));
+        });
     }
 
     function closeContext(): void {
-        movingWindow = false;
-        const key = resultKey(contextApp);
+        if (!contextApp) return;
+        cancelConfirmation();
+        const previous = searchReturn;
         contextApp = null;
-        const row = filteredApps.findIndex(item => resultKey(item) === key);
-        selectedIndex = row >= 0 ? row : Math.min(returnIndex, filteredApps.length - 1);
+        actionPages = [];
+        searchReturn = null;
+        restoreSelection(previous?.selection);
+        previewOpen = !!previous?.preview && previewAvailable;
         searchInput.forceActiveFocus();
     }
 
+    function enterActionPage(kind: string, target = actionTarget): void {
+        cancelConfirmation();
+        actionPages = actionPages.concat({kind, target, query: actionInput.text, selection: selectionSnapshot()});
+        actionInput.clear();
+        resetSelection();
+        if (kind !== "quicklink") actionInput.forceActiveFocus();
+    }
+
     function backFromActions(): void {
-        if (movingWindow) { movingWindow = false; selectedIndex = 0; }
-        else closeContext();
+        if (!actionPage) { closeContext(); return; }
+        cancelConfirmation();
+        const previous = actionPage;
+        actionPages = actionPages.slice(0, -1);
+        actionInput.text = previous.query;
+        restoreSelection(previous.selection);
+        actionInput.forceActiveFocus();
     }
 
     function selectMode(prefix: string): void {
@@ -342,6 +455,35 @@ PanelWindow {
         searchInput.text = prefix;
         searchInput.cursorPosition = prefix.length;
         searchInput.forceActiveFocus();
+    }
+
+    function beginQuicklink(link): void {
+        if (!store?.ready || !store.writable) return;
+        enterActionPage("quicklink", link ? Object.assign({}, actionTarget, link) : {
+            name: qsTr("Quicklinks"), icon: "bookmark-new"
+        });
+        editLinkName.text = link?.name || "";
+        editLinkAddress.text = link?.target || "";
+        editLinkName.forceActiveFocus();
+        editLinkName.selectAll();
+    }
+
+    function saveEditedLink(): void {
+        if (!linkValid) return;
+        if (!store?.saveQuicklink(editLinkName.text, editLinkAddress.text, editedLink)) {
+            feedback = qsTr("The address is already saved or the link is unavailable.");
+            return;
+        }
+        backFromActions();
+        feedback = qsTr("Saved to Quicklinks");
+    }
+
+    function runContextQuickAction(action): void {
+        const latest = QuickActions.findActions(action.action, actionStatuses, actionAvailability)[0];
+        if (latest?.action !== action.action || latest.disabled || activationGuard.running) return;
+        activationGuard.restart();
+        closeContext();
+        quickActionRequested(latest.action, latest.argument ?? 0);
     }
 
     function handleKey(event): void {
@@ -366,7 +508,8 @@ PanelWindow {
             break;
         case Qt.Key_Tab:
         case Qt.Key_Backtab:
-            if (appMode) cycleCategory(key === Qt.Key_Backtab || (modifiers & Qt.ShiftModifier) ? -1 : 1);
+            if (!appMode || contextApp) return;
+            cycleCategory(key === Qt.Key_Backtab || (modifiers & Qt.ShiftModifier) ? -1 : 1);
             break;
         default:
             if (key === Qt.Key_A && modifiers & Qt.AltModifier && homeMode) browseAll = true;
@@ -386,28 +529,47 @@ PanelWindow {
     function actionLabel(item): string {
         if (item.kind === "history") return "↵ Reuse";
         if (calculatorMode) return "↵ Copy";
-        if (item.confirm) return pendingConfirmation === (item.perform ? item.id : item.action) ? "↵ Confirm" : "↵ Review";
+        if (item.confirm) return pendingConfirmation === confirmationKey(resultKey(item)) ? "↵ Confirm" : "↵ Review";
+        if (item.label) return "↵ " + item.label;
         if (previewOpen && (item.kind === "packages" || item.kind === "system")) return qsTr("↵ Hide preview");
         return item.perform || item.kind === "command" || actionsMode ? "↵ Run" : universalActions.primaryLabel(item);
     }
 
+    function cancelConfirmation(): void {
+        if (pendingConfirmation) feedback = "";
+        confirmationExpiry.stop();
+        actionRevision++;
+    }
+
+    function confirmationKey(key): string {
+        return JSON.stringify([session, actionRevision, resultKey(actionTarget), key]);
+    }
+
     function needsConfirmation(key, message): bool {
-        if (pendingConfirmation === key) {
+        const identity = confirmationKey(key);
+        if (pendingConfirmation === identity) {
             confirmationExpiry.stop();
+            feedback = "";
             return false;
         }
-        confirmationExpiry.key = key;
+        confirmationExpiry.key = identity;
         feedback = message;
         confirmationExpiry.restart();
         return true;
     }
 
     function launchSelected(): void {
+        // An asynchronous result can re-order the list before the next layout pass.
+        if (selectedKey && resultKey(selectedResult) !== selectedKey) {
+            const present = filteredApps.some(row => resultKey(row) === selectedKey);
+            syncSelection();
+            if (!present) return;
+        }
         const item = selectedResult;
         if (!visible || closing || !item || item.disabled) return;
         const guarded = item.kind === "calculator" || item.kind === "quick-action";
         if (guarded && activationGuard.running) return;
-        if (item.confirm && needsConfirmation(item.perform ? item.id : item.action,
+        if (item.confirm && needsConfirmation(resultKey(item),
                 "Press Enter again to confirm · 5s · " + item.name)) return;
         if (guarded) activationGuard.restart();
         if (mode === ">" && item.kind === "command") {
@@ -431,7 +593,23 @@ PanelWindow {
     }
 
     function resultKey(item): string {
-        return item?.id || item?.action || "";
+        if (item?.path) return "path:" + item.path;
+        if (item?.action) return "quick:" + item.action + ":" + (item.argument ?? "");
+        if (item?.id) return (item.kind || "apps") + ":" + item.id;
+        return item?.kind === "history" ? "history:" + item.expression : "";
+    }
+
+    function outlineIcon(item): string {
+        if (!outlineIcons || !item?.kind || item.kind === "emoji" || item.swatch) return "";
+        const glyph = iconGlyphs[item.icon];
+        if (item.kind === "desktop-action") {
+            const id = item.id || "";
+            if (id === "favorite") return iconGlyphs.star;
+            if (id.startsWith("window:")) return iconGlyphs.window;
+            if (typeof glyph === "string") return glyph;
+            return id.startsWith("copy-") ? iconGlyphs["edit-copy"] : iconGlyphs.action;
+        }
+        return item.kind !== "windows" && typeof glyph === "string" ? glyph : "";
     }
 
     function togglePreview(item): void {
@@ -454,24 +632,27 @@ PanelWindow {
 
     onSelectedIndexChanged: {
         selectedKey = resultKey(filteredApps[selectedIndex]);
-        if (pendingConfirmation) feedback = "";
-        confirmationExpiry.stop();
-        if (appList && selectedIndex >= 0 && selectedIndex < filteredApps.length) {
+        cancelConfirmation();
+        if (appList && !closing && selectedIndex >= 0 && selectedIndex < filteredApps.length) {
             appList.positionViewAtIndex(selectedIndex, ListView.Contain);
         }
     }
+    onSelectedKeyChanged: cancelConfirmation()
+    onSelectedCategoryChanged: cancelConfirmation()
 
     onVisibleChanged: {
         closeTimer.stop();
-        confirmationExpiry.stop();
+        cancelConfirmation();
         closing = false;
+        closingSnapshot = null;
         if (visible) {
             session++;
             activationGuard.stop();
             universalActions.captureOrigin();
             contextApp = null;
+            actionPages = [];
+            searchReturn = null;
             previewOpen = false;
-            movingWindow = false;
             selectedKey = "";
             browseAll = false;
             searchText = "";
@@ -480,6 +661,24 @@ PanelWindow {
             resetSelection();
             searchInput.forceActiveFocus();
         }
+    }
+
+    component SearchInput: TextField {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.fillHeight: true
+        font.family: Tokens.fontFamily
+        font.pixelSize: Tokens.textTitle
+        placeholderTextColor: card.muted
+        Accessible.name: placeholderText
+        color: card.foreground
+        selectionColor: Qt.tint(card.surface, Qt.alpha(card.foreground, 0.27))
+        selectedTextColor: card.foreground
+        selectByMouse: true
+        verticalAlignment: TextInput.AlignVCenter
+        leftPadding: 0
+        rightPadding: 0
+        background: null
     }
 
     component ShortcutHint: T.AbstractButton {
@@ -560,11 +759,14 @@ PanelWindow {
                 && launcherWindow.previewAvailable && !launcherWindow.contextApp
             readonly property bool previewIsPrimary: ["packages", "system"].includes(launcherWindow.selectedResult?.kind)
             readonly property bool splitPreview: showingPreview && width >= 536
-            readonly property bool searching: launcherWindow.universalMode && sources.loading
+            readonly property bool searching: launcherWindow.contextApp ? !!universalActions.actionLoading
+                : launcherWindow.universalMode && sources.loading
             property bool slowSearch: false
             readonly property bool showEmpty: appList.rowCount === 0
-                && (!!launcherWindow.query || !!sources.error || searching)
-            readonly property string status: launcherWindow.feedback || (appList.rowCount ? sources.error : "")
+                && (!!launcherWindow.contextApp || !!launcherWindow.query || !!sources.error || searching)
+            readonly property string status: launcherWindow.feedback
+                || (launcherWindow.contextApp && launcherWindow.store?.saveFailed ? qsTr("Launcher state could not be saved") : "")
+                || (!launcherWindow.contextApp && appList.rowCount ? sources.error : "")
                 || (slowSearch && appList.rowCount ? qsTr("Searching…") : "")
             readonly property string scope: launcherWindow.mode || (launcherWindow.activeRequest.explicit
                 ? launcherWindow.activeRequest.scope
@@ -572,7 +774,9 @@ PanelWindow {
                 ? "browse" : launcherWindow.selectedCategory)
             readonly property var scopes: ["All"].concat(launcherWindow.homeMode || scope === "browse" ? ["browse"] : [],
                 launcherWindow.categories.slice(1), Object.keys(launcherWindow.modes))
+            readonly property int actionHeaderHeight: launcherWindow.contextApp ? 36 : 0
             readonly property real listHeight: {
+                if (launcherWindow.editingLink) return 96;
                 const rows = Math.min(appList.rowCount, 7);
                 if (!rows) return showEmpty ? 60 : 0;
                 let size = rows * rowHeight + 2 * listPadding;
@@ -582,9 +786,8 @@ PanelWindow {
             }
             readonly property real viewportHeight: parent.height || Screen.height
             readonly property real availableBodyHeight: Math.max(0, viewportHeight - y - headerHeight - footerHeight - 16)
-            property real bodyHeight: Math.min(availableBodyHeight, showingPreview
-                ? splitPreview ? Math.max(272, listHeight) : listHeight + 216 : listHeight)
-            property real openProgress: launcherWindow.visible && !launcherWindow.closing ? 1 : 0
+            property real bodyHeight: 0
+            property real openProgress: 0
 
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.round(Math.min(194, Math.max(12, (viewportHeight - 466) * 0.36)))
@@ -599,15 +802,21 @@ PanelWindow {
             onSearchingChanged: slowSearch = false
             Timer { interval: 140; running: card.searching; onTriggered: card.slowSearch = true }
 
-            Behavior on bodyHeight {
-                enabled: launcherWindow.visible && !launcherWindow.reducedMotion
-                NumberAnimation { duration: 225; easing.type: Easing.OutBack; easing.overshoot: 0.28 }
+            LauncherMotion {
+                target: card
+                property: "bodyHeight"
+                to: Math.min(card.availableBodyHeight, card.actionHeaderHeight + (card.showingPreview
+                    ? card.splitPreview ? Math.max(272, card.listHeight) : card.listHeight + 216 : card.listHeight))
+                animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion
+                duration: Tokens.surfaceMotion
+                easing.type: Easing.OutCubic
             }
-            Behavior on openProgress {
-                NumberAnimation {
-                    duration: launcherWindow.reducedMotion ? 0 : launcherWindow.closing ? Tokens.fastMotion : 180
-                    easing.type: Easing.OutCubic
-                }
+            LauncherMotion {
+                target: card
+                property: "openProgress"
+                to: launcherWindow.visible && !launcherWindow.closing ? 1 : 0
+                duration: launcherWindow.closing ? Tokens.fastMotion : Tokens.surfaceMotion
+                easing.type: Easing.OutCubic
             }
 
             RectangularShadow {
@@ -638,9 +847,9 @@ PanelWindow {
                     visible: !launcherWindow.contextApp
                     Layout.preferredWidth: 26
                     horizontalAlignment: Text.AlignHCenter
-                    text: "󰍉"
-                    font.family: Tokens.iconFamily
-                    font.pixelSize: 22
+                    text: launcherWindow.outlineIcons ? launcherWindow.iconGlyphs.search : "󰍉"
+                    font.family: launcherWindow.interfaceIconFont
+                    font.pixelSize: 20
                     color: card.muted
                 }
                 ToolButton {
@@ -649,53 +858,57 @@ PanelWindow {
                     focusPolicy: Qt.NoFocus
                     Accessible.name: qsTr("Back")
                     contentItem: Text {
-                        text: "󰁍"
+                        text: launcherWindow.outlineIcons ? launcherWindow.iconGlyphs.back : "󰁍"
                         horizontalAlignment: Text.AlignHCenter
-                        font.family: Tokens.iconFamily
-                        font.pixelSize: 20
+                        verticalAlignment: Text.AlignVCenter
+                        font.family: launcherWindow.interfaceIconFont
+                        font.pixelSize: 19
                         color: card.foreground
                     }
                     background: null
                     onClicked: launcherWindow.backFromActions()
                 }
-                TextField {
+                SearchInput {
                     id: searchInput
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.fillHeight: true
-                    font.family: Tokens.fontFamily
-                    font.pixelSize: Tokens.textTitle
+                    visible: !launcherWindow.contextApp
                     placeholderText: launcherWindow.searchHint
-                    placeholderTextColor: card.muted
-                    Accessible.name: placeholderText
-                    color: card.foreground
-                    selectionColor: Qt.tint(card.surface, Qt.alpha(card.foreground, 0.27))
-                    selectedTextColor: card.foreground
-                    selectByMouse: true
-                    verticalAlignment: TextInput.AlignVCenter
-                    leftPadding: 0
-                    rightPadding: 0
-                    background: null
                     onTextChanged: {
-                        confirmationExpiry.stop();
+                        launcherWindow.cancelConfirmation();
                         if (launcherWindow.contextApp) launcherWindow.closeContext();
                         launcherWindow.feedback = "";
                         launcherWindow.resetSelection();
                     }
                     Keys.onPressed: event => launcherWindow.handleKey(event)
                 }
+                SearchInput {
+                    id: actionInput
+                    visible: !!launcherWindow.contextApp && !launcherWindow.editingLink
+                    placeholderText: qsTr("Search actions")
+                    onTextChanged: {
+                        launcherWindow.cancelConfirmation();
+                        launcherWindow.feedback = "";
+                        if (launcherWindow.contextApp) launcherWindow.resetSelection();
+                    }
+                    Keys.onPressed: event => launcherWindow.handleKey(event)
+                }
+                LauncherLabel {
+                    visible: launcherWindow.editingLink
+                    text: launcherWindow.editedLink ? qsTr("Edit Quicklink") : qsTr("New Quicklink")
+                    font.pixelSize: Tokens.textTitle
+                }
                 ToolButton {
                     id: clearButton
-                    visible: searchInput.length > 0
+                    readonly property var field: launcherWindow.contextApp ? actionInput : searchInput
+                    visible: field.visible && field.length > 0
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 30
                     focusPolicy: Qt.NoFocus
                     Accessible.name: qsTr("Clear search")
                     contentItem: Text {
-                        text: "󰅖"
+                        text: launcherWindow.outlineIcons ? launcherWindow.iconGlyphs.clear : "󰅖"
                         color: card.muted
-                        font.family: Tokens.iconFamily
-                        font.pixelSize: 17
+                        font.family: launcherWindow.interfaceIconFont
+                        font.pixelSize: 15
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -704,7 +917,7 @@ PanelWindow {
                         color: clearButton.hovered ? card.hoverFill : "transparent"
                         Behavior on color { ColorAnimation { duration: launcherWindow.reducedMotion ? 0 : 90 } }
                     }
-                    onClicked: { searchInput.clear(); searchInput.forceActiveFocus(); }
+                    onClicked: { field.clear(); field.forceActiveFocus(); }
                 }
                 ComboBox {
                     id: scopePicker
@@ -731,10 +944,10 @@ PanelWindow {
                     indicator: Text {
                         x: scopePicker.width - width - 8
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "󰅀"
+                        text: launcherWindow.outlineIcons ? launcherWindow.iconGlyphs.chevron : "󰅀"
                         color: card.muted
-                        font.family: Tokens.iconFamily
-                        font.pixelSize: 16
+                        font.family: launcherWindow.interfaceIconFont
+                        font.pixelSize: 13
                         rotation: scopePicker.popup.visible ? 180 : 0
                         Behavior on rotation { NumberAnimation { duration: launcherWindow.reducedMotion ? 0 : 120 } }
                     }
@@ -828,37 +1041,85 @@ PanelWindow {
                 height: card.bodyHeight
                 clip: true
 
+                RowLayout {
+                    visible: !!launcherWindow.contextApp
+                    x: 10
+                    width: parent.width - 2 * x
+                    height: card.actionHeaderHeight
+                    spacing: Tokens.spaceSm
+
+                    Image {
+                        id: targetIcon
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        sourceSize: Qt.size(24, 24)
+                        readonly property string icon: launcherWindow.actionTarget?.icon || ""
+                        readonly property string glyph: launcherWindow.outlineIcon(launcherWindow.actionTarget)
+                        source: !glyph && icon ? Quickshell.iconPath(icon) || (icon.includes("/") ? icon : "") : ""
+                        fillMode: Image.PreserveAspectFit
+                        Text {
+                            anchors.centerIn: parent
+                            visible: parent.status !== Image.Ready
+                            text: targetIcon.glyph || launcherWindow.actionTarget?.glyph || "󰅂"
+                            color: card.muted
+                            font.family: targetIcon.glyph ? launcherWindow.interfaceIconFont : Tokens.iconFamily
+                            font.pixelSize: 16
+                        }
+                    }
+                    LauncherLabel {
+                        text: launcherWindow.actionTarget?.name || ""
+                        font.pixelSize: Tokens.textBody
+                        font.weight: Font.DemiBold
+                        Accessible.role: Accessible.Heading
+                    }
+                    LauncherLabel {
+                        Layout.maximumWidth: parent.width * 0.44
+                        horizontalAlignment: Text.AlignRight
+                        color: card.muted
+                        font.pixelSize: Tokens.textSmall
+                        text: launcherWindow.actionPage?.kind === "workspaces" ? qsTr("Move to workspace")
+                            : launcherWindow.actionPage?.kind === "windows" ? qsTr("Choose a window")
+                            : launcherWindow.actionTarget?.comment || launcherWindow.actionTarget?.genericName || ""
+                        visible: !!text
+                    }
+                }
                 ListView {
                     id: appList
-                    y: card.listPadding
+                    visible: !launcherWindow.editingLink
+                    y: card.actionHeaderHeight + card.listPadding
                     width: card.splitPreview ? Math.round(resultsBody.width * 0.53) - 6 : resultsBody.width
                     // Clip the list during resize without re-laying out its delegates on each frame.
-                    height: Math.max(0, Math.min(card.listHeight, card.availableBodyHeight) - 2 * card.listPadding)
-                    readonly property int rowCount: launcherWindow.filteredApps.length
+                    height: Math.max(0, Math.min(card.listHeight, card.availableBodyHeight - card.actionHeaderHeight)
+                        - 2 * card.listPadding)
+                    readonly property int rowCount: launcherWindow.displayedRows.length
                     model: ScriptModel { values: Array.from({length: appList.rowCount}, (_, i) => i) }
-                    currentIndex: launcherWindow.selectedIndex
+                    currentIndex: launcherWindow.closing ? launcherWindow.closingSnapshot?.index ?? -1 : launcherWindow.selectedIndex
                     reuseItems: true
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollIndicator.vertical: ScrollIndicator {}
                     highlightFollowsCurrentItem: false
                     highlight: Rectangle {
+                        id: selectionHighlight
                         readonly property var row: appList.currentItem
                         width: appList.width
                         height: card.rowHeight
-                        y: row ? row.y + row.topPadding : 0
                         visible: !!row && appList.currentIndex >= 0
                         radius: Tokens.controlRadius + 1
                         color: card.selectionFill
-                        Behavior on y {
-                            enabled: launcherWindow.visible && !launcherWindow.reducedMotion
-                            NumberAnimation { duration: 100; easing.type: Easing.OutCubic }
+                        LauncherMotion {
+                            target: selectionHighlight
+                            property: "y"
+                            to: selectionHighlight.row ? selectionHighlight.row.y + selectionHighlight.row.topPadding : 0
+                            animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion
+                            duration: 100
+                            easing.type: Easing.OutCubic
                         }
                     }
                     delegate: ItemDelegate {
                         id: appDelegate
                         required property int index
-                        readonly property var result: launcherWindow.filteredApps[index]
+                        readonly property var result: launcherWindow.displayedRows[index]
                         readonly property string heading: launcherWindow.groupLabel(index)
                         readonly property string detail: result?.kind ? result.comment || "" : ""
                         readonly property bool favorite: launcherWindow.appMode && launcherWindow.isFavorite(result)
@@ -910,15 +1171,17 @@ PanelWindow {
                             spacing: 10
 
                             Rectangle {
+                                id: iconCell
                                 Layout.preferredWidth: 30
                                 Layout.preferredHeight: 30
                                 radius: 7
+                                readonly property string glyph: launcherWindow.outlineIcon(appDelegate.result)
                                 color: appDelegate.result?.swatch || "transparent"
                                 Image {
                                     id: resultIcon
                                     anchors.fill: parent
                                     asynchronous: true
-                                    source: appDelegate.result?.icon
+                                    source: !iconCell.glyph && appDelegate.result?.icon
                                         ? Quickshell.iconPath(appDelegate.result.icon) || appDelegate.result.icon : ""
                                     sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
                                     fillMode: Image.PreserveAspectFit
@@ -926,10 +1189,12 @@ PanelWindow {
                                 Text {
                                     anchors.centerIn: parent
                                     visible: !appDelegate.result?.swatch && resultIcon.status !== Image.Ready
-                                        text: appDelegate.result?.glyph || (launcherWindow.contextApp ? "󰅂" : "󰀻")
-                                    font.family: Tokens.iconFamily
-                                    font.pixelSize: 19
-                                    color: card.muted
+                                    text: iconCell.glyph || appDelegate.result?.glyph
+                                        || (launcherWindow.contextApp ? "󰅂" : "󰀻")
+                                    font.family: iconCell.glyph ? launcherWindow.interfaceIconFont : Tokens.iconFamily
+                                    font.pixelSize: iconCell.glyph ? 18 : 19
+                                    color: iconCell.glyph && appDelegate.highlighted ? card.foreground : card.muted
+                                    Accessible.ignored: true
                                 }
                             }
                             ColumnLayout {
@@ -951,10 +1216,10 @@ PanelWindow {
                             }
                             Text {
                                 visible: appDelegate.favorite
-                                text: "󰐃"
+                                text: launcherWindow.outlineIcons ? launcherWindow.iconGlyphs.star : "󰐃"
                                 color: card.muted
-                                font.family: Tokens.iconFamily
-                                font.pixelSize: 15
+                                font.family: launcherWindow.interfaceIconFont
+                                font.pixelSize: 13
                             }
                         }
                         TapHandler {
@@ -969,8 +1234,11 @@ PanelWindow {
                 }
 
                 RowLayout {
-                    visible: appList.count === 0 && card.showEmpty && (!card.searching || card.slowSearch)
+                    id: emptyState
+                    visible: !launcherWindow.editingLink && appList.count === 0
+                        && card.showEmpty && (!card.searching || card.slowSearch)
                     x: 10
+                    y: card.actionHeaderHeight
                     width: parent.width - 2 * x
                     height: Math.min(card.listHeight, parent.height)
                     spacing: Tokens.spaceMd
@@ -981,12 +1249,47 @@ PanelWindow {
                         font.pixelSize: 20
                     }
                     LauncherLabel {
-                        text: card.searching ? qsTr("Searching…")
+                        text: launcherWindow.contextApp
+                            ? (card.searching ? qsTr("Checking available actions…")
+                                : universalActions.actionError || (actionInput.length
+                                    ? qsTr("No matching actions") : qsTr("No actions available")))
+                            : card.searching ? qsTr("Searching…")
                             : sources.error || (launcherWindow.actionsMode ? qsTr("No matching actions")
                                 : !launcherWindow.activeRequest.query ? launcherWindow.searchHint : qsTr("No matching results"))
                         color: card.muted
                         font.pixelSize: Tokens.textBody
                         Accessible.role: Accessible.StaticText
+                    }
+                }
+
+                ColumnLayout {
+                    visible: launcherWindow.editingLink
+                    x: 9
+                    y: card.actionHeaderHeight
+                    width: parent.width - 2 * x
+                    height: 89
+                    spacing: 7
+                    SearchInput {
+                        id: editLinkName
+                        Layout.preferredHeight: 40
+                        font.pixelSize: Tokens.textBody
+                        placeholderText: qsTr("Quicklink name")
+                        maximumLength: 96
+                        leftPadding: 9
+                        background: Rectangle { color: card.hoverFill; radius: Tokens.controlRadius }
+                        onAccepted: launcherWindow.linkValid ? launcherWindow.saveEditedLink() : editLinkAddress.forceActiveFocus()
+                        Keys.onEscapePressed: launcherWindow.backFromActions()
+                    }
+                    SearchInput {
+                        id: editLinkAddress
+                        Layout.preferredHeight: 40
+                        font.pixelSize: Tokens.textBody
+                        placeholderText: qsTr("https:// or absolute path")
+                        maximumLength: 2048
+                        leftPadding: 9
+                        background: Rectangle { color: card.hoverFill; radius: Tokens.controlRadius }
+                        onAccepted: launcherWindow.saveEditedLink()
+                        Keys.onEscapePressed: launcherWindow.backFromActions()
                     }
                 }
 
@@ -1045,14 +1348,14 @@ PanelWindow {
                     onClicked: launcherWindow.togglePreview(launcherWindow.selectedResult)
                 }
                 ShortcutHint {
-                    visible: !card.status && launcherWindow.canOpenActions(launcherWindow.selectedResult)
+                    visible: !card.status && (launcherWindow.canOpenActions(launcherWindow.selectedResult) || launcherWindow.manageLinks)
                         && !launcherWindow.contextApp && card.width >= 410
                     text: qsTr("Actions")
                     keys: "Ctrl+K"
                     onClicked: launcherWindow.openContext(launcherWindow.selectedResult)
                 }
                 ShortcutHint {
-                    visible: !card.status && (card.width >= 510 || !launcherWindow.selectedResult)
+                    visible: !!launcherWindow.contextApp || (!card.status && (card.width >= 510 || !launcherWindow.selectedResult))
                     text: launcherWindow.contextApp || card.showingPreview ? qsTr("Back") : qsTr("Close")
                     keys: "Esc"
                     onClicked: {
@@ -1062,12 +1365,13 @@ PanelWindow {
                     }
                 }
                 ShortcutHint {
-                    visible: !!launcherWindow.selectedResult && (enabled || !!launcherWindow.feedback)
-                    enabled: !!launcherWindow.selectedResult && !launcherWindow.selectedResult.disabled
-                    text: launcherWindow.selectedResult
+                    visible: launcherWindow.editingLink || (!!launcherWindow.selectedResult && (enabled || !!launcherWindow.feedback))
+                    enabled: launcherWindow.editingLink ? launcherWindow.linkValid
+                        : !!launcherWindow.selectedResult && !launcherWindow.selectedResult.disabled
+                    text: launcherWindow.editingLink ? qsTr("Save") : launcherWindow.selectedResult
                         ? launcherWindow.actionLabel(launcherWindow.selectedResult).replace(/^↵\s*/, "") : ""
                     keys: "↵"
-                    onClicked: launcherWindow.launchSelected()
+                    onClicked: launcherWindow.editingLink ? launcherWindow.saveEditedLink() : launcherWindow.launchSelected()
                 }
             }
         }

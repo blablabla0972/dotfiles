@@ -47,10 +47,30 @@ Window {
     property real contentWidth: menu.contentItem.width
     property real contentHeight: menu.contentItem.height
     property int triggeredCount: 0
+    property int underlayClicks: 0
+    MouseArea { anchors.fill: parent; onClicked: underlayClicks++ }
     function openMenu() { menu.requestOpen(); }
     function closeMenu() { menu.close(); }
-    function menuPose() { return JSON.stringify({menuScale: menu.scale, menuOpacity: menu.opacity}); }
-    function reduceMotion(value) { menu.reduceMotion = value; }
+    property string menuLifecycle: ""
+    function menuPose() {
+        return JSON.stringify({
+            menuScale: menu.scale, menuOpacity: menu.opacity, menuVisible: menu.visible,
+            menuOpened: menu.opened, menuFocus: menu.activeFocus, exitPending: menu.exitPending,
+            lifecycle: menuLifecycle
+        });
+    }
+    function resetLifecycle() { menuLifecycle = ""; }
+    property string nextMenuPose: ""
+    function reduceMotion(value) {
+        nextMenuPose = "";
+        menu.reduceMotion = value;
+        Qt.callLater(() => { nextMenuPose = menuPose(); });
+    }
+    Connections {
+        target: menu
+        function onOpened() { menuLifecycle += "opened "; }
+        function onClosed() { menuLifecycle += "closed "; }
+    }
     ActionMenu {
         id: menu
         x: 180; y: 100
@@ -82,8 +102,6 @@ int main(int argc, char **argv) {
         auto row = QJsonDocument::fromJson(pose.toString().toUtf8()).object();
         for (auto key : {"contentWidth", "contentHeight"})
             row[key] = window->property(key).toDouble();
-        for (auto key : {"menuVisible", "menuOpened", "menuFocus"})
-            row[key] = window->property(key).toBool();
         result[name] = row;
     };
     auto open = [&] { QMetaObject::invokeMethod(window, "openMenu"); };
@@ -140,13 +158,22 @@ int main(int argc, char **argv) {
     auto reduced = [&](bool value) {
         QMetaObject::invokeMethod(window, "reduceMotion", Q_ARG(QVariant, QVariant(value)));
     };
+    auto nextSnapshot = [&](const char *name) {
+        if (!QTest::qWaitFor([&] { return !window->property("nextMenuPose").toString().isEmpty(); }, 500))
+            return false;
+        result[name] = QJsonDocument::fromJson(window->property("nextMenuPose").toString().toUtf8()).object();
+        return true;
+    };
     auto menuVisible = [&] { return window->property("menuVisible").toBool(); };
     auto menuOpened = [&] { return window->property("menuOpened").toBool(); };
+    auto resetLifecycle = [&] { QMetaObject::invokeMethod(window, "resetLifecycle"); };
+    resetLifecycle();
     open();
     if (!QTest::qWaitFor([&] {
         return menuVisible() && !menuOpened() && window->property("menuOpacity").toDouble() < 1;
     }, 500)) return 10;
     reduced(true);
+    if (!nextSnapshot("nextReducedEnter")) return 17;
     if (!QTest::qWaitFor(menuOpened, 1500)) return 11;
     snapshot("reducedDuringEnter");
     close();
@@ -155,17 +182,47 @@ int main(int argc, char **argv) {
     open();
     if (!menuOpened()) return 13;
     snapshot("reducedOpened");
+    resetLifecycle();
     reduced(false);
     close();
     if (!QTest::qWaitFor([&] {
         return menuVisible() && window->property("menuOpacity").toDouble() < 1;
     }, 500)) return 14;
+    reduced(true);
+    if (!nextSnapshot("nextReducedExit")) return 18;
+    const auto beforeInvisibleClick = window->property("triggeredCount").toInt();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(220, 118));
+    result["invisibleItemTriggers"] = window->property("triggeredCount").toInt() - beforeInvisibleClick;
+    if (!QTest::qWaitFor([&] { return !menuVisible(); }, 1000)) return 19;
+    snapshot("settledReducedExit");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, QPoint(220, 118));
+    result["settledUnderlayClicks"] = window->property("underlayClicks").toInt();
+    open();
+    resetLifecycle();
+    reduced(false);
+    close();
+    if (!QTest::qWaitFor([&] {
+        return menuVisible() && window->property("menuOpacity").toDouble() < 1;
+    }, 500)) return 20;
     open();
     reduced(true);
+    if (!nextSnapshot("nextReducedReopen")) return 21;
     if (!QTest::qWaitFor(menuOpened, 1000)) return 15;
     snapshot("reducedReopened");
-    QTest::keyClick(window, Qt::Key_Escape);
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Return);
     if (menuVisible()) return 16;
+    result["reopenedTriggeredCount"] = window->property("triggeredCount").toInt();
+    open();
+    QTest::keyClick(window, Qt::Key_Escape);
+    if (menuVisible()) return 22;
+    reduced(false);
+    open();
+    if (!QTest::qWaitFor([&] {
+        const auto opacity = window->property("menuOpacity").toDouble();
+        return menuVisible() && !menuOpened() && opacity > 0 && opacity < 1;
+    }, 500)) return 23;
+    snapshot("normalAfterReduced");
     fprintf(stdout, "%s\n", QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
 }
 ''')
@@ -227,3 +284,32 @@ int main(int argc, char **argv) {
             self.assertEqual(state["menuScale"], 1, (name, state))
         self.assertFalse(self.rows["reducedClosed"]["menuVisible"])
         self.assertFalse(self.rows["reducedClosed"]["menuFocus"])
+        normal = self.rows["normalAfterReduced"]
+        self.assertTrue(0 < normal["menuOpacity"] < 1, normal)
+
+    def test_reduced_motion_settles_visible_pose_on_next_update(self):
+        state = self.rows['nextReducedEnter']
+        self.assertTrue(state['menuVisible'] and state['menuFocus'], state)
+        self.assertEqual(state['menuOpacity'], 1, state)
+        self.assertEqual(state['menuScale'], 1, state)
+        for name in ('nextReducedExit', 'nextReducedReopen'):
+            with self.subTest(phase=name):
+                state = self.rows[name]
+                if state['exitPending']:
+                    self.assertFalse(state['menuFocus'], state)
+                    self.assertEqual(state['menuOpacity'], 0, state)
+                    self.assertEqual(state['menuScale'], 0.94, state)
+                elif name == 'nextReducedExit':
+                    self.assertFalse(state['menuVisible'] or state['menuFocus'], state)
+                else:
+                    self.assertTrue(state['menuOpened'] and state['menuFocus'], state)
+                    self.assertEqual(state['menuOpacity'], 1, state)
+                    self.assertEqual(state['menuScale'], 1, state)
+
+    def test_reduced_motion_keeps_the_native_lifecycle_and_exactly_once_activation(self):
+        self.assertEqual(self.rows['invisibleItemTriggers'], 0)
+        self.assertGreaterEqual(self.rows['settledUnderlayClicks'], 1)
+        self.assertEqual(self.rows['reducedDuringEnter']['lifecycle'], 'opened ')
+        self.assertEqual(self.rows['settledReducedExit']['lifecycle'], 'closed ')
+        self.assertEqual(self.rows['reducedReopened']['lifecycle'], 'closed opened ')
+        self.assertEqual(self.rows['reopenedTriggeredCount'], self.rows['triggeredCount'] + 1)

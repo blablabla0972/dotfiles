@@ -52,13 +52,26 @@ QtObject {
     }
 
     onReadyChanged: {
-        if (!ready) metadataWatch.clear();
+        if (ready) metadataWatch.running = true;
+        else {
+            metadataRestart.stop();
+            metadataWatch.restarts = 0;
+            metadataWatch.clear();
+            metadataWatch.running = false;
+        }
+    }
+
+    property Timer _metadataRestart: Timer {
+        id: metadataRestart
+        interval: 1000
+        onTriggered: if (root.ready) metadataWatch.running = true
     }
 
     property Process _metadataWatch: Process {
         id: metadataWatch
-        running: root.ready
         command: ["pw-dump", "-m", "-N", "default"]
+        Component.onCompleted: if (root.ready) running = true
+        property int restarts: 0
         property int metadataId: -1
         property var defaults: null
         property int revision: 0
@@ -78,7 +91,13 @@ QtObject {
             revision += 1;
         }
 
-        onExited: clear()
+        onExited: {
+            clear();
+            if (root.ready && restarts < 2) {
+                restarts += 1;
+                metadataRestart.restart();
+            }
+        }
 
         stdout: SplitParser {
             splitMarker: "\n]\n"
@@ -114,7 +133,7 @@ QtObject {
 
     property Process _metadataSnapshot: Process {
         id: metadataSnapshot
-        command: ["pw-dump", "-N", "default"]
+        command: ["/usr/bin/timeout", "--signal=KILL", "2s", "pw-dump", "-N", "default"]
         property int revision: -1
 
         function request(): void {
@@ -124,20 +143,21 @@ QtObject {
             }
         }
 
-        onExited: {
-            if (root.ready && metadataWatch.metadataId !== -1
-                    && revision !== metadataWatch.revision)
+        stdout: StdioCollector { id: snapshotOutput }
+        onExited: code => {
+            if (!root.ready || metadataWatch.metadataId === -1) return;
+            if (revision !== metadataWatch.revision) {
                 metadataRefresh.restart();
-        }
-
-        stdout: StdioCollector {
-            onStreamFinished: {
-                if (!root.ready || metadataSnapshot.revision !== metadataWatch.revision) return;
+                return;
+            }
+            if (code === 0) {
                 try {
-                    const object = JSON.parse(text).find(entry => entry.id === metadataWatch.metadataId);
+                    const object = JSON.parse(snapshotOutput.text).find(entry => entry.id === metadataWatch.metadataId);
                     metadataWatch.applyMetadata(object?.metadata ?? []);
+                    return;
                 } catch (e) {}
             }
+            metadataWatch.defaults = null;
         }
     }
 

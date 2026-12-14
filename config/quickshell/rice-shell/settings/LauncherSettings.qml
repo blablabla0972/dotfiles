@@ -155,8 +155,8 @@ ColumnLayout {
                 visible: count > 0
                 clip: true
                 model: !root.ready ? [] : filter.text.trim()
-                    ? LauncherSearch.searchApps(root.applications, filter.text, root.store.favorites)
-                        .map(app => ({ id: app.id, name: app.name }))
+                    ? LauncherSearch.searchRankedApps(root.applications, filter.text, root.store.favorites)
+                        .map(({item}) => ({ id: item.id, name: item.name }))
                     : root.store.favorites.map(id => ({ id: id, name: DesktopEntries.byId(id)?.name || id }))
                 ScrollBar.vertical: ScrollBar {}
                 delegate: RowLayout {

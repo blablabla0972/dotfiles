@@ -12,13 +12,14 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ("test_island_state", "test_island_layer_height", "test_island_mask_regression",
          "test_island_track_transition", "test_modal_ownership", "test_island_monitor_dispatch",
+         "test_live_activities", "test_live_activity_qml",
          "test_idle_telemetry", "test_dashboard_home_loading", "test_autostart_ownership", "test_glass_resources")
 
 
 def compatible_quickshell():
     explicit = os.environ.get("RICE_TEST_QUICKSHELL")
     candidates = [explicit] if explicit else [
-        "/usr/bin/quickshell", str(Path.home() / ".local/opt/quickshell/current/bin/quickshell"),
+        "/usr/bin/quickshell", str(ROOT / ".runtime/quickshell/current/bin/quickshell"),
         shutil.which("quickshell")]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():

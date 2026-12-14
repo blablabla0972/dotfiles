@@ -91,9 +91,16 @@ function result(source, id, name, comment, extra = {}) {
                           icon: bySource[source]?.[3] || ""}, extra);
 }
 
+function filterActions(rows, query) {
+    if (!query.trim()) return rows;
+    const score = Match.textScorer(query);
+    return rows.map(row => ({row, rank: score(row.name, [row.aliases, row.comment, row.id].filter(Boolean))}))
+        .filter(match => Number.isFinite(match.rank)).sort((a, b) => a.rank - b.rank).map(match => match.row);
+}
+
 function windowSelector(address) {
-    return /^(?:0x)?[\da-f]+$/i.test(address || "")
-        ? "address:0x" + address.replace(/^0x/i, "") : "";
+    return typeof address === "string" && /^(?:0x)?[\da-f]{1,16}$/i.test(address) && !/^(?:0x)?0+$/i.test(address)
+        ? "address:0x" + address.replace(/^0x/i, "").toLowerCase() : "";
 }
 
 function url(input) {
@@ -103,15 +110,9 @@ function url(input) {
         ? value : "";
 }
 
-function terminalPath(path, terminal) {
-    switch (terminal.split("/").pop()) {
-    case "kitty": return [terminal, "--directory", path];
-    case "foot":
-    case "alacritty": return [terminal, "--working-directory", path];
-    case "ghostty": return [terminal, "--working-directory=" + path];
-    case "wezterm": return [terminal, "start", "--cwd", path];
-    default: return [];
-    }
+function quicklinkTarget(target) {
+    if (typeof target !== "string" || target.length > 2048) return "";
+    return url(target) || (/^\/[^\x00-\x1f\x7f]*$/.test(target) ? target : "");
 }
 
 const units = {
@@ -178,10 +179,16 @@ function mathQuery(text) {
         && (expression !== text || /[+*/^%−×÷]|\d\s*-\s*\d/.test(text));
 }
 
-function merge(rows, scope) {
-    const sorted = rows.filter(entry => Number.isFinite(entry.score)).sort((a, b) => a.score - b.score);
+function merge(rows, scope, query = "") {
+    const needle = scope ? "" : Match.normalize(query);
+    const sorted = rows.filter(entry => Number.isFinite(entry.score)).map(({item, score}) => ({
+        item, score,
+        tier: !needle ? 0 : score < 0 && ["calculator", "units", "colors"].includes(item.kind) ? -1
+            : Match.normalize(item.name) === needle ? 0 : 1
+    })).sort((a, b) => a.tier - b.tier || a.score - b.score);
     const keyFor = item => item.path || item.id || item.action || item.name;
-    const merged = !scope && sorted[0]?.score <= 2 ? [sorted.shift().item] : [];
+    const top = sorted[0];
+    const merged = !scope && top && ((!!needle && top.tier <= 0) || top.score <= 2) ? [sorted.shift().item] : [];
     const groups = new Map(), seen = new Set(merged.map(keyFor));
     for (const {item} of sorted) {
         const key = keyFor(item);

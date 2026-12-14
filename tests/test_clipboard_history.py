@@ -116,5 +116,141 @@ class ClipboardHistoryTests(unittest.TestCase):
         self.assertEqual(len(self.backend("list")["entries"]), 1)
 
 
+
+@unittest.skipUnless(shutil.which("qml6"), "qml6 required")
+class ClipboardPasteTimerTest(unittest.TestCase):
+    def test_deferred_paste_reserves_work_process_and_runs_once(self):
+        from test_island_monitor_dispatch import extract_qml_block
+        source = (BACKEND.parent.parent / "rice-shell/overlays/ClipboardHistory.qml").read_text()
+        restore = extract_qml_block(source, "Timer {\n        id: restoreFocus;")
+        reload = extract_qml_block(source, "Timer {\n        id: reload;")
+        settled = extract_qml_block(source, "function settled(")
+        qml = '''import QtQuick
+Item {
+    id: root
+    property bool pastePending: true
+    property bool pasteStarted: false
+    property bool presented: false
+    property bool standalone: false
+    property var previews: new Map()
+    property var preview: ({})
+    property string target: "0x123"
+    QtObject { id: search; function clear() {} }
+    QtObject {
+        id: work
+        property bool running: true
+        property int pastes: 0
+        property int lists: 0
+        function start(action, arg) {
+            if (action === "paste" && arg === root.target) pastes++;
+            else if (action === "list") lists++;
+            running = true;
+        }
+    }
+''' + restore + "\n" + reload + "\n" + settled + '''
+    Component.onCompleted: {
+        reload.restart();
+        settled();
+    }
+    Timer {
+        interval: 90; running: true
+        onTriggered: {
+            if (work.pastes || work.lists || !restoreFocus.running)
+                throw new Error("pending paste did not reserve work or retry");
+            work.running = false;
+        }
+    }
+    Timer {
+        interval: 180; running: true
+        onTriggered: {
+            if (work.pastes !== 1 || work.lists || !root.pasteStarted)
+                throw new Error("paste not dispatched exactly once");
+            root.settled();
+            work.running = false;
+        }
+    }
+    Timer {
+        interval: 260; running: true
+        onTriggered: {
+            if (work.pastes !== 1 || work.lists || restoreFocus.running)
+                throw new Error("stale settle restarted paste");
+            root.pastePending = false;
+        }
+    }
+    Timer {
+        interval: 340; running: true
+        onTriggered: {
+            if (work.pastes !== 1 || work.lists !== 1)
+                throw new Error("list did not resume after paste");
+            Qt.exit(73);
+        }
+    }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix="rice-clipboard-timer-") as directory:
+            path = Path(directory) / "main.qml"
+            path.write_text(qml)
+            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+            result = subprocess.run(["qml6", "-f", str(path), "--quit-after", "2000"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_hung_paste_releases_modal_and_kills_worker_group(self):
+        from qml_fixture import isolated_qs_env
+        from test_island_monitor_dispatch import extract_qml_block
+
+        source = (BACKEND.parent.parent / "rice-shell/overlays/ClipboardHistory.qml").read_text()
+        request = extract_qml_block(source, "component Request: Process").replace('"5s"', '"0.2s"')
+        work = extract_qml_block(source, "Request {\n        id: work")
+        parse = extract_qml_block(source, "function parse(")
+        with tempfile.TemporaryDirectory(prefix="rice-clipboard-hang-") as directory:
+            base = Path(directory)
+            backend = base / "hang.py"
+            backend.write_text(
+                "import os, signal, subprocess, time\n"
+                "child = subprocess.Popen(['sleep', '30'], "
+                "preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))\n"
+                "open(os.path.join(os.environ['HOME'], 'starts'), 'a').write(str(child.pid) + '\\n')\n"
+                "time.sleep(30)\n"
+            )
+            qml = base / "shell.qml"
+            qml.write_text('''import QtQuick
+import Quickshell
+import Quickshell.Io
+ShellRoot {
+    id: root
+    property bool standalone: false
+    property bool presented: false
+    property bool pastePending: true
+    property bool pasteStarted: true
+    property string error: ""
+    property string backend: Quickshell.shellDir + "/hang.py"
+    property bool busy: work.running
+    QtObject { id: search; function forceActiveFocus(): void {} }
+    Component.onCompleted: work.start("paste", "0x123")
+    Timer {
+        interval: 1600; running: true
+        onTriggered: {
+            if (!root.busy && !root.pastePending && !root.pasteStarted && root.presented && root.error
+                    && root.parse("null").error)
+                console.log("PASTE_RELEASED");
+            Qt.quit();
+        }
+    }
+''' + parse + "\n" + request + "\n" + work + "\n}\n")
+            result = subprocess.run(["quickshell", "-p", str(qml), "--no-color"],
+                                    env=isolated_qs_env(base), capture_output=True, text=True, timeout=4)
+            self.assertIn("PASTE_RELEASED", result.stdout + result.stderr)
+            starts = (base / "starts").read_text().splitlines()
+            self.assertEqual(len(starts), 1)
+            stat = Path("/proc") / starts[0] / "stat"
+            try:
+                self.assertEqual(stat.read_text().rsplit(")", 1)[1].split()[0], "Z")
+            except FileNotFoundError:
+                pass
+
+
 if __name__ == "__main__":
     unittest.main()

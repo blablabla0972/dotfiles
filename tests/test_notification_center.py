@@ -37,6 +37,7 @@ class NotificationCenterTest(unittest.TestCase):
 import QtQuick
 QtObject {
     property bool doNotDisturb: false
+    property string dndReason: doNotDisturb ? "Manual" : ""
     function setDndEnabled(value) { doNotDisturb = value; }
     property var notificationHistory: [
         { id: 1, summary: "Mail", body: "One", appName: "Inbox", time: "12:00", appIcon: "", actions: [], active: false },

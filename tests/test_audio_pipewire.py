@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import shutil
 import subprocess
 import tempfile
@@ -45,7 +46,8 @@ ShellRoot {
                 sink: Audio.sink?.name ?? "", source: Audio.source?.name ?? "",
                 devices: Audio.devices.map(node => node.name),
                 events: probe.micEvents, pending: Audio.pendingDevice !== null,
-                error: Audio.error
+                error: Audio.error, metadataPid: Audio._metadataWatch.processId,
+                metadata: Audio._metadataWatch.defaults
             });
         }
         function select(name: string): void {
@@ -72,6 +74,7 @@ class AudioPipeWireTests(unittest.TestCase):
             "XDG_CACHE_HOME": str(self.base / "cache"),
             "XDG_STATE_HOME": str(self.base / "state"),
             "QT_QPA_PLATFORM": "offscreen",
+            "GVFS_DISABLE_FUSE": "1",
             "DBUS_SYSTEM_BUS_ADDRESS": f"unix:path={temp.name}/no-system-bus",
         }
         for name in ("PIPEWIRE_REMOTE", "PIPEWIRE_CONFIG_DIR", "PIPEWIRE_CONFIG_PREFIX",
@@ -222,3 +225,14 @@ class AudioPipeWireTests(unittest.TestCase):
         self.command("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1")
         self.state(lambda s: s["muted"] and s["events"] == [True, False, True])
         self.assertNotRegex((self.base / "env.log").read_text(), r"(?:ReferenceError|TypeError):")
+
+    def test_metadata_worker_recovers_without_pipewire_reconnect(self):
+        self.start_graph()
+        self.add_node("fixture-speaker", "Sink")
+        first = self.state(lambda s: s["metadataPid"] and
+                           (s["metadata"] or {}).get("default.audio.sink") == "fixture-speaker")
+        os.kill(first["metadataPid"], signal.SIGKILL)
+        self.state(lambda s: s["ready"] and not s["metadataPid"] and s["metadata"] is None)
+        self.state(lambda s: s["ready"] and s["metadataPid"] and
+                   s["metadataPid"] != first["metadataPid"] and
+                   (s["metadata"] or {}).get("default.audio.sink") == "fixture-speaker")

@@ -382,7 +382,7 @@ ColumnLayout {
                 Repeater {
                     model: [
                         { id: "reduce-motion", key: "reduceMotion", label: qsTr("Reduce motion"),
-                            detail: qsTr("Skip page transitions and hover animations in Rice Settings.") },
+                            detail: qsTr("Reduce motion in Rice Shell, its overlays, and wallpaper transitions.") },
                         { id: "compact-rows", key: "compactRows", label: qsTr("Compact layout"),
                             detail: qsTr("Use less space between settings and navigation items.") }
                     ]
@@ -603,7 +603,7 @@ ColumnLayout {
             SettingRow {
                 objectName: "automatic-session-restore"
                 label: qsTr("Automatic Session Restore")
-                description: qsTr("Reopen apps and restore their workspaces when you sign in again.")
+                description: qsTr("Save windows and terminal folders after changes. Reopen them at login, or skip once in the power menu.")
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Automatic Session Restore")
                     enabled: !!root.preferences?.writable
@@ -753,11 +753,35 @@ ColumnLayout {
             SettingRow {
                 objectName: "do-not-disturb"
                 label: qsTr("Do Not Disturb")
-                description: qsTr("Pause notification popups.")
+                description: DesktopControls.dndStatus
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Do Not Disturb")
                     checked: DesktopControls.doNotDisturb
-                    onToggled: DesktopControls.doNotDisturb = checked
+                    onToggled: DesktopControls.setDndEnabled(checked)
+                }
+            }
+
+            Repeater {
+                model: [
+                    { key: "autoDndWhileFocusing", row: "auto-dnd-focus", label: qsTr("During Focus Timer"),
+                        description: qsTr("Quiet popups while the timer is running.") },
+                    { key: "autoDndWhileFullscreen", row: "auto-dnd-fullscreen", label: qsTr("During fullscreen"),
+                        description: qsTr("Quiet popups while the focused window is truly fullscreen.") }
+                ]
+                delegate: SettingRow {
+                    id: autoDndRow
+                    required property var modelData
+                    objectName: modelData.row
+                    label: modelData.label
+                    description: modelData.description
+                    detail: SettingsToggle {
+                        Accessible.name: autoDndRow.label
+                        enabled: root.preferences?.writable ?? false
+                        checked: root.preferences?.busy && root.preferences.draft?.[autoDndRow.modelData.key] !== undefined
+                            ? root.preferences.draft[autoDndRow.modelData.key]
+                            : root.preferences?.values?.[autoDndRow.modelData.key] === true
+                        onToggled: root.preferences?.propose(autoDndRow.modelData.key, checked)
+                    }
                 }
             }
         }
@@ -1016,6 +1040,19 @@ ColumnLayout {
                     }
                 }
             }
+            SettingRow {
+                objectName: "adaptive-presentation"
+                label: qsTr("Adaptive presentation")
+                description: shellPresentation?.adaptivePresentationStatus ?? qsTr("Full quality — power state unavailable.")
+                detail: SettingsToggle {
+                    Accessible.name: qsTr("Adaptive presentation")
+                    enabled: !!root.preferences?.writable
+                    checked: root.preferences?.busy && root.preferences.draft?.adaptivePresentation !== undefined
+                        ? root.preferences.draft.adaptivePresentation
+                        : root.preferences?.values?.adaptivePresentation === true
+                    onToggled: root.preferences?.propose("adaptivePresentation", checked)
+                }
+            }
             Label {
                 text: qsTr("Sleep & lock")
                 font.pixelSize: 14
@@ -1258,32 +1295,52 @@ ColumnLayout {
             }
             property SettingsDialog importReview: SettingsDialog {
                 id: reviewPreferences
-                bodyHeight: 145
+                bodyHeight: Math.min(Math.ceil(reviewRows.implicitHeight), parent
+                    ? Math.max(0, parent.height - topPadding - bottomPadding
+                        - (header?.visible ? header.implicitHeight : 0)
+                        - (footer?.visible ? footer.implicitHeight : 0) - 2 * Tokens.spaceLg)
+                    : 350)
                 title: qsTr("Review imported preferences")
                 standardButtons: Dialog.Apply | Dialog.Cancel
-                contentItem: ColumnLayout {
+                contentItem: ScrollView {
+                    id: reviewScroll
                     objectName: "settings-import-review"
-                    spacing: 10
-                    Label {
-                        Layout.fillWidth: true
-                        text: qsTr("These changes apply inside Rice Settings only.")
-                        wrapMode: Text.Wrap
-                    }
-                    Repeater {
-                        model: [
-                            { key: "reduceMotion", name: qsTr("Reduce motion") },
-                            { key: "compactRows", name: qsTr("Compact layout") }
-                        ]
-                        delegate: Label {
-                            required property var modelData
-                            readonly property bool current: root.preferences?.values?.[modelData.key] === true
-                            readonly property bool imported: root.preferences?.importPreview?.values?.[modelData.key] === true
+                    clip: true
+                    contentWidth: availableWidth
+                    contentHeight: reviewRows.implicitHeight
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    ColumnLayout {
+                        id: reviewRows
+                        width: Math.max(0, reviewScroll.availableWidth - reviewScroll.effectiveScrollBarWidth)
+                        spacing: Tokens.spaceSm
+                        Label {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: current === imported ? qsTr("%1 stays %2").arg(modelData.name)
-                                .arg(current ? qsTr("on") : qsTr("off"))
-                                : qsTr("%1 changes from %2 to %3").arg(modelData.name)
-                                    .arg(current ? qsTr("on") : qsTr("off")).arg(imported ? qsTr("on") : qsTr("off"))
+                            text: qsTr("These values replace the saved Rice preferences. Missing values use their defaults.")
+                        }
+                        Repeater {
+                            model: [
+                                { key: "reduceMotion", name: qsTr("Reduce motion") },
+                                { key: "compactRows", name: qsTr("Compact layout") },
+                                { key: "automaticSessionRestore", name: qsTr("Automatic session restore") },
+                                { key: "liveActivities", name: qsTr("Live Activities") },
+                                { key: "showFocusActivity", name: qsTr("Focus timer") },
+                                { key: "showExternalActivities", name: qsTr("Tracked tasks") },
+                                { key: "adaptivePresentation", name: qsTr("Adaptive presentation") },
+                                { key: "autoDndWhileFocusing", name: qsTr("DND during Focus Timer") },
+                                { key: "autoDndWhileFullscreen", name: qsTr("DND during fullscreen") }
+                            ]
+                            delegate: Label {
+                                required property var modelData
+                                readonly property bool current: root.preferences?.values?.[modelData.key] === true
+                                readonly property bool imported: root.preferences?.importPreview?.values?.[modelData.key] === true
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: current === imported ? qsTr("%1 stays %2").arg(modelData.name)
+                                    .arg(current ? qsTr("on") : qsTr("off"))
+                                    : qsTr("%1 changes from %2 to %3").arg(modelData.name)
+                                        .arg(current ? qsTr("on") : qsTr("off")).arg(imported ? qsTr("on") : qsTr("off"))
+                            }
                         }
                     }
                 }
@@ -1305,7 +1362,7 @@ ColumnLayout {
                 title: qsTr("Restore previous preferences?")
                 standardButtons: Dialog.Ok | Dialog.Cancel
                 contentItem: Label {
-                    text: qsTr("This restores only Rice Settings layout and animation preferences.")
+                    text: qsTr("This restores only Rice Settings layout, animation, adaptive presentation, and notification preferences.")
                     wrapMode: Text.Wrap
                 }
                 onAccepted: root.preferences?.restore()
@@ -1386,7 +1443,7 @@ ColumnLayout {
             SettingRow {
                 objectName: "settings-preferences"
                 label: qsTr("Settings preferences")
-                description: root.preferences?.issue || qsTr("Restore the previous saved layout and animation preferences.")
+                description: root.preferences?.issue || qsTr("Restore the previous saved layout, animation, adaptive presentation, and notification preferences.")
                 detail: RowLayout {
                     SettingsActionButton {
                         text: qsTr("Re-read")

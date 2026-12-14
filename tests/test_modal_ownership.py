@@ -18,13 +18,15 @@ class ModalOwnershipTest(unittest.TestCase):
     def test_one_interactive_modal_and_explicit_same_target_toggle(self):
         source = SHELL.read_text()
         names = ("instanceOnScreen", "hasInteractiveModal", "dismissOtherModals",
-                 "toggleLauncher", "toggleDashboard", "togglePowerMenu", "toggleSideDrawer",
+                 "toggleClipboard", "toggleLauncher", "toggleDashboard", "togglePowerMenu", "toggleSideDrawer",
                  "stepWindowSwitcher")
         functions = []
         for name in names:
             marker = f"    function {name}("
             functions.append(extract_qml_block(source, marker))
         functions[0] = functions[0].replace("Hyprland.focusedMonitor", "fakeHyprland.focusedMonitor")
+        functions[3] = (functions[3].replace("Quickshell.screens", "fakeScreens")
+                        .replace("Hyprland.focusedMonitor", "fakeHyprland.focusedMonitor"))
 
         with tempfile.TemporaryDirectory(prefix="rice-modal-owner-") as directory:
             base = Path(directory)
@@ -35,11 +37,20 @@ import "./IslandState.js" as IslandState
 Item {
     id: root
     property var islandInstances: [left, right]
+    property var fakeScreens: [screenA, screenB]
     property var launcherInstances: [launcher]
     property var powerMenuInstances: [power]
     property var switcherInstances: [switcherA, switcherB]
     property var connectivityMenuInstances: [networkMenu]
-    QtObject { id: clipboard; property bool presented: false; function dismiss() { presented = false; } }
+    QtObject {
+        id: clipboard
+        property bool presented: false
+        property bool busy: false
+        property bool pastePending: false
+        property int dismissals: 0
+        function dismiss() { dismissals++; if (!busy && !pastePending) presented = false; }
+        function showOn(screen) { presented = true; }
+    }
     QtObject { id: networkMenu; property bool opened: false; function close() { opened = false; } }
     QtObject { id: fakeHyprland; property var focusedMonitor: screenA }
     QtObject { id: screenA; property string name: "A" }
@@ -64,10 +75,11 @@ Item {
         property var targetScreen: screenA
         property bool dashboardExpanded: false
         property bool isPinned: false
+        property bool activityExpanded: false
         property string dashboardCurrentTab: "Home"
         property string drawer: ""
         function dismissDashboard() { dashboardExpanded = false; }
-        function collapse() { isPinned = false; }
+        function collapse() { isPinned = false; activityExpanded = false; }
         function toggleDashboard(tab) {
             if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
             else { dashboardExpanded = true; dashboardCurrentTab = tab; }
@@ -79,10 +91,11 @@ Item {
         property var targetScreen: screenB
         property bool dashboardExpanded: false
         property bool isPinned: false
+        property bool activityExpanded: false
         property string dashboardCurrentTab: "Home"
         property string drawer: ""
         function dismissDashboard() { dashboardExpanded = false; }
-        function collapse() { isPinned = false; }
+        function collapse() { isPinned = false; activityExpanded = false; }
         function toggleDashboard(tab) {
             if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
             else { dashboardExpanded = true; dashboardCurrentTab = tab; }
@@ -115,11 +128,40 @@ Item {
     Timer {
         interval: 30; running: true; repeat: false
         onTriggered: {
+            right.isPinned = true;
+            if (!root.hasInteractiveModal()) throw new Error("Pinned media must own the modal");
+            right.isPinned = false;
+            right.activityExpanded = true;
+            if (!root.hasInteractiveModal()) throw new Error("Expanded activity must own the modal");
+            root.toggleLauncher(screenA);
+            if (right.activityExpanded || !launcher.visible)
+                throw new Error("Launcher must release activity focus and dismissal surface");
+            root.toggleLauncher(screenA);
             left.dashboardExpanded = true;
             right.isPinned = true;
             launcher.visible = true;
             clipboard.presented = true;
             networkMenu.opened = true;
+            clipboard.busy = true;
+            root.togglePowerMenu(screenB);
+            if (power.opened || !clipboard.presented || clipboard.dismissals)
+                throw new Error("busy clipboard allowed Power handoff or cancelled its transaction");
+            launcher.visible = false;
+            left.dashboardExpanded = false;
+            root.toggleLauncher(screenA);
+            if (!clipboard.presented || clipboard.dismissals || launcher.visible)
+                throw new Error("busy clipboard allowed Launcher handoff");
+            root.toggleDashboard("Home", screenA);
+            if (left.dashboardExpanded || !clipboard.presented)
+                throw new Error("busy clipboard allowed Dashboard handoff");
+            root.stepWindowSwitcher(1);
+            if (switcherA.visible) throw new Error("busy clipboard allowed Switcher handoff");
+            clipboard.busy = false;
+            clipboard.pastePending = true;
+            root.togglePowerMenu(screenB);
+            if (power.opened || !clipboard.presented)
+                throw new Error("deferred paste lost ownership");
+            clipboard.pastePending = false;
             root.togglePowerMenu(screenB);
             if (left.dashboardExpanded || right.isPinned || launcher.visible || clipboard.presented || networkMenu.opened || !power.visible)
                 throw new Error("opening Power did not dismiss the other modal owners");

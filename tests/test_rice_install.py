@@ -16,10 +16,10 @@ class RiceInstallTest(unittest.TestCase):
         theme = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(theme)
         with tempfile.TemporaryDirectory() as directory:
-            result = subprocess.run(['bash', str(ROOT / 'docs/rice/preview-quiet-current.sh'), '--dry-run'],
+            result = subprocess.run(['bash', str(ROOT / 'install.sh'), '--dry-run', '--no-state'],
                                     env={**os.environ, 'HOME': directory}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            for app in {Path(name).parts[0] for name in theme.MATUGEN_OUTPUTS}:
+            for app in {Path(name).parts[0] for name in theme.configured_matugen_outputs(ROOT / 'config')}:
                 self.assertIn(f'{ROOT}/config/{app} {directory}/.config/{app}', result.stdout)
 
     def test_default_and_all_no_state_install_sources_preserve_settings(self):

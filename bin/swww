@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+command_name=${0##*/}
+replacement=awww${command_name#swww}
+if [[ -x "/usr/bin/$replacement" ]]; then
+    exec "/usr/bin/$replacement" "$@"
+fi
+exec "/usr/bin/$command_name" "$@"

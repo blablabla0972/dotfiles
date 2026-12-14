@@ -13,6 +13,14 @@ Item {
     readonly property bool wideLayout: width >= 820
     readonly property bool mediumLayout: width >= 650 && width < 820
     readonly property int layoutColumns: homeGrid.columns
+    property real revealProgress: 1
+    property real exposedWidth: width
+    // Open from the player out to the edges. The layout never changes size.
+    readonly property real edgeReveal: {
+        const horizontal = (exposedWidth / Math.max(1, width) - 0.8) / 0.2;
+        const t = Math.max(0, Math.min(1, horizontal, (revealProgress - 0.25) / 0.58));
+        return t * t * (3 - 2 * t);
+    }
     readonly property real wideColumnSpace: Math.max(0, width - 2 * homeGrid.columnSpacing)
     readonly property real wideSettingsWidth: Math.max(270, wideColumnSpace * 0.31)
 
@@ -57,6 +65,11 @@ Item {
             columnSpacing: rowSpacing
 
             QuickSettings {
+                opacity: root.edgeReveal
+                transform: Translate {
+                    x: (root.wideLayout || root.mediumLayout) ? -16 * (1 - root.edgeReveal) : 0
+                    y: -8 * (1 - root.edgeReveal)
+                }
                 Layout.column: root.wideLayout ? 2 : root.mediumLayout ? 1 : 0
                 Layout.row: 0
                 Layout.fillWidth: true
@@ -95,6 +108,11 @@ Item {
             }
 
             GridLayout {
+                opacity: root.edgeReveal
+                transform: Translate {
+                    x: root.wideLayout ? 16 * (1 - root.edgeReveal) : 0
+                    y: -8 * (1 - root.edgeReveal)
+                }
                 Layout.column: 0
                 Layout.row: root.wideLayout ? 0 : root.mediumLayout ? 1 : 2
                 Layout.columnSpan: root.mediumLayout ? 2 : 1

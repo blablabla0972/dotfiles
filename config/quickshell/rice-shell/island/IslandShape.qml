@@ -12,7 +12,8 @@ Item {
     readonly property real pillWidth: Math.max(1, spring.position.x)
     readonly property real pillHeight: Math.max(1, spring.position.y)
     property real antiCornerRadius: 12
-    readonly property real bottomRadius: spring.position.z
+    readonly property real bottomRadius: spring.position.z + 12 * panelStretch
+    readonly property real panelStretch: Math.max(0, 4 * panelWeight * (1 - panelWeight))
     property color fillColor: Tokens.panelFill
     property color borderColor: Tokens.panelLine
     property color animatedBorderColor: borderColor
@@ -35,18 +36,28 @@ Item {
     onTargetGeometryChanged: contracting = targetGeometry.y < pillHeight
         || (targetGeometry.y === pillHeight && targetGeometry.x < pillWidth)
     property bool mediaBounce: false
+    property bool expandingDashboard: false
+    property bool dashboardShowing: false
+    property bool expandingPreview: false
     property bool reduceMotion: false
     readonly property bool morphing: spring.running
 
     IslandSpring {
         id: spring
+        renderWindow: root.Window.window
+        presentationLeadMs: Math.min(7, 1000 / Math.max(1, root.Screen.refreshRate))
         target: root.targetGeometry
         contracting: root.contracting
         mediaBounce: root.mediaBounce
         reduceMotion: root.reduceMotion
+        dampingRatio: contracting ? defaultDamping : root.expandingDashboard ? 0.86
+            : root.expandingPreview ? 0.735 : defaultDamping
         epsilon: 0.5
         // Short hops arrive sooner while reversals retain spring velocity.
-        openingFrequency: 27 + 7 * Math.max(0, 1 - travelWeight / 0.7)
+        openingFrequency: root.expandingDashboard ? 23.5 : root.expandingPreview ? 24.5
+            : 27 + 7 * Math.max(0, 1 - travelWeight / 0.7)
+        // Give the header space before the body descends. Keep the existing velocity on retarget.
+        widthFrequency: !root.dashboardShowing ? frequency : contracting ? frequency * 0.82 : 41
     }
 
     // Budgeted radii to prevent self-intersecting arcs

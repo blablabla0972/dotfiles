@@ -37,7 +37,7 @@ class TestTier4RealWorld(E2EBaseTestCase):
         # Verify core targets were symlinked
         expected_symlinks = [
             self.e2e.config / "hypr",
-            self.e2e.config / "kitty",
+            self.e2e.config / "alacritty",
             self.e2e.config / "btop",
             self.e2e.config / "starship.toml",
             self.e2e.home / ".local/bin/toggle-desktop",

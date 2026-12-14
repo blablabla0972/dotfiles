@@ -15,6 +15,7 @@ Item {
     UniversalJob {
         id: job
         request: pane.result ? {preview: true, kind: pane.result.kind, path: pane.result.path,
+            originPath: pane.result.originPath, identity: pane.result.identity,
             key: pane.result.key, exclusions: pane.exclusions} : null
     }
 

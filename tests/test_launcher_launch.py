@@ -87,17 +87,104 @@ class LauncherLaunchTests(unittest.TestCase):
             functions.append(body.replace('): void', ')', 1))
         script = SOURCE.read_text().replace('.pragma library', '') + '''
 const LaunchCommand = {launchContext};
-let visible = true, closing = false, count = 0, timerStarts = 0;
+let visible = true, closing = false, closingSnapshot = null, count = 0, timerStarts = 0;
 const mode = "", store = null;
+const selectedKey = "";
 const selectedResult = {command:["kitty"], execute() {count++;}};
+const filteredApps = [selectedResult];
+const selectedIndex = 0;
 const Quickshell = {env:() => "/tmp", execDetached:() => {count++;}};
 const closeTimer = {restart:() => {timerStarts++;}};
+function cancelConfirmation() {}
 ''' + '\n'.join(functions) + '''
 launchSelected(); launchSelected();
 console.log(JSON.stringify({count, closing, visible, timerStarts}));
 '''
         result = json.loads(subprocess.check_output(['node', '-e', script], text=True))
         self.assertEqual(result, {'count': 1, 'closing': True, 'visible': True, 'timerStarts': 1})
+
+
+@unittest.skipUnless(shutil.which('qs'), 'compatible Quickshell required')
+class LauncherActionIdentityTests(unittest.TestCase):
+    def test_multi_window_and_desktop_actions_keep_their_targets(self):
+        with tempfile.TemporaryDirectory(prefix="launcher-action-identity-") as tmp:
+            base = Path(tmp)
+            (base / "launcher").mkdir()
+            for name in ("UniversalActions.qml", "UniversalJob.qml", "UniversalSearch.js",
+                         "LauncherSearch.js", "QuickActions.js"):
+                shutil.copyfile(SOURCE.parent / name, base / "launcher" / name)
+            (base / "settings").symlink_to(SOURCE.parent.parent / "settings")
+            actions = base / "launcher/UniversalActions.qml"
+            actions.write_text(actions.read_text().replace("import Quickshell.Hyprland\n", "")
+                               .replace("Hyprland.", "launcher.compositor."))
+            qml = base / "shell.qml"
+            qml.write_text('''
+import QtQuick
+import Quickshell
+import "./launcher"
+import "./launcher/UniversalSearch.js" as Search
+ShellRoot {
+    Item {
+        id: host
+        property bool closing: false
+        property var actionTarget: null
+        property int actionRevision: 0
+        property int session: 1
+        property var store: null
+        property var allApps: [app]
+        property var app: ({id: "fixture", name: "Fixture", actions: [
+            {id: "first", name: "Open a document"}, {id: "second", name: "Open a document"}]})
+        property var compositor: ({usingLua: true, toplevels: {values: windows},
+                                    dispatch: command => dispatched.push(command)})
+        property var windows: [
+            Search.result("windows", "0xab", "One", "Workspace 1", {address: "0xab", appId: "fixture", workspace: 1}),
+            Search.result("windows", "0xcd", "Two", "Workspace 2", {address: "0xcd", appId: "fixture", workspace: 2})
+        ]
+        property var dispatched: []
+        property string feedback: ""
+        function dismiss() {}
+        function isFavorite(app) { return false; }
+        UniversalActions {
+            id: palette
+            launcher: host
+            sources: QtObject {
+                property var workspaces: [{id: 1, name: "One"}, {id: 2, name: "Two"}, {id: 3, name: "Three"}]
+                function windowItems() { return host.windows; }
+                function enabled(source) { return true; }
+            }
+        }
+        Timer {
+            interval: 40
+            running: true
+            onTriggered: {
+                const entries = palette.entries(host.app);
+                const ids = entries.map(row => row.id);
+                if (new Set(ids).size !== ids.length) { console.error("duplicate action identity"); Qt.exit(3); return; }
+                const choices = palette.windowChoices(host.app);
+                if (choices.length !== 2 || new Set(choices.map(row => row.id)).size !== 2) { Qt.exit(4); return; }
+                const moved = palette.workspaceActions(host.windows[1]).find(row => row.id.endsWith(":3"));
+                moved.perform();
+                palette.windowCommand("focus", "0xcd");
+                palette.windowCommand("close", "0xcd");
+                host.windows = host.windows.slice(0, 1);
+                palette.windowCommand("close", "0xcd");
+                if (host.dispatched.length !== 3 || host.dispatched.some(command => !command.includes("address:0xcd"))
+                        || !host.dispatched[0].includes("workspace=3")
+                        || !host.feedback.includes("available")) {
+                    console.error("wrong window dispatch", JSON.stringify(host.dispatched), host.feedback);
+                    Qt.exit(5);
+                    return;
+                }
+                Qt.quit();
+            }
+        }
+    }
+}
+''', encoding="utf-8")
+            run = subprocess.run(["qs", "--no-color", "-p", str(qml)], text=True, capture_output=True,
+                                 env=dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software"),
+                                 timeout=8)
+            self.assertEqual(run.returncode, 0, (run.stdout + run.stderr)[-3500:])
 
 
 if __name__ == '__main__':

@@ -703,40 +703,17 @@ class GioNetworkManager:
             for name, values in settings.items()
         }
 
-    @classmethod
-    def _profile_variant(cls, settings, glib):
-        return glib.Variant("a{sa{sv}}", cls._profile_data(settings, glib))
-
     def add_profile(self, settings):
         profile_data = self._profile_data(settings, self.glib)
-        args = self.glib.Variant("(a{sa{sv}}ua{sv})", (profile_data, 1, {}))
-        result = self.connection.call_sync(
-            NM_SERVICE,
-            NM_SETTINGS_PATH,
-            NM_SETTINGS_IFACE,
-            "AddConnection2",
-            args,
-            None,
-            self.gio.DBusCallFlags.NONE,
-            8000,
-            None,
+        result = self._call(
+            NM_SETTINGS_PATH, NM_SETTINGS_IFACE, "AddConnection2",
+            "a{sa{sv}}ua{sv}", (profile_data, 1, {})
         )
-        return _deep_unpack(result)[0]
+        return result[0]
 
     def update_profile(self, path, settings):
         profile_data = self._profile_data(settings, self.glib)
-        args = self.glib.Variant("(a{sa{sv}}ua{sv})", (profile_data, 1, {}))
-        self.connection.call_sync(
-            NM_SERVICE,
-            path,
-            NM_PROFILE_IFACE,
-            "Update2",
-            args,
-            None,
-            self.gio.DBusCallFlags.NONE,
-            8000,
-            None,
-        )
+        self._call(path, NM_PROFILE_IFACE, "Update2", "a{sa{sv}}ua{sv}", (profile_data, 1, {}))
 
     def read_password(self, path):
         section = "802-11-wireless-security"

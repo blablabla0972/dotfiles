@@ -109,8 +109,10 @@ ShellRoot {
         readonly property real capsuleCenterX: 390
         readonly property var currentDims: ({ width: 138, height: 32, radius: 16 })
         property bool isPinned: false
+        property bool activityExpanded: false
+        property bool releasingActivity: false
         readonly property bool dashboardShowing: dashboard.expanded || dashboard.closing
-        readonly property bool modalOpen: isPinned || dashboard.expanded
+        readonly property bool modalOpen: isPinned || dashboard.expanded || activityExpanded
 
         QtObject {
             id: dashboard
@@ -123,6 +125,7 @@ ShellRoot {
             color: "transparent"
             Item {
                 id: islandContainer
+                Item { id: satellite; enabled: false }
                 x: 320; y: 0; width: 314; height: 90
                 Item {
                     id: islandShape
@@ -130,6 +133,7 @@ ShellRoot {
                     property real pillWidth: 300
                     property real pillHeight: 90
                     property real r: 14
+                    property bool morphing: false
                 }
             }
         }
@@ -171,7 +175,14 @@ ShellRoot {
             const closed = sample();
             islandContainer.y = 18;
             const shifted = sample();
-            console.log("NATIVE_MASK:" + JSON.stringify({idle, pinned, expanded, closing, closingMoved, closed, shifted}));
+            activityExpanded = true;
+            const activity = sample();
+            activityExpanded = false;
+            releasingActivity = true;
+            islandShape.morphing = true;
+            const activityClosing = sample();
+            console.log("NATIVE_MASK:" + JSON.stringify({idle, pinned, expanded, closing, closingMoved,
+                closed, shifted, activity, activityClosing}));
             Qt.quit();
         }
     }
@@ -199,6 +210,9 @@ ShellRoot {
         )
         self.assertEqual(values["shifted"]["y"], 6)
         self.assertEqual(values["shifted"]["height"], 102)
+        self.assertTrue(values["activity"]["fullscreen"])
+        self.assertEqual(values["activityClosing"],
+                         dict(values["closing"], showing=False))
 
     def test_native_morph_syncs_size_and_radius_and_retargets_without_jumping(self):
         qml = """
@@ -419,7 +433,8 @@ ShellRoot {
         self.assertFalse(values["closingBlocks"], "Dashboard MouseArea absorbs clicks while closing")
 
     def test_media_hover_resumes_only_after_dashboard_finishes_closing(self):
-        handler = qml_block(self.island, "onDashboardShowingChanged: {")
+        handler = qml_block(self.island, "onDashboardShowingChanged: {") + "\n" + qml_block(
+            self.island, "function armHoverMenu(")
         qml = """
 import QtQuick
 import Quickshell
@@ -429,33 +444,59 @@ ShellRoot {
         id: islandWindow
         property bool isPinned: false
         property bool hasMedia: true
+        property bool hasActivity: false
+        property bool hoverPreview: false
         property var activeAlert: null
         readonly property bool dashboardShowing: dashboard.expanded || dashboard.closing
         readonly property bool modalOpen: isPinned || dashboard.expanded
+        readonly property bool hoverMenuAvailable: !dashboardShowing && !modalOpen && (hasMedia || hasActivity)
         function reconcileLayerHeight() {}
         QtObject { id: dashboard; property bool expanded: false; property bool closing: false }
         QtObject { id: hoverHandler; property bool hovered: true }
         QtObject { id: hoverDwell; property int restarts: 0; function restart() { restarts++; } }
         @@HANDLER@@
-        Component.onCompleted: {
-            const initial = hoverDwell.restarts;
-            dashboard.expanded = true;
-            dashboard.closing = true;
-            dashboard.expanded = false;
-            const closing = hoverDwell.restarts - initial;
-            dashboard.closing = false;
-            const resumed = hoverDwell.restarts - initial;
-            dashboard.expanded = true;
-            hasMedia = false;
-            dashboard.expanded = false;
-            const noMedia = hoverDwell.restarts - initial;
-            console.log("NATIVE_MASK:" + JSON.stringify({closing, resumed, noMedia}));
-            Qt.quit();
+        Timer {
+            interval: 20; running: true; repeat: true
+            property int step: 0
+            property var values: ({})
+            onTriggered: switch (step++) {
+            case 0:
+                hoverDwell.restarts = 0;
+                dashboard.expanded = true;
+                dashboard.closing = true;
+                dashboard.expanded = false;
+                break;
+            case 1:
+                values.closing = hoverDwell.restarts;
+                dashboard.closing = false;
+                break;
+            case 2:
+                values.resumed = hoverDwell.restarts;
+                dashboard.expanded = true;
+                islandWindow.hasMedia = false;
+                break;
+            case 3:
+                dashboard.expanded = false;
+                break;
+            case 4:
+                values.noMedia = hoverDwell.restarts;
+                dashboard.expanded = true;
+                islandWindow.hasActivity = true;
+                break;
+            case 5:
+                dashboard.expanded = false;
+                break;
+            case 6:
+                values.withActivity = hoverDwell.restarts;
+                console.log("NATIVE_MASK:" + JSON.stringify(values));
+                Qt.quit();
+                break;
+            }
         }
     }
 }
 """.replace("@@HANDLER@@", handler)
-        self.assertEqual(self.run_native(qml), {"closing": 0, "resumed": 1, "noMedia": 1})
+        self.assertEqual(self.run_native(qml), {"closing": 0, "resumed": 1, "noMedia": 1, "withActivity": 2})
     def test_morph_advances_on_consecutive_144_hz_frames(self):
         qml = """
 import QtQuick

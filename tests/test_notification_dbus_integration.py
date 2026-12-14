@@ -110,7 +110,8 @@ ShellRoot {
         id: riceIpc
         target: "notification_regression"
         function reloadShell(): void { Quickshell.reload(false); }
-        function setDnd(enabled: bool): void { DesktopControls.doNotDisturb = enabled; }
+        function setDnd(enabled: bool): void { DesktopControls.setDndEnabled(enabled); }
+        function setAutomaticDnd(reasons: int): void { DesktopControls.setAutomaticDnd(reasons); }
         function invokeAction(notificationId: int, actionId: string): void {
             DesktopControls.requestNotificationAction(notificationId, actionId);
         }
@@ -170,12 +171,12 @@ def _call(env, *args):
     return result.stdout.strip()
 
 
-def _notify(env, summary, timeout_ms, replaces_id=0, body="body", actions="[]"):
+def _notify(env, summary, timeout_ms, replaces_id=0, body="body", actions="[]", hints="{}"):
     output = _call(
         env, "gdbus", "call", "--session", "--dest", "org.freedesktop.Notifications",
         "--object-path", "/org/freedesktop/Notifications", "--method",
         "org.freedesktop.Notifications.Notify", "RegressionTest", str(replaces_id), "", summary,
-        body, actions, "{}", f"int32 {timeout_ms}",
+        body, actions, hints, f"int32 {timeout_ms}",
     )
     match = re.fullmatch(r"\(uint32 (\d+),\)", output)
     if not match:
@@ -423,6 +424,29 @@ def _integration_child():
             )
             if any("DBUS_PROBE_FORWARD dnd-history-probe" in line for line in capture.lines):
                 raise AssertionError("DND notification was forwarded to the Island")
+            critical = "{'urgency': <byte 2>}"
+            manual_critical = _notify(env, "manual-critical", 3000, hints=critical)
+            capture.until(lambda lines: any(item.get("id") == manual_critical for item in _history(lines)),
+                          3, "manual critical history", shell)
+            if any("DBUS_PROBE_FORWARD manual-critical" in line for line in capture.lines):
+                raise AssertionError("Manual DND must still suppress critical banners")
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "setDnd", "false")
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "setAutomaticDnd", "3")
+            auto_id = _notify(env, "auto-normal", 3000)
+            capture.until(lambda lines: any(item.get("id") == auto_id for item in _history(lines)),
+                          3, "automatic DND history", shell)
+            _notify(env, "auto-critical", 3000, hints=critical)
+            capture.until(lambda lines: any("DBUS_PROBE_FORWARD auto-critical" in line for line in lines),
+                          3, "critical bypass automatic DND", shell)
+            if any("DBUS_PROBE_FORWARD auto-normal" in line for line in capture.lines):
+                raise AssertionError("Automatic DND forwarded a normal notification")
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "setDnd", "false")
+            capture.drain(.15)
+            if any("DBUS_PROBE_FORWARD auto-normal" in line for line in capture.lines):
+                raise AssertionError("Suppressed notification replayed after override")
         except Exception as error:
             print(f"INTEGRATION_ERROR: {error}; trace:\n{capture.tail()}", file=sys.stderr)
             return 1

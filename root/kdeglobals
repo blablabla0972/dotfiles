@@ -1,7 +1,7 @@
 [General]
 ColorScheme=rice
 Name=rice
-TerminalApplication=kitty
+TerminalApplication=alacritty
 
 [KDE]
 contrast=4

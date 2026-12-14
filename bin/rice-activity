@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Publish Rice Live Activities without owning the command or its output."""
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import uuid
+
+TIMEOUT = 1.0
+HEARTBEAT = 20.0
+KINDS = ("build", "task", "download", "upload", "transfer")
+METHODS = {"start": "activityStart", "update": "activityUpdate", "end": "activityEnd", "list": "activityList"}
+FIELDS = {
+    "start": "id generation kind source title subtitle progress ttlMs monitor",
+    "update": "id generation revision title subtitle progress ttlMs status",
+    "end": "id generation revision status subtitle",
+}
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def units(value):
+    return len(value.encode("utf-16-le")) // 2
+
+
+def display(value, limit, required=False):
+    if not isinstance(value, str):
+        raise ValueError("invalid display text")
+    value = CONTROL.sub(" ", value)
+    if units(value) > limit or (required and not value.strip()):
+        raise ValueError("invalid display text length")
+    return value
+
+
+def valid_integer(value, low=1, high=2**53 - 1):
+    return type(value) is int and low <= value <= high
+
+
+def encode(action, data):
+    if not isinstance(data, dict) or not data.keys() <= set(FIELDS[action].split()):
+        raise ValueError("invalid payload fields")
+    data = dict(data)
+    ident = data.get("id")
+    if (not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", ident)
+            or ident.lower() in ("focus", "media", "recording", "stopwatch")):
+        raise ValueError("invalid id")
+    if not valid_integer(data.get("generation")):
+        raise ValueError("invalid generation")
+    if action == "start":
+        if data.get("kind") not in KINDS or "title" not in data:
+            raise ValueError("invalid kind or missing title")
+        data.setdefault("ttlMs", 60000)
+        data.setdefault("progress", None)
+    elif not valid_integer(data.get("revision")):
+        raise ValueError("invalid revision")
+    if action == "end":
+        if data.get("status") not in ("completed", "failed", "cancelled"):
+            raise ValueError("invalid terminal status")
+    elif "status" in data and data["status"] not in ("running", "paused"):
+        raise ValueError("invalid status")
+    for name, limit in (("title", 120), ("subtitle", 240), ("source", 48), ("monitor", 64)):
+        if name in data:
+            data[name] = display(data[name], limit, name != "subtitle")
+    if "ttlMs" in data and not valid_integer(data["ttlMs"], 5000, 300000):
+        raise ValueError("invalid TTL")
+    progress = data.get("progress")
+    if progress is not None and (type(progress) not in (int, float) or not 0 <= progress <= 1):
+        raise ValueError("invalid progress")
+    result = json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    if units(result) > 4096:
+        raise ValueError("payload too large")
+    return result
+
+
+def capture(args):
+    # IPC must never read the command's stdin or write to its terminal.
+    result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, timeout=TIMEOUT, start_new_session=True, check=True)
+    return result.stdout
+
+
+def process_start(pid):
+    # /proc/PID/stat field 22; comm may itself contain spaces or parentheses.
+    with open(f"/proc/{pid}/stat") as stream:
+        return stream.read().rsplit(")", 1)[1].split()[19]
+
+
+def service_identity():
+    props = dict(line.split("=", 1) for line in capture([
+        "systemctl", "--user", "show", "rice-shell.service",
+        "-p", "MainPID", "-p", "InvocationID"]).splitlines() if "=" in line)
+    pid = int(props.get("MainPID", "0"))
+    invocation = props.get("InvocationID", "")
+    if pid <= 0 or not re.fullmatch(r"[0-9a-fA-F]{32}", invocation) or int(invocation, 16) == 0:
+        raise ValueError("rice-shell unavailable")
+    return pid, invocation
+
+
+def pin(pid=None):
+    if pid is None:
+        pid, invocation = service_identity()
+    else:
+        invocation = "-"
+    return f"{pid}:{process_start(pid)}:{invocation}"
+
+
+def target(instance):
+    match = re.fullmatch(r"([1-9][0-9]*):([0-9]+):(-|[0-9a-fA-F]{32})", instance)
+    if not match:
+        raise ValueError("invalid instance")
+    pid = int(match[1])
+    if match[3] != "-" and service_identity() != (pid, match[3]):
+        raise ValueError("shell invocation changed")
+    if process_start(pid) != match[2]:
+        raise ValueError("shell process changed")
+    return pid
+
+
+def ipc(instance, action, payload=None):
+    args = ["qs", "ipc", "--pid", str(target(instance)), "call", "rice", METHODS[action]]
+    if payload is not None:
+        args.append(payload)
+    result = json.loads(capture(args))
+    if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+        raise ValueError("invalid IPC response")
+    return result
+
+
+IPC_ERRORS = (OSError, ValueError, subprocess.SubprocessError, IndexError)
+
+
+def publish(instance, action, data):
+    try:
+        return ipc(instance, action, encode(action, data))["ok"]
+    except IPC_ERRORS:
+        return False
+
+
+def run(args):
+    # Never infer display text from argv, environment, command output or prompts.
+    title = display(args.title, 120, True)
+    command = args.command
+    if command[:1] == ["--"]:
+        command = command[1:]
+    if not command:
+        raise ValueError("missing command after --")
+    instance = args.instance
+    if instance is None:
+        try:
+            instance = pin(args.pid)
+        except IPC_ERRORS:
+            pass
+    ident = {"id": "run-" + uuid.uuid4().hex, "generation": time.time_ns() // 1_000_000}
+    # Keep interactive jobs in the invoking foreground process group, without
+    # pipes, PTYs or terminal-mode changes. Non-TTY jobs get their own group.
+    try:
+        fd = os.open("/dev/tty", os.O_RDONLY | os.O_NOCTTY)
+    except OSError:
+        separate = True
+    else:
+        os.close(fd)
+        separate = False
+    child = None
+    interrupted = None
+    cancelled_at = None
+
+    def forward(sig):
+        if child is not None and child.poll() is None:
+            try:
+                if separate:
+                    os.killpg(child.pid, sig)
+                else:
+                    child.send_signal(sig)
+            except ProcessLookupError:
+                pass
+
+    def interrupt(sig, _frame):
+        nonlocal interrupted, cancelled_at
+        if interrupted is not None:
+            return
+        interrupted, cancelled_at = sig, time.monotonic()
+        if not separate and os.getpgrp() == os.getpid() and sig in (signal.SIGTERM, signal.SIGHUP):
+            # A shell-owned foreground job group also contains command descendants.
+            os.killpg(os.getpgrp(), sig)
+        else:
+            forward(sig)
+
+    # Terminal-generated INT/QUIT already reach every foreground job member.
+    # sigwaitinfo metadata distinguishes them from a direct kill of the wrapper.
+    tty_signals = {signal.SIGINT, signal.SIGQUIT} if not separate else set()
+    old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, tty_signals) if tty_signals else None
+    tty_interrupted = False
+
+    def restore_child_signals():
+        for sig in tty_signals:
+            signal.signal(sig, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+
+    def drain_tty_signals():
+        nonlocal tty_interrupted
+        if not tty_signals:
+            return
+        while (info := signal.sigtimedwait(tty_signals, 0)) is not None:
+            if info.si_pid == 0:
+                # An interactive command may consume Ctrl+C and continue.
+                tty_interrupted = True
+            else:
+                interrupt(info.si_signo, None)
+
+    handled = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
+    previous = {sig: signal.signal(sig, interrupt) for sig in handled}
+    active = False
+    revision = 0
+    rc = 1
+    try:
+        try:
+            child = subprocess.Popen(command, process_group=0 if separate else None,
+                                     preexec_fn=restore_child_signals if tty_signals else None)
+        except OSError as exc:
+            # Match the conventional shell status without printing argv.
+            print("rice-activity: command could not be executed", file=sys.stderr)
+            return 127 if isinstance(exc, FileNotFoundError) else 126
+        if interrupted is not None:
+            forward(interrupted)
+        if instance:
+            active = publish(instance, "start", dict(ident, kind=args.kind, title=title,
+                                                       progress=None, ttlMs=60000))
+        next_heartbeat = time.monotonic() + HEARTBEAT
+        while True:
+            drain_tty_signals()
+            now = time.monotonic()
+            if interrupted is not None and now - cancelled_at >= 3:
+                forward(signal.SIGKILL)
+            if active and now >= next_heartbeat and child.poll() is None:
+                revision += 1
+                active = publish(instance, "update", dict(ident, revision=revision))
+                next_heartbeat = now + HEARTBEAT
+            try:
+                # Popen uses a bounded wait; no output interception.
+                rc = child.wait(timeout=min(HEARTBEAT, max(.01, next_heartbeat - now), .2)
+                                if active or interrupted is not None else .2)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        drain_tty_signals()
+        if (interrupted is not None or rc < 0) and separate:
+            # The leader may have exited before its descendants.
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    finally:
+        if child is not None and child.poll() is None:
+            forward(signal.SIGKILL)
+            child.wait()
+        drain_tty_signals()
+        if active:
+            cancelled = interrupted is not None or rc < 0 or (tty_interrupted and rc in (130, 131))
+            status = "cancelled" if cancelled else "completed" if rc == 0 else "failed"
+            publish(instance, "end", dict(ident, revision=revision + 1, status=status))
+        if old_mask is not None:
+            drain_tty_signals()
+            signal.pthread_sigmask(signal.SIG_SETMASK, old_mask)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    sig = interrupted if interrupted is not None else -rc if rc < 0 else None
+    if sig is not None:
+        if sig not in (signal.SIGKILL, signal.SIGSTOP):
+            signal.signal(sig, signal.SIG_DFL)
+        os.kill(os.getpid(), sig)
+        return 128 + sig
+    return rc
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    target_args = parser.add_mutually_exclusive_group()
+    target_args.add_argument("--pid", type=int, help="explicit fixture instance PID")
+    target_args.add_argument("--instance", help="pinned instance token returned by send start")
+    subs = parser.add_subparsers(dest="mode", required=True)
+    runner = subs.add_parser("run")
+    runner.add_argument("--kind", required=True, choices=KINDS)
+    runner.add_argument("--title", required=True)
+    runner.add_argument("command", nargs=argparse.REMAINDER)
+    send = subs.add_parser("send")
+    send.add_argument("action", choices=("start", "update", "end"))
+    subs.add_parser("list")
+    args = parser.parse_args()
+    try:
+        if args.pid is not None and args.pid <= 0:
+            raise ValueError("invalid PID")
+        if args.mode == "run":
+            return run(args)
+        if args.mode == "send":
+            # Stateless callback commands must not discover a replacement shell.
+            if args.action != "start" and not args.instance:
+                raise ValueError("send update/end require --instance from send start")
+            raw = sys.stdin.read(16385)
+            if len(raw) > 16384:
+                raise ValueError("payload too large")
+            payload = encode(args.action, json.loads(raw))
+            instance = args.instance or pin(args.pid)
+            result = ipc(instance, args.action, payload)
+            if args.action == "start" and result["ok"]:
+                result["instance"] = instance
+        else:
+            result = ipc(args.instance or pin(args.pid), "list")
+        print(json.dumps(result, ensure_ascii=True))
+        return 0 if result["ok"] else 1
+    except IPC_ERRORS:
+        # Do not echo payloads, command arguments, or subprocess diagnostics.
+        print("rice-activity: invalid request or unavailable IPC target", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

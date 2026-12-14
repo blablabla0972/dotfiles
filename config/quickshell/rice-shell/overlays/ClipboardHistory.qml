@@ -15,6 +15,7 @@ PanelWindow {
     property bool presented: false
     property bool fresh: false
     property bool pastePending: false
+    property bool pasteStarted: false
     property bool details: false
     property real reveal: presented ? 1 : 0
     property var target: null
@@ -46,6 +47,7 @@ PanelWindow {
 
     function showOn(output: var, address = ""): void {
         if (busy || pastePending || destination.running) return;
+        restoreFocus.stop();
         if (output) screen = output;
         target = address || null;
         // Get the active address before the layer takes keyboard focus.
@@ -56,7 +58,10 @@ PanelWindow {
         search.forceActiveFocus();
         if (!fresh || !database || !entries.length) reload.restart();
     }
-    function dismiss(): void { if (!busy) presented = false; }
+    function dismiss(): void {
+        if (busy || pastePending) return;
+        presented = false;
+    }
     function resetSelection(): void {
         confirm = "";
         history.currentIndex = results.length ? 0 : -1;
@@ -68,14 +73,18 @@ PanelWindow {
     function choose(action: string): void {
         if (action === "preview") { details = !details; search.forceActiveFocus(); return; }
         if (action === "delete" && !confirm) { confirm = "delete"; return; }
-        if (!presented || !fresh || busy || (action === "paste" && target === null) || (action !== "wipe" && !selectedId)) return;
+        if (!presented || !fresh || work.running || pastePending || (action === "paste" && !target) || (action !== "wipe" && !selectedId)) return;
         error = "";
         pastePending = action === "paste";
+        pasteStarted = false;
         work.start(pastePending ? "copy" : action, action === "wipe" ? "" : selectedId);
     }
     function parse(text: string): var {
-        try { return JSON.parse(text); }
-        catch (_) { return { error: "Không đọc được dữ liệu clipboard." }; }
+        try {
+            const data = JSON.parse(text);
+            if (data && typeof data === "object" && !Array.isArray(data)) return data;
+        } catch (_) {}
+        return { error: "Không đọc được dữ liệu clipboard." };
     }
     function remember(cache: var, id: string, value: var, limit: int): void {
         if (cache.size >= limit && !cache.has(id)) cache.delete(cache.keys().next().value);
@@ -95,8 +104,9 @@ PanelWindow {
     onRevealChanged: if (!reveal) settled()
     function settled(): void {
         if (presented) return;
-        if (pastePending) restoreFocus.restart();
-        else if (standalone) Qt.quit();
+        if (pastePending) {
+            if (!pasteStarted && !restoreFocus.running) restoreFocus.restart();
+        } else if (standalone) Qt.quit();
         else { previews.clear(); preview = ({}); search.clear(); }
     }
     Behavior on reveal {
@@ -104,12 +114,21 @@ PanelWindow {
         onEnabledChanged: if (!enabled && animation.running)
             root.reveal = Qt.binding(() => root.presented ? 1 : 0)
         NumberAnimation {
-            duration: root.presented ? Tokens.popupEnterMotion : 105
-            easing.type: root.presented ? Easing.OutQuint : Easing.InCubic
+            duration: root.presented ? Tokens.surfaceMotion : Tokens.popupExitMotion
+            easing.type: root.presented ? Easing.OutCubic : Easing.InQuad
         }
     }
     // Let keyboard focus return to the captured app before it is checked by the backend.
-    Timer { id: restoreFocus; interval: 32; onTriggered: work.start("paste", root.target) }
+    Timer {
+        id: restoreFocus; interval: 32
+        onTriggered: {
+            if (!root.pastePending || root.pasteStarted || root.presented) return;
+            if (work.running) { restart(); return; }
+            root.pasteStarted = true;
+            work.start("paste", root.target);
+
+        }
+    }
 
     Component.onCompleted: {
         if (standalone) showOn(screen, Quickshell.env("CLIPBOARD_FOCUS_ADDRESS"));
@@ -122,17 +141,22 @@ PanelWindow {
     }
     Timer {
         id: reload; interval: 20; repeat: true
-        onTriggered: if (!work.running) { stop(); work.start("list"); }
+        onTriggered: if (!work.running && !root.pastePending) { stop(); work.start("list"); }
     }
 
     component Request: Process {
         property string action
         property string entry
         signal returned(int code, string data, string errorText)
-        command: action === "focus" ? ["hyprctl", "activewindow", "-j"]
-            : action === "list" && !root.standalone ? ["cliphist", "-preview-width", "16384", "list"]
-            : ["list", "version"].includes(action) ? ["cliphist", action]
-            : ["python3", "-S", root.backend, action, ...(entry ? [entry] : [])]
+        command: {
+            // Cover the bridge and its subprocesses while preserving the inner deadlines.
+            const deadline = { focus: "3s", paste: "5s", copy: "32s", preview: "22s", thumbnail: "25s" };
+            const args = action === "focus" ? ["hyprctl", "activewindow", "-j"]
+                : action === "list" && !root.standalone ? ["cliphist", "-preview-width", "16384", "list"]
+                : ["list", "version"].includes(action) ? ["cliphist", action]
+                : ["python3", "-S", root.backend, action, ...(entry ? [entry] : [])];
+            return ["/usr/bin/timeout", "--signal=KILL", deadline[action] || "12s"].concat(args);
+        }
         stdout: StdioCollector { id: out }
         stderr: StdioCollector { id: err }
         onExited: code => returned(code, out.text, err.text)
@@ -177,12 +201,27 @@ PanelWindow {
                 return;
             }
             const data = root.parse(text);
-            if (data.error) {
-                root.error = data.error; root.pastePending = false;
-                if (action === "paste") { root.presented = true; search.forceActiveFocus(); }
+            if (code !== 0 || data.ok !== true) {
+                root.error = data.error || "Không thể thực hiện thao tác clipboard.";
+                root.pastePending = false;
+                root.pasteStarted = false;
+                if (action === "paste") {
+                    root.presented = true;
+                    search.forceActiveFocus();
+                } else if (action === "delete" || action === "wipe") {
+                    root.confirm = "";
+                    root.invalidate();
+                }
             } else if (action === "copy") root.presented = false;
-            else if (action === "paste") { root.pastePending = false; root.settled(); }
-            else if (data.ok) { root.confirm = ""; root.invalidate(); search.forceActiveFocus(); }
+            else if (action === "paste") {
+                root.pastePending = false;
+                root.pasteStarted = false;
+                root.settled();
+            } else {
+                root.confirm = "";
+                root.invalidate();
+                if (root.presented) search.forceActiveFocus();
+            }
         }
     }
     Request {
@@ -245,41 +284,57 @@ PanelWindow {
         }
     }
 
-    Rectangle {
+    Item {
         id: surface
-        anchors.fill: parent; color: Qt.alpha(Tokens.scrim, 0.18 * root.reveal)
-        TapHandler { acceptedButtons: Qt.AllButtons; onTapped: point => { if (!card.contains(card.mapFromItem(surface, point.position))) root.dismiss(); } }
+        anchors.fill: parent
+        TapHandler {
+            acceptedButtons: Qt.AllButtons
+            onTapped: point => {
+                if (!card.contains(card.mapFromItem(surface, point.position))) root.dismiss();
+            }
+        }
         Pane {
             id: card
-            readonly property bool compact: width < 460
+            readonly property bool compact: width < 440
             anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.max(1, Math.min(536, parent.width - 24))
-            height: Math.min(parent.height - 30, (compact ? 444 : 424) + (root.details ? 174 : 0) + (root.error ? warning.implicitHeight : 0))
-            y: Math.min(48, Math.max(8, parent.height - height - 12)) - 10 * (1 - root.reveal)
-            enabled: root.presented; opacity: root.presented ? 1 : Math.min(1, root.reveal * 1.6)
-            scale: 0.97 + 0.03 * root.reveal; transformOrigin: Item.Top
-            padding: Tokens.spaceLg
-            background: GlassSurface { radius: Tokens.panelRadius + 5 }
+            width: Math.max(1, Math.min(520, parent.width - 24))
+            height: Math.max(1, Math.min(parent.height - 20, contentItem.implicitHeight + topPadding + bottomPadding))
+            y: Math.min(52, Math.max(8, parent.height - height - 12))
+            enabled: root.presented
+            opacity: root.reveal
+            transformOrigin: Item.Top
+            scale: 0.98 + 0.02 * root.reveal
+            transform: Translate { y: -14 * (1 - root.reveal) }
+            padding: Tokens.spaceMd
+            background: GlassSurface { radius: Tokens.panelRadius }
 
             contentItem: ColumnLayout {
                 spacing: Tokens.spaceSm
                 RowLayout {
                     Layout.fillWidth: true
                     TextLabel {
+                        text: "󰅇"; font.family: Tokens.iconFamily; font.pixelSize: 16
+                        color: Tokens.text_secondary; Accessible.ignored: true
+                    }
+                    TextLabel {
                         text: "Lịch sử clipboard"; elide: Text.ElideRight; Layout.fillWidth: true
-                        font.pixelSize: 17; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading
+                        font.pixelSize: 16; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading
                     }
                     Hint {
                         visible: card.width >= 360
                         text: (history.count < root.entries.length ? history.count + " / " : "") + root.entries.length + " mục"
                     }
                     Trash { ToolTip.text: "Xóa lịch sử"; enabled: root.entries.length > 0 && root.fresh && !root.busy; onClicked: root.confirm = "wipe" }
-                    ButtonFace { text: "×"; font.pixelSize: 20; ToolTip.text: "Đóng · Esc"; onClicked: root.dismiss() }
+                    ButtonFace {
+                        text: "×"; font.pixelSize: 19; padding: 0
+                        implicitWidth: 30; implicitHeight: 30
+                        ToolTip.text: "Đóng · Esc"; onClicked: root.dismiss()
+                    }
                 }
 
                 TextField {
                     id: search
-                    Layout.fillWidth: true; implicitHeight: 44; leftPadding: 37
+                    Layout.fillWidth: true; implicitHeight: 40; leftPadding: 36
                     rightPadding: side.visible ? side.width + 12 : 8
                     font.family: Tokens.fontFamily; font.pixelSize: Tokens.textSection
                     placeholderText: "Tìm trong lịch sử…"; selectByMouse: true
@@ -287,14 +342,19 @@ PanelWindow {
                     Accessible.name: "Tìm kiếm clipboard"
                     background: Rectangle {
                         radius: 12; color: Tokens.cardFill
-                        border.color: search.activeFocus ? Qt.alpha(Tokens.focus_ring, 0.65) : Tokens.panelLine
-                        TextLabel { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "󰍉"; font.family: Tokens.iconFamily; Accessible.ignored: true }
+                        border.color: search.activeFocus ? Qt.alpha(Tokens.focus_ring, 0.38) : Qt.alpha(Tokens.panelLine, 0.65)
+                        TextLabel {
+                            x: 12; anchors.verticalCenter: parent.verticalCenter
+                            text: "󰍉"; font.family: Tokens.iconFamily; font.pixelSize: 14
+                            color: Tokens.text_secondary; Accessible.ignored: true
+                        }
                     }
                     ButtonFace {
                         id: side
                         anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
                         visible: !!search.text || search.width >= 185
                         enabled: !!search.text; text: enabled ? "×" : "Ctrl+F"
+                        implicitHeight: 26; font.pixelSize: enabled ? 16 : 10
                         Accessible.name: enabled ? "Xóa tìm kiếm" : text
                         onClicked: { search.clear(); search.forceActiveFocus(); }
                     }
@@ -319,7 +379,8 @@ PanelWindow {
                         ButtonFace {
                             required property string modelData
                             text: ({all: "Tất cả", text: "Văn bản", image: "Ảnh"})[modelData]
-                            implicitHeight: 29; chosen: root.filter === modelData
+                            implicitHeight: 27; leftPadding: 10; rightPadding: 10
+                            font.pixelSize: 12; chosen: root.filter === modelData
                             Accessible.checkable: true; Accessible.checked: chosen
                             onClicked: { root.filter = modelData; root.resetSelection(); search.forceActiveFocus(); }
                         }
@@ -328,8 +389,11 @@ PanelWindow {
 
                 ListView {
                     id: history
+                    readonly property int rowHeight: 44
+                    readonly property bool scrollable: count * (rowHeight + spacing) - spacing > height
                     Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.details
-                    clip: true; spacing: 4; cacheBuffer: 0; activeFocusOnTab: count > 0
+                    Layout.preferredHeight: Math.max(84, Math.min(6, count) * (rowHeight + spacing) - spacing)
+                    clip: true; spacing: 2; cacheBuffer: 0; activeFocusOnTab: count > 0
                     model: root.results; currentIndex: -1; boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
@@ -342,7 +406,10 @@ PanelWindow {
                         readonly property bool image: modelData.kind === "image"
                         readonly property bool swatch: /^#[0-9a-fA-F]{6}$/.test(modelData.raw)
                         property string thumb: root.thumbs.get(modelData.id) || ""
-                        width: Math.max(1, history.width - 8); height: 54; padding: 8; hoverEnabled: true
+                        readonly property string subtitle: modelData.detail || (swatch ? "Màu sắc"
+                            : modelData.kind === "link" ? "Liên kết" : "")
+                        width: Math.max(1, history.width - (history.scrollable ? 8 : 0))
+                        height: history.rowHeight; padding: 6; leftPadding: 10; hoverEnabled: true
                         highlighted: history.currentIndex === index
                         Accessible.name: image ? "Ảnh · " + modelData.detail : modelData.raw
                         onClicked: history.currentIndex = index
@@ -356,17 +423,24 @@ PanelWindow {
                             }
                         }
                         background: Rectangle {
-                            radius: Tokens.cardRadius
-                            color: row.highlighted ? Tokens.selectedFill : row.hovered ? Tokens.hoverFill : Tokens.cardFill
-                            border.color: row.highlighted || row.visualFocus ? Tokens.accent : Tokens.panelLine
+                            radius: 9
+                            color: row.highlighted ? Tokens.selectedFill : row.hovered ? Tokens.hoverFill : "transparent"
+                            border.width: row.visualFocus ? 1 : 0
+                            border.color: Tokens.focus_ring
+                            Rectangle {
+                                anchors { left: parent.left; leftMargin: 3; verticalCenter: parent.verticalCenter }
+                                width: 2; height: 16; radius: 1
+                                color: Tokens.accent; visible: row.highlighted
+                            }
                         }
                         contentItem: RowLayout {
                             Rectangle {
-                                implicitWidth: 34; implicitHeight: 34; radius: 8
-                                color: row.swatch ? row.modelData.raw : Tokens.background
+                                implicitWidth: 32; implicitHeight: 32; radius: 7
+                                color: row.swatch ? row.modelData.raw : row.image ? Tokens.background : Tokens.cardFill
                                 Image { id: thumbImage; anchors.fill: parent; anchors.margins: 2; source: row.thumb; fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false }
                                 TextLabel {
-                                    anchors.centerIn: parent; font.family: Tokens.iconFamily; Accessible.ignored: true
+                                    anchors.centerIn: parent; font.family: Tokens.iconFamily; font.pixelSize: 15
+                                    color: Tokens.text_secondary; Accessible.ignored: true
                                     visible: !row.swatch && thumbImage.status !== Image.Ready
                                     text: ({image: "󰋩", link: "󰌹", binary: "󰈙", text: "󰉿"})[row.modelData.kind]
                                 }
@@ -374,12 +448,13 @@ PanelWindow {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 1
                                 TextLabel {
-                                    Layout.fillWidth: true; elide: Text.ElideRight
+                                    Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 13
+                                    font.weight: row.highlighted ? Font.Medium : Font.Normal
                                     text: row.image ? "Ảnh" : row.modelData.kind === "binary" ? "Dữ liệu" : row.modelData.raw.replace(/\s+/g, " ").trim()
                                 }
-                                TextLabel {
-                                    Layout.fillWidth: true; elide: Text.ElideRight; color: Tokens.text_secondary; font.pixelSize: 11
-                                    text: row.modelData.detail || (row.swatch ? "Màu sắc" : row.modelData.kind === "link" ? "Liên kết" : "Văn bản")
+                                Hint {
+                                    Layout.fillWidth: true; elide: Text.ElideRight
+                                    visible: !!row.subtitle; text: row.subtitle
                                 }
                             }
                             Trash {
@@ -392,13 +467,14 @@ PanelWindow {
                     }
                     TextLabel {
                         anchors.centerIn: parent; width: parent.width - 24; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                        visible: !history.count
+                        visible: !history.count; color: Tokens.text_secondary
                         text: !root.fresh && !root.error ? "Đang tải…" : root.entries.length ? "Không tìm thấy mục phù hợp" : "Chưa có nội dung đã sao chép"
                     }
                 }
 
                 ColumnLayout {
                     visible: root.details; Layout.fillWidth: true; Layout.fillHeight: true
+                    Layout.preferredHeight: 274
                     RowLayout {
                         TextLabel { Layout.fillWidth: true; text: "Xem trước"; font.weight: Font.DemiBold }
                         Hint { visible: !!root.preview.truncated; text: "Đã cắt bớt" }
@@ -435,19 +511,30 @@ PanelWindow {
                 }
                 TextLabel { id: warning; Layout.fillWidth: true; visible: !!root.error; color: Tokens.danger; wrapMode: Text.Wrap; text: root.error }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Tokens.panelLine }
-                GridLayout {
-                    visible: !root.confirm; columns: card.compact ? 2 : 4
-                    Layout.fillWidth: card.compact; Layout.alignment: Qt.AlignRight
-                    Repeater {
-                        model: ["preview", "delete", "copy", "paste"]
-                        ButtonFace {
-                            required property string modelData
-                            Layout.fillWidth: card.compact
-                            text: ({preview: root.details ? "Ẩn xem trước" : "Xem trước", delete: "Xóa mục", copy: "Sao chép", paste: card.compact ? "Dán" : "Dán   ↵"})[modelData]
-                            primary: modelData === "paste"; danger: modelData === "delete"; chosen: modelData === "preview" && root.details
-                            enabled: chosen || (!!root.selectedId && root.fresh && !root.busy)
-                            ToolTip.text: primary ? "Dán · Enter" : ""
-                            onClicked: root.choose(modelData)
+                RowLayout {
+                    visible: !root.confirm; Layout.fillWidth: true
+                    Hint {
+                        visible: !card.compact && history.count > 1
+                        Layout.fillWidth: true
+                        text: "↑ ↓  Chọn mục"
+                    }
+                    Item { Layout.fillWidth: true; visible: !card.compact && history.count <= 1 }
+                    GridLayout {
+                        columns: card.compact ? 2 : 4
+                        Layout.fillWidth: card.compact; Layout.alignment: Qt.AlignRight
+                        Repeater {
+                            model: ["preview", "delete", "copy", "paste"]
+                            ButtonFace {
+                                required property string modelData
+                                Layout.fillWidth: card.compact
+                                leftPadding: 9; rightPadding: 9
+                                implicitHeight: 32; font.pixelSize: 12
+                                text: ({preview: root.details ? "Ẩn xem trước" : "Xem trước", delete: "Xóa mục", copy: "Sao chép", paste: card.compact ? "Dán" : "Dán   ↵"})[modelData]
+                                primary: modelData === "paste"; danger: modelData === "delete"; chosen: modelData === "preview" && root.details
+                                enabled: chosen || (!!root.selectedId && root.fresh && !root.busy)
+                                ToolTip.text: primary ? "Dán · Enter" : ""
+                                onClicked: root.choose(modelData)
+                            }
                         }
                     }
                 }

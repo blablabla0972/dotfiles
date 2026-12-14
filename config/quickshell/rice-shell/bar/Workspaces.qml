@@ -11,6 +11,7 @@ Row {
 
     required property var targetMonitor
     required property var workspaceList
+    property Flickable viewport: null
     readonly property var activeWorkspace: targetMonitor ? targetMonitor.activeWorkspace : null
     readonly property int focusedWsId: activeWorkspace ? activeWorkspace.id : 0
     readonly property int monitorId: targetMonitor?.lastIpcObject?.id ?? -1
@@ -54,7 +55,29 @@ Row {
     onXChanged: publishButtonBounds.restart()
     onWidthChanged: publishButtonBounds.restart()
     onMonitorIdChanged: publishButtonBounds.restart()
+    onFocusedWsIdChanged: Qt.callLater(revealActive)
     Component.onCompleted: publishButtonBounds.restart()
+
+    function revealActive(): void {
+        if (!viewport?.overflowing) return;
+        for (let i = 0; i < workspaceButtons.count; ++i) {
+            const button = workspaceButtons.itemAt(i);
+            if (button?.wsId === focusedWsId) {
+                viewport.reveal(button);
+                return;
+            }
+        }
+    }
+
+    Connections {
+        target: root.viewport
+        function onContentXChanged(): void { publishButtonBounds.start(); }
+        function onWidthChanged(): void {
+            Qt.callLater(root.revealActive);
+            publishButtonBounds.start();
+        }
+        function onXChanged(): void { publishButtonBounds.start(); }
+    }
 
     Timer {
         id: publishButtonBounds
@@ -62,11 +85,16 @@ Row {
         onTriggered: {
             if (root.monitorId < 0) return;
             const bounds = [];
+            const viewport = root.viewport;
+            const left = viewport ? viewport.mapToItem(null, 0, 0).x : 0;
+            const right = viewport ? left + viewport.width : Infinity;
             for (let i = 0; i < workspaceButtons.count; ++i) {
                 const button = workspaceButtons.itemAt(i);
                 if (!button) continue;
                 const x = button.mapToItem(null, 0, 0).x;
-                if (x >= 0 && button.width > 0) bounds.push(`{${button.wsId},${x},${button.width}}`);
+                const start = Math.max(left, x);
+                const end = Math.min(right, x + button.width);
+                if (end > start) bounds.push(`{${button.wsId},${start},${end - start}}`);
             }
             Quickshell.execDetached(["hyprctl", "eval",
                 `local mission = hl.plugin.hymission; if mission and mission.set_workspace_bar then mission.set_workspace_bar(${root.monitorId},{${bounds.join(",")}}) end`]);
@@ -105,9 +133,15 @@ Row {
 
             Rectangle {
                 anchors.centerIn: parent
-                width: wsBadge.isCurrent || wsBadge.isDropTarget ? 21 : wsBadge.isOccupied ? 7 : 4
-                height: wsBadge.isCurrent || wsBadge.isDropTarget ? 20 : width
-                radius: wsBadge.isCurrent || wsBadge.isDropTarget ? Tokens.controlRadius : width / 2
+                readonly property real dot: wsBadge.isOccupied ? 7 : 4
+                property real emphasis: wsBadge.isCurrent || wsBadge.isDropTarget ? 1 : 0
+                Behavior on emphasis {
+                    enabled: !root.reduceMotion
+                    SmoothedAnimation { velocity: 9; maximumEasingTime: 48 }
+                }
+                width: dot + (21 - dot) * emphasis
+                height: dot + (20 - dot) * emphasis
+                radius: dot / 2 + (Tokens.controlRadius - dot / 2) * emphasis
                 color: wsBadge.isDropTarget ? root.ink : wsBadge.isCurrent ? Qt.alpha(root.ink, 0.14)
                     : Qt.alpha(root.ink, wsBadge.isOccupied ? 0.72 : 0.35)
                 Behavior on color {
@@ -129,7 +163,8 @@ Row {
                 visible: wsBadge.isCurrent || wsBadge.isDropTarget
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: wsBadge.modelData.name || wsBadge.wsId
+                text: root.viewport && root.viewport.width < root.implicitWidth
+                    ? wsBadge.wsId : wsBadge.modelData.name || wsBadge.wsId
                 color: wsBadge.isDropTarget ? root.inverseInk : root.ink
                 font.family: Tokens.fontFamily
                 font.pixelSize: Tokens.textSmall

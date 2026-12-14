@@ -1,11 +1,9 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
-import "../theme"
 import "../services"
 import "../launcher/LaunchCommand.js" as LaunchCommand
 
@@ -108,7 +106,7 @@ Item {
         DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
             notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);
-        if (!notif.lastGeneration && !DesktopControls.doNotDisturb)
+        if (!notif.lastGeneration && DesktopControls.allowsNotification(notif.urgency === NotificationUrgency.Critical))
             root.notificationReceived(notif.id, DesktopControls.lastSummary,
                 DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
                 JSON.stringify(root.actionMetadata(notif)));
@@ -194,6 +192,7 @@ Item {
                 function onAppNameChanged() { expiration.scheduleUpdate(); }
                 function onAppIconChanged() { expiration.scheduleUpdate(); }
                 function onExpireTimeoutChanged() { expiration.scheduleUpdate(); }
+                function onUrgencyChanged() { expiration.scheduleUpdate(); }
             }
         }
     }

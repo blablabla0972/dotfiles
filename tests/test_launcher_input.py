@@ -53,9 +53,11 @@ class LauncherInputTests(unittest.TestCase):
                 property var emojiIndex
                 property bool loading
                 property string error
+                property var lateRows: []
                 function enabled(kind) { return true; }
                 function matches(apps) {
-                    return calculation && !calculation.disabled ? apps.concat({item: calculation, score: -1}) : apps;
+                    return (calculation && !calculation.disabled
+                        ? apps.concat({item: calculation, score: -1}) : apps).concat(lateRows);
                 }
             ''',
             "UniversalActions": '''
@@ -68,8 +70,15 @@ class LauncherInputTests(unittest.TestCase):
                     if (item.kind === "calculator") launcher.copyResultRequested(item.value, item.expression);
                 }
                 function entries(app) {
-                    return [{kind: "desktop-action", name: "Open " + app.name,
-                             perform: () => launcher.launchApp(app)}];
+                    return [{kind: "desktop-action", id: "app-open", name: "Open " + app.name,
+                             perform: () => launcher.launchApp(app)},
+                            {kind: "desktop-action", id: "app-review", name: "Review item",
+                             aliases: "Kiểm tra mục", confirm: true, perform: () => launcher.reviews++},
+                            {kind: "desktop-action", id: "app-move", name: "Move to workspace",
+                             perform: () => launcher.enterActionPage("workspaces")}];
+                }
+                function workspaceActions(app) {
+                    return [{kind: "desktop-action", id: "workspace:2", name: "Workspace 2", perform: () => {}}];
                 }
             ''',
             "UniversalPreview": '''
@@ -105,16 +114,37 @@ class LauncherInputTests(unittest.TestCase):
                         '    readonly property var allApps: testEntries\n', source)
         source = source.replace('Quickshell.', 'fakeShell.')
         source = source.replace("ScriptModel { values: Array.from({length: appList.rowCount}, (_, i) => i) }", "appList.rowCount")
-        source = source.replace("property bool reduceMotion: false", "property bool reduceMotion: true")
         source = source.replace('id: launcherWindow', '''id: launcherWindow
     width: 900; height: 760
     property int launches: 0
+    property string nextMotionPose: ""
+    function motionPose() {
+        const highlight = appList.highlightItem;
+        const row = appList.currentItem;
+        return JSON.stringify({
+            bodyHeight: card.bodyHeight,
+            bodyTarget: Math.min(card.availableBodyHeight, card.listHeight),
+            openProgress: card.openProgress,
+            highlightY: highlight?.y,
+            highlightTarget: row ? row.y + row.topPadding : 0,
+            visible: visible,
+            closing: closing,
+            closeTimer: closeTimer.running,
+            cardEnabled: card.enabled
+        });
+    }
+    function reduceAtNextUpdate() {
+        nextMotionPose = "";
+        reduceMotion = true;
+        Qt.callLater(() => { nextMotionPose = motionPose(); });
+    }
     property string terminalCommand: ""
     property int resultCount: filteredApps.length
     property alias testSourceLoading: sources.loading
     property int copies: 0
     property string copied: ""
     property int actions: 0
+    property int reviews: 0
     property string firedAction: ""
     onCopyResultRequested: (result) => { copies++; copied = result; }
     onQuickActionRequested: (action) => { actions++; firedAction = action; }
@@ -126,6 +156,11 @@ class LauncherInputTests(unittest.TestCase):
     property var testEntries: initialApps
     function removeLastApp() { testEntries = testEntries.slice(0, -1); }
     function restoreApps() { testEntries = initialApps; }
+    function showLateResult() {
+        sources.lateRows = [{item: {id: "files:late", kind: "files", universal: true,
+                                   name: "kitty"}, score: -2}];
+    }
+    function clearLateResult() { sources.lateRows = []; }
     function populateApps() {
         testEntries = initialApps.concat(Array.from({length: 16}, (_, i) => ({id:"app" + i, name:"App " + i})));
     }
@@ -150,8 +185,7 @@ class LauncherInputTests(unittest.TestCase):
         source = source.replace('id: scopePicker', 'id: scopePicker\nobjectName: "launcherScope"', 1)
         source = source.replace('id: scopeOption', 'id: scopeOption\nobjectName: "scopeOption" + index', 1)
         source = source.replace('id: appDelegate', 'id: appDelegate\nobjectName: "appRow" + index', 1)
-        source = source.replace('visible: appList.count === 0',
-                                'objectName: "launcherEmpty"\nvisible: appList.count === 0', 1)
+        source = source.replace('id: emptyState', 'id: emptyState\nobjectName: "launcherEmpty"', 1)
         (base / 'launcher/main.qml').write_text(source)
         cpp = r'''
 #include <QGuiApplication>
@@ -168,7 +202,7 @@ class LauncherInputTests(unittest.TestCase):
 int main(int argc, char **argv) {
  QGuiApplication app(argc, argv); QQmlEngine engine;
  QQmlComponent component(&engine, QUrl::fromLocalFile(argv[1]));
- std::unique_ptr<QObject> root(component.create());
+ std::unique_ptr<QObject> root(component.createWithInitialProperties({{"reduceMotion", true}}));
  auto w=qobject_cast<QQuickWindow*>(root.get());
  if(!w) {
     fprintf(stderr, "%s", qPrintable(component.errorString()));
@@ -311,6 +345,118 @@ int main(int argc, char **argv) {
  QTest::keyClick(w,Qt::Key_Return);
  rows["commandExecutesOnce"]=w->property("launches").toInt()==4;
  rows["terminalCommand"]=w->property("terminalCommand").toString();
+ QTest::qWait(35);
+ QMetaObject::invokeMethod(w,"restoreApps");
+ open();
+ search->setProperty("text","kitty"); QTest::qWait(30);
+ QMetaObject::invokeMethod(w,"showLateResult"); QTest::qWait(35);
+ rows["asyncKeepsFirstSelection"]=w->property("selectedIndex").toInt()==1;
+ QTest::keyClick(w,Qt::Key_Enter,Qt::AltModifier); QTest::qWait(35);
+ auto actionInput=w->activeFocusItem();
+ if (actionInput) actionInput->setProperty("text",QString::fromUtf8("kiểm tra"));
+ QTest::qWait(35);
+ rows["actionFilterUsesOwnInput"]=actionInput && actionInput!=search
+    && search->property("text").toString()=="kitty"
+    && w->property("resultCount").toInt()==1 && !w->property("contextApp").isNull();
+ if (rows["actionFilterUsesOwnInput"].toBool()) {
+    QTest::keyClick(w,Qt::Key_Return);
+    actionInput->setProperty("text","kiem tra");
+    QTest::keyClick(w,Qt::Key_Return);
+    rows["confirmationCanceledByActionQuery"]=w->property("reviews").toInt()==0;
+    QTest::keyClick(w,Qt::Key_Return);
+    rows["confirmedActionExecutesOnce"]=w->property("reviews").toInt()==1;
+    QTest::keyClick(w,Qt::Key_Escape); QTest::qWait(35);
+    rows["restoresResultAndFocus"]=search->hasActiveFocus() && search->property("text").toString()=="kitty"
+        && w->property("selectedIndex").toInt()==1 && w->property("contextApp").isNull();
+ }
+ QTest::keyClick(w,Qt::Key_Escape); QTest::qWait(35);
+ QMetaObject::invokeMethod(w,"clearLateResult");
+ QMetaObject::invokeMethod(w,"populateApps");
+ w->resize(900,760);
+ open();
+ QTest::keyClick(w,Qt::Key_A,Qt::AltModifier);
+ for (int i=0; i<11; ++i) QTest::keyClick(w,Qt::Key_Down);
+ QTest::qWait(35);
+ auto scrollOffset=[&](){ return list->property("contentY").toReal()-list->property("originY").toReal(); };
+ const auto scroll=scrollOffset();
+ const auto index=w->property("selectedIndex").toInt();
+ rows["scrollBefore"]=scroll;
+ rows["indexBefore"]=index;
+ QTest::keyClick(w,Qt::Key_K,Qt::ControlModifier); QTest::qWait(35);
+ actionInput=w->activeFocusItem();
+ if (actionInput && actionInput!=search) {
+    for (auto key : {Qt::Key_M,Qt::Key_O,Qt::Key_V,Qt::Key_E}) QTest::keyClick(w,key);
+    QTest::qWait(35);
+    QTest::keyClick(w,Qt::Key_Return); QTest::qWait(35);
+    auto workspace=findItem(w->contentItem(),"appRow0");
+    if (workspace) rows["workspaceRow"]=workspace->property("text").toString();
+    const bool submenu=workspace && workspace->property("text").toString()=="Workspace 2";
+    QTest::keyClick(w,Qt::Key_Escape); QTest::qWait(35);
+    rows["queryAfterSubmenu"]=actionInput->property("text").toString();
+    rows["escapeReturnsToPriorActionQuery"]=submenu && actionInput->hasActiveFocus()
+        && actionInput->property("text").toString()=="move";
+    QTest::keyClick(w,Qt::Key_Escape); QTest::qWait(35);
+    rows["scrollAfter"]=scrollOffset();
+    rows["indexAfter"]=w->property("selectedIndex").toInt();
+    rows["restoresScrollFromActions"]=index==11 && scroll>0 && search->hasActiveFocus()
+        && w->property("selectedIndex").toInt()==index && qAbs(scrollOffset()-scroll)<2;
+ }
+ auto motionPose=[&]() {
+    QVariant pose;
+    QMetaObject::invokeMethod(w,"motionPose",Q_RETURN_ARG(QVariant,pose));
+    return QJsonDocument::fromJson(pose.toString().toUtf8()).object();
+ };
+ auto value=[](const QJsonObject &pose, const char *key) { return pose[key].toDouble(); };
+ auto sampleReduced=[&](const char *before, const char *next, const char *settled,
+                        const std::function<bool()> &ready) {
+    rows[before]=motionPose();
+    QMetaObject::invokeMethod(w,"reduceAtNextUpdate");
+    if (!QTest::qWaitFor([&] { return !w->property("nextMotionPose").toString().isEmpty(); }, 500))
+       return false;
+    rows[next]=QJsonDocument::fromJson(w->property("nextMotionPose").toString().toUtf8()).object();
+    if (!QTest::qWaitFor(ready, 750)) return false;
+    rows[settled]=motionPose();
+    return true;
+ };
+ QMetaObject::invokeMethod(w,"dismiss");
+ if (!QTest::qWaitFor([&] { return !w->isVisible(); }, 500)) return 20;
+ QMetaObject::invokeMethod(w,"restoreApps");
+ w->setProperty("reduceMotion",false);
+ QMetaObject::invokeMethod(w,"toggle");
+ if (!QTest::qWaitFor([&] {
+    const auto progress=value(motionPose(),"openProgress");
+    return progress>0 && progress<0.98;
+ }, 500)) return 21;
+ if (!sampleReduced("normalOpening", "nextOpening", "settledOpening", [&] {
+    return value(motionPose(),"openProgress")==1;
+ })) return 22;
+ w->setProperty("browseAll", true);
+ if (!QTest::qWaitFor([&] { return motionPose().contains("highlightY"); }, 500)) return 23;
+ const auto small=motionPose();
+ w->setProperty("reduceMotion",false);
+ QMetaObject::invokeMethod(w,"populateApps");
+ QTest::keyClick(w,Qt::Key_Down);
+ if (!QTest::qWaitFor([&] {
+    const auto pose=motionPose();
+    return value(pose,"bodyHeight")>value(small,"bodyHeight")+1
+        && qAbs(value(pose,"bodyHeight")-value(pose,"bodyTarget"))>1
+        && value(pose,"highlightY")>value(small,"highlightY")+1
+        && qAbs(value(pose,"highlightY")-value(pose,"highlightTarget"))>1;
+ }, 500)) return 24;
+ if (!sampleReduced("normalResults", "nextResults", "settledResults", [&] {
+    const auto pose=motionPose();
+    return qAbs(value(pose,"bodyHeight")-value(pose,"bodyTarget"))<0.01
+        && qAbs(value(pose,"highlightY")-value(pose,"highlightTarget"))<0.01;
+ })) return 25;
+ w->setProperty("reduceMotion",false);
+ QMetaObject::invokeMethod(w,"dismiss");
+ if (!QTest::qWaitFor([&] {
+    const auto progress=value(motionPose(),"openProgress");
+    return w->isVisible() && progress>0 && progress<0.98;
+ }, 500)) return 26;
+ if (!sampleReduced("normalClosing", "nextClosing", "settledClosing", [&] {
+    return !w->isVisible();
+ })) return 27;
  puts(QJsonDocument(rows).toJson(QJsonDocument::Compact).constData());
 }
 '''
@@ -377,3 +523,40 @@ int main(int argc, char **argv) {
         self.assertTrue(self.rows['commandWaitsForConfirmation'])
         self.assertTrue(self.rows['commandExecutesOnce'], self.rows)
         self.assertEqual(self.rows['terminalCommand'], '>fixture-file')
+
+    def test_late_results_keep_the_initially_selected_result(self):
+        self.assertTrue(self.rows['asyncKeepsFirstSelection'], self.rows)
+
+    def test_action_query_confirmation_and_escape_preserve_the_search_context(self):
+        for key in ('actionFilterUsesOwnInput', 'confirmationCanceledByActionQuery',
+                    'confirmedActionExecutesOnce', 'restoresResultAndFocus'):
+            self.assertTrue(self.rows.get(key), (key, self.rows))
+
+    def test_escape_restores_submenu_query_and_scrolled_main_selection(self):
+        self.assertTrue(self.rows.get('escapeReturnsToPriorActionQuery'), self.rows)
+        self.assertTrue(self.rows.get('restoresScrollFromActions'), self.rows)
+
+    def test_reduced_motion_settles_in_flight_reveal_on_next_update(self):
+        self.assertTrue(0 < self.rows['normalOpening']['openProgress'] < 1, self.rows)
+        for name in ('nextOpening', 'settledOpening'):
+            pose = self.rows[name]
+            self.assertEqual(pose['openProgress'], 1, (name, pose))
+            self.assertTrue(pose['visible'] and pose['cardEnabled'], (name, pose))
+
+    def test_reduced_motion_settles_in_flight_results_on_next_update(self):
+        normal = self.rows['normalResults']
+        for prop, target in (('bodyHeight', 'bodyTarget'), ('highlightY', 'highlightTarget')):
+            self.assertNotAlmostEqual(normal[prop], normal[target], delta=1, msg=str(normal))
+            for name in ('nextResults', 'settledResults'):
+                with self.subTest(property=prop, phase=name):
+                    pose = self.rows[name]
+                    self.assertAlmostEqual(pose[prop], pose[target], delta=0.01, msg=str(pose))
+
+    def test_reduced_motion_finishes_in_flight_close_on_next_update(self):
+        normal = self.rows['normalClosing']
+        self.assertTrue(normal['closeTimer'] and normal['closing'], normal)
+        self.assertFalse(normal['cardEnabled'], normal)
+        for name in ('nextClosing', 'settledClosing'):
+            pose = self.rows[name]
+            self.assertEqual(pose['openProgress'], 0, (name, pose))
+            self.assertFalse(pose['closeTimer'] or pose['visible'], (name, pose))

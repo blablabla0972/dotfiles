@@ -29,8 +29,9 @@ class DashboardMotionTests(unittest.TestCase):
         base = Path(cls.temp.name)
         for name in ('dashboard', 'island', 'theme', 'services'):
             (base / name).mkdir()
-        for name in ('IslandShape.qml', 'IslandState.js', 'IslandContentMotion.qml', 'IslandSpring.qml'):
+        for name in ('IslandShape.qml', 'IslandState.js', 'IslandContentMotion.qml', 'IslandSpring.qml', 'IslandSatellite.qml', 'ActivityContent.qml'):
             shutil.copy2(SHELL / 'island' / name, base / 'island' / name)
+        copy_component(base, "services/ActivityState.js")
         offline_material(base)
         # Keep real shape, spring, material and banner animations. Adapt only the
         # Wayland/window and filesystem boundaries to an offscreen Qt window.
@@ -164,11 +165,24 @@ QtObject {
         dashboard_source = (SHELL / 'dashboard/Dashboard.qml').read_text()
         dashboard_observations = '''
     property bool dashboardActiveFocus: dashboardWindow.activeFocus
+    property int surfaceResizes: 0
+    Connections {
+        target: morphContainer
+        function onWidthChanged(): void { dashboardWindow.surfaceResizes++; }
+    }
     property real contentWidth: cardContent.width
     property real contentHeight: cardContent.height
     property real contentY: bodyTranslation.y
     property real contentOpacity: tabStage.opacity
     property real contentScale: cardContent.scale
+    property real headerScale: header.scale * headerRow.scale
+    property real pageScale: tabStage.scale
+    property real pageHeight: tabStage.height
+    property real revealedBottom: bodyBounds.y + bodyViewport.height
+    property real tabStart: header.x
+    property real tabEnd: header.x + header.width * header.scale
+    property real tabsReveal: header.opacity
+    property bool tabsEnabled: header.enabled
     property bool viewportClips: cardContent.parent.clip
     property real drawerWidth: sideDrawerContainer.width
     property real drawerOpacity: sideDrawerContainer.opacity
@@ -201,6 +215,7 @@ QtObject {
         # Keep the Qt harness focused on the content window.
         source = re.sub(r'^    PanelWindow \{\n.*?^    \}\n', '', source, flags=re.M | re.S)
         source = source.replace('PanelWindow {', 'Window {', 1)
+        source = source.replace('    implicitWidth:', '    readonly property int layerWidthBudget:', 1)
         source = re.sub(r'^    (?:required property ShellScreen targetScreen|'
                         r'screen: targetScreen|implicit(?:Width|Height):.*|anchors\.(?:top|left):.*|margins\.left:.*|'
                         r'exclusionMode:.*|WlrLayershell\..*)'
@@ -214,6 +229,7 @@ QtObject {
         observations = '''
     width: 1920; height: 1080
     property var targetScreen: QtObject {
+        property string name: "fixture"
         property int width: islandWindow.width
         property int height: islandWindow.height
     }
@@ -222,10 +238,29 @@ QtObject {
     property real contentY: dashboard.contentY
     property real contentOpacity: dashboard.contentOpacity
     property real contentScale: dashboard.contentScale
+    property real headerScale: dashboard.headerScale
+    property real pageScale: dashboard.pageScale
+    property real pageHeight: dashboard.pageHeight
+    property real revealedBottom: dashboard.revealedBottom
+    readonly property real islandLeft: contentViewport.x
+    readonly property real islandRight: contentViewport.x + contentViewport.width
+    readonly property real islandTop: contentViewport.y
+    readonly property real labelAlpha: idleContent.visible ? contentViewport.opacity : 0
+    readonly property real effectiveContentOpacity: contentViewport.opacity
+    readonly property real tabStart: dashboard.tabStart
+    readonly property real tabEnd: dashboard.tabEnd
+    readonly property real tabsReveal: dashboard.tabsReveal
+    readonly property bool headerInteractive: dashboard.tabsEnabled
+    readonly property bool mediaInteractive: mediaIdentity.enabled
     property real panelWidth: islandShape.pillWidth
     property real panelHeight: islandShape.pillHeight
     property real panelY: islandContainer.y
     property real layerHeightBudget: islandWindow.retainedLayerHeight
+    readonly property int surfaceResizes: dashboard.surfaceResizes
+    readonly property real layerRightSpace: layerWidthBudget - capsuleCenterX
+    property real satelliteProgress: satellite.separation
+    property bool satelliteInteractive: satellite.enabled
+    property string islandPresentation: presentation
     property bool shapeAnimating: islandShape.morphing
     property bool contracting: islandShape.contracting
     property real globalCenter: layerLeftMargin + islandContainer.x + islandContainer.width / 2
@@ -336,6 +371,7 @@ QtObject {
     property real expandedTargetWidth: IslandState.targetDimensions(IslandState.State.EXPANDED).width
     property real expandedTargetHeight: IslandState.targetDimensions(IslandState.State.EXPANDED).height
     property real expandedContentWidth: expandedMediaContent.width
+    readonly property real mediaControlsBottom: expandedMediaContent.y + expandedMediaContent.height * expandedMediaContent.scale
     property real expandedArtworkWidth: mediaIdentity.artSize
     property real expandedArtworkHeight: mediaIdentity.artSize
     property real expandedArtworkX: 0
@@ -384,6 +420,29 @@ QtObject {
     function osdInvalid() { triggerOsd("vol", NaN); }
     function pin() { isPinned = true; }
     function unpin() { collapse(); }
+    readonly property string activityShown: motion.shownPayload?.title ?? ""
+    readonly property real activityOpacity: motion.opacity
+    readonly property bool activityInput: activityContent.enabled
+    property int activityActionCount: 0
+    onActivityControl: activityActionCount++
+    property int focusStartMinutes: 0
+    onFocusStartRequested: (minutes) => focusStartMinutes = minutes
+    function addActivity(id, kind, progress) {
+        const row = {id, kind, generation: 1, createdAt: activities.length, monitor: "fixture",
+            title: id, status: kind === "recording" ? "recording" : "running",
+            progress, time: kind === "focus" ? "24:59" : "",
+            capabilities: kind === "focus" ? ["end"] : [], source: "Fixture"};
+        activities = activities.filter(activity => activity.id !== id).concat(row);
+    }
+    function setTestProgress() {
+        activities = activities.map(row => row.id === "Build" ? Object.assign({}, row, {progress: 0.7}) : row);
+    }
+    function dropTestFocus() { activities = activities.filter(row => row.kind !== "focus"); }
+    function dropTestRecording() { activities = activities.filter(row => row.kind !== "recording"); }
+    function clearActivitiesAndMedia() { activities = []; Media.hasPlayer = false; }
+    function pinTestFocus() { pinActivity("focus:Focus:1"); }
+    function pinTestBuild() { pinActivity("build:Build:1"); }
+    function pinOtherTestFocus() { pinActivity("focus:OtherFocus:1"); }
     function simulateMedia() {
         Media.activePlayer.identity = "Spotify";
         Media.activePlayer.trackTitle = "Track";
@@ -438,6 +497,7 @@ QtObject {
         (base / 'island/main.qml').write_text(source)
         cpp = r'''
 #include <QGuiApplication>
+#include <QElapsedTimer>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQuickWindow>
@@ -466,28 +526,33 @@ int main(int argc, char **argv) {
         QMetaObject::invokeMethod(w, "refreshProbeGeometry");
         QJsonObject row;
         for (auto key : {"contentWidth", "contentHeight", "contentY", "contentOpacity", "contentScale",
+                         "headerScale", "pageScale", "pageHeight", "revealedBottom",
                          "panelWidth", "panelHeight", "panelY", "layerHeightBudget", "drawerWidth", "drawerOpacity", "drawerX", "morphX", "drawerProgressValue",
                          "tabOpacity", "tabOffset", "dashboardCardWidth", "dashboardCardHeight",
                          "homeContentHeight", "homeLayoutColumns", "tabContentHeight",
-                         "expandedTargetWidth", "expandedTargetHeight", "expandedContentWidth",
+                         "expandedTargetWidth", "expandedTargetHeight", "expandedContentWidth", "mediaControlsBottom",
                          "expandedArtworkWidth", "expandedArtworkHeight", "expandedArtworkX",
                          "expandedArtworkRight", "expandedDetailsX", "expandedDetailsWidth",
                          "expandedTimelineLocalX", "expandedTimelineX", "expandedTimelineY", "expandedArtworkBottom", "seekPreviewValue", "mediaPosition", "globalCenter", "notificationY", "notificationCardHeight", "drawerOffsetValue",
                          "tabViewportHeight", "tabContentWidth", "probeDwellElapsed", "probeGraceElapsed",
-                         "hoverDwellInterval", "hoverGraceInterval"})
+                         "hoverDwellInterval", "hoverGraceInterval", "activityOpacity",
+                         "effectiveContentOpacity", "surfaceResizes", "layerWidthBudget", "layerRightSpace",
+                         "islandLeft", "islandRight", "islandTop", "labelAlpha", "tabStart", "tabEnd", "tabsReveal"})
             row[key] = w->property(key).toDouble();
         for (auto key : {"dashboardVisible", "expanded", "viewportClips", "sideDrawerOpen",
                          "dashboardActiveFocus", "scrimInteractive", "pinned", "hoverActive", "hoverPointer",
                          "wifiLoaded", "bluetoothLoaded", "homeLoaded",
                          "alertTimerRunning", "tabInputEnabled", "drawerHitTest", "drawerOverlay",
                          "tabScrollInteractive", "drawerVisible", "contracting", "shapeAnimating", "drawerAnimating", "inlineOsdActive",
-                         "hoverDwellRunning", "hoverGraceRunning"})
+                         "hoverDwellRunning", "hoverGraceRunning", "activityInput", "headerInteractive", "mediaInteractive"})
             row[key] = w->property(key).toBool();
-        for (auto key : {"alertType", "alertSummary", "mode", "tabName", "tabProgressTrace"})
+        for (auto key : {"alertType", "alertSummary", "mode", "tabName", "tabProgressTrace", "activityShown"})
             row[key] = w->property(key).toString();
         for (auto key : {"probeDwellArm", "probeDwellFiredArm", "probeDwellFires",
                          "probeGraceArm", "probeGraceFiredArm", "probeGraceFires"})
             row[key] = w->property(key).toInt();
+        row["activityActionCount"] = w->property("activityActionCount").toInt();
+        row["focusStartMinutes"] = w->property("focusStartMinutes").toInt();
         row["alertTimeout"] = w->property("alertTimeout").toInt();
         row["positionTickCount"] = w->property("positionTickCount").toInt();
         row["osdValue"] = w->property("osdValue").toDouble();
@@ -555,7 +620,9 @@ int main(int argc, char **argv) {
     };
     auto capsulePoint = [&]() { return QPoint(qRound(w->property("capsuleCenterX").toDouble()), 16); };
     QTest::qWait(100);
+    snapshot("beforeOpen");
     if (!toggle()) return 3;
+    snapshot("atOpen");
     QTest::qWait(45); snapshot("opening45");
     QTest::qWait(55); snapshot("opening100");
     QTest::qWait(100); snapshot("opening200");
@@ -652,12 +719,36 @@ int main(int argc, char **argv) {
     toggle(); toggle(); settle(); snapshot("doubleToggle");
     QMetaObject::invokeMethod(w, "simulateMedia");
     settle(); snapshot("mediaRest");
-    toggle(); settle(); snapshot("mediaDashboard");
+    toggle(); QTest::qWait(95); snapshot("mediaToDashboard");
+    settle(); snapshot("mediaDashboard");
+    QMetaObject::invokeMethod(w, "clearActivitiesAndMedia");
+    snapshot("headerPlayerGone");
+    QTest::qWait(250); snapshot("headerIdle");
+    QMetaObject::invokeMethod(w, "simulateMedia");
+    QTest::qWait(250); snapshot("headerPlayerRestored");
     dismiss();
     QTest::qWaitFor([&] { return w->property("panelHeight").toDouble() == 32
         && w->property("panelWidth").toDouble() == 232; }, 1000);
     snapshot("mediaShapeSettled");
     QTest::qWait(400); snapshot("mediaReturn");
+    QMetaObject::invokeMethod(w, "pin");
+    const auto mediaHeight = [&]() { return w->property("panelHeight").toDouble(); };
+    if (!QTest::qWaitFor([&] { return mediaHeight() >= 32 + 0.1 * 128; }, 500))
+        qFatal("Media did not begin expanding");
+    QElapsedTimer mediaTravel;
+    mediaTravel.start();
+    if (!QTest::qWaitFor([&] { return mediaHeight() >= 100; }, 500))
+        qFatal("Media did not reach the controls");
+    snapshot("mediaGrowing");
+    if (!QTest::qWaitFor([&] { return mediaHeight() >= 32 + 0.9 * 128; }, 500))
+        qFatal("Media did not reach the expanded controls");
+    results["mediaTravel"] = QJsonObject{{"ms", mediaTravel.elapsed()}};
+    settle();
+    snapshot("playerBeforeOpen");
+    toggle(); snapshot("playerOpenStart");
+    settle(); snapshot("playerInHeader");
+    dismiss(); QTest::qWait(115); snapshot("playerReturning");
+    settle();
     QMetaObject::invokeMethod(w, "pin"); settle();
     QMetaObject::invokeMethod(w, "unpin"); QTest::qWait(45);
     snapshot("beforeOsdInterruptsShrink");
@@ -837,6 +928,116 @@ int main(int argc, char **argv) {
         QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, end.toPoint());
     }
     snapshot("youtubeSeekDrag");
+    auto activity = [&](const char *id, const char *kind) {
+        return QMetaObject::invokeMethod(w, "addActivity", Q_ARG(QVariant, QVariant(id)),
+            Q_ARG(QVariant, QVariant(kind)), Q_ARG(QVariant, QVariant(0.4)));
+    };
+    activity("Focus", "focus");
+    activity("Recording", "recording");
+    activity("Build", "build");
+    snapshot("recordingDuringPinnedMedia");
+    QTest::keyClick(w, Qt::Key_Escape);
+    settle(); QTest::qWait(220); snapshot("recordingPrimary");
+    toggle(); settle(); snapshot("recordingInHeader");
+    QMetaObject::invokeMethod(w, "dropTestRecording");
+    QTest::qWait(230); snapshot("activityHeaderChanged");
+    dismiss(); settle();
+    QMetaObject::invokeMethod(w, "pinTestFocus");
+    settle(); QTest::qWait(200); snapshot("expandedFocus");
+    QMetaObject::invokeMethod(w, "pinTestBuild");
+    snapshot("sameModeRetarget");
+    QMetaObject::invokeMethod(w, "pinTestFocus");
+    QMetaObject::invokeMethod(w, "pinTestBuild");
+    w->setProperty("reduceMotion", true);
+    QTest::qWait(10); snapshot("settledReducedActivity");
+    QMetaObject::invokeMethod(w, "setTestProgress");
+    snapshot("mutablePayload");
+    QTest::keyClick(w, Qt::Key_Escape);
+    snapshot("dismissedActivity");
+    QMetaObject::invokeMethod(w, "pinTestFocus");
+    QMetaObject::invokeMethod(w, "dropTestFocus");
+    snapshot("removedPinnedActivity");
+    QMetaObject::invokeMethod(w, "osd");
+    snapshot("osdInterruptsActivity");
+    QTest::qWait(2270);
+    snapshot("activityRestoredAfterOsd");
+    toggle(); snapshot("reducedHeader");
+    dismiss(); settle(); snapshot("reducedReturn");
+    activity("Focus", "focus");
+    activity("OtherFocus", "focus");
+    QMetaObject::invokeMethod(w, "pinTestFocus");
+    QTest::qWait(50);
+    auto endControl = w->findChild<QQuickItem *>("islandActivityEnd");
+    if (!endControl || !endControl->isVisible()) return 8;
+    const auto endPoint = endControl->mapToScene(QPointF(endControl->width() / 2, endControl->height() / 2)).toPoint();
+    QTest::mousePress(w, Qt::LeftButton, Qt::NoModifier, endPoint);
+    QMetaObject::invokeMethod(w, "pinOtherTestFocus");
+    QTest::mouseRelease(w, Qt::LeftButton, Qt::NoModifier, endPoint);
+    snapshot("activityStalePress");
+    QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, endPoint);
+    snapshot("activityFreshPress");
+    QTest::mouseMove(w, QPoint(100, 500));
+    QTest::keyClick(w, Qt::Key_Escape);
+    QTest::qWait(40);
+    if (w->property("islandPresentation").toString() != "split"
+        || !w->property("satelliteInteractive").toBool() || w->property("satelliteProgress").toReal() != 1) return 41;
+    w->setProperty("tucked", true);
+    if (w->property("islandPresentation").toString() != "minimal"
+        || w->property("satelliteInteractive").toBool() || w->property("panelWidth").toReal() != 42) return 42;
+    w->setProperty("tucked", false);
+    QTest::mouseMove(w, capsulePoint());
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabSecondFocus");
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabBuild");
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabMedia");
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabStopwatch");
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabWrap");
+    QTest::keyClick(w, Qt::Key_Tab, Qt::ShiftModifier);
+    QTest::keyClick(w, Qt::Key_Tab, Qt::ShiftModifier);
+    snapshot("hoverBacktabMedia");
+    QMetaObject::invokeMethod(w, "osd");
+    QTest::keyClick(w, Qt::Key_Tab);
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabDuringOsd");
+    QTest::mouseMove(w, QPoint(100, 500));
+    QTest::qWait(230);
+    w->setProperty("osdAlert", QVariant());
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("hoverTabOutside");
+    QMetaObject::invokeMethod(w, "clearActivitiesAndMedia");
+    QTest::mouseMove(w, capsulePoint());
+    QTest::qWait(140);
+    snapshot("idleFocusOpened");
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("idleTabMedia");
+    QTest::keyClick(w, Qt::Key_Tab, Qt::ShiftModifier);
+    snapshot("idleBacktabFocus");
+    QTest::qWait(30);
+    auto findPreset = [](auto &&find, QQuickItem *item) -> QQuickItem * {
+        if (item->objectName() == "islandFocusStart45") return item;
+        for (auto child : item->childItems()) {
+            if (auto found = find(find, child)) return found;
+        }
+        return nullptr;
+    };
+    auto focusPreset = findPreset(findPreset, w->contentItem());
+    if (focusPreset && focusPreset->isVisible()) {
+        const auto presetPoint = focusPreset->mapToScene(QPointF(focusPreset->width() / 2, focusPreset->height() / 2)).toPoint();
+        QTest::mouseMove(w, presetPoint);
+        QTest::mouseClick(w, Qt::LeftButton, Qt::NoModifier, presetPoint);
+    }
+    snapshot("idleFocusStartRequested");
+    QTest::keyClick(w, Qt::Key_Escape);
+    snapshot("idleFocusDismissed");
+    QTest::mouseMove(w, QPoint(100, 500));
+    QMetaObject::invokeMethod(w, "simulateMedia");
+    QTest::mouseMove(w, capsulePoint());
+    QTest::keyClick(w, Qt::Key_Tab);
+    snapshot("mediaOnlyTabFocus");
     fprintf(stdout, "%s\n", QJsonDocument(results).toJson(QJsonDocument::Compact).constData());
     return 0;
 }'''
@@ -883,6 +1084,68 @@ int main(int argc, char **argv) {
                 self.assertEqual((self.rows[name]['contentWidth'], self.rows[name]['contentHeight']),
                                  (1040, 552), self.rows[name])
                 self.assertTrue(self.rows[name]['viewportClips'], self.rows[name])
+
+    def test_control_center_unfolds_horizontally_then_down_without_zoom(self):
+        start, end = self.rows['beforeOpen'], self.rows['opened']
+        for name in ('opening45', 'opening100'):
+            row = self.rows[name]
+            horizontal = (row['panelWidth'] - start['panelWidth']) / (end['panelWidth'] - start['panelWidth'])
+            vertical = (row['panelHeight'] - start['panelHeight']) / (end['panelHeight'] - start['panelHeight'])
+            self.assertGreater(horizontal, vertical, name)
+        for name in ('opening45', 'opening100', 'opening200', 'opened', 'closing45',
+                     'closing100', 'beforeReopen', 'afterReopen', 'reopened'):
+            row = self.rows[name]
+            for prop in ('contentScale', 'headerScale', 'pageScale'):
+                self.assertEqual(row[prop], 1, (name, prop))
+            self.assertEqual(row['pageHeight'], end['pageHeight'], name)
+            if row['contentOpacity'] > 0:
+                self.assertLess(row['revealedBottom'], row['panelHeight'], name)
+
+    def test_island_content_fades_into_full_width_control_center_and_returns_on_close(self):
+        for name in ("opened", "mediaDashboard", "activityHeaderChanged", "reducedHeader", "reopened"):
+            row = self.rows[name]
+            self.assertEqual(row["effectiveContentOpacity"], 0, name)
+            self.assertEqual(row["compactMediaOpacity"], 0, name)
+            self.assertEqual(row["tabsReveal"], 1, name)
+            self.assertEqual(row["tabStart"], 16, name)
+            self.assertEqual(row["tabEnd"], row["panelWidth"] - 16, name)
+        for name in ("beforeOpen", "atOpen", "closedSettled"):
+            self.assertEqual(self.rows[name]["labelAlpha"], 1, name)
+        for a, b in (("beforeOpen", "atOpen"), ("opened", "closeStart"), ("beforeReopen", "afterReopen")):
+            for prop in ("islandLeft", "islandTop", "islandRight", "effectiveContentOpacity", "tabsReveal"):
+                self.assertAlmostEqual(self.rows[a][prop], self.rows[b][prop], delta=0.01, msg=(a, prop))
+        for name in ("opening45", "opening100", "closing100", "closed230"):
+            row = self.rows[name]
+            self.assertGreater(row["labelAlpha"] + row["tabsReveal"], 0.1, name)
+            self.assertLessEqual(row["tabEnd"], row["panelWidth"], name)
+        self.assertLess(self.rows["opening100"]["labelAlpha"], 1)
+        self.assertFalse(self.rows["opening45"]["headerInteractive"])
+        self.assertTrue(self.rows["opened"]["headerInteractive"])
+        self.assertFalse(self.rows["closeStart"]["headerInteractive"])
+
+    def test_open_control_center_hides_media_and_activity_without_losing_state(self):
+        for name in ("mediaDashboard", "playerInHeader", "recordingInHeader", "activityHeaderChanged"):
+            self.assertEqual(self.rows[name]["effectiveContentOpacity"], 0, name)
+            self.assertEqual(self.rows[name]["compactMediaOpacity"], 0, name)
+            self.assertFalse(self.rows[name]["mediaInteractive"], name)
+            self.assertFalse(self.rows[name]["activityInput"], name)
+        self.assertEqual(self.rows["playerOpenStart"]["compactMediaOpacity"], 1)
+        self.assertEqual(self.rows["playerOpenStart"]["expandedArtworkWidth"],
+                         self.rows["playerBeforeOpen"]["expandedArtworkWidth"])
+        self.assertEqual(self.rows["mediaReturn"]["compactMediaOpacity"], 1)
+        self.assertEqual(self.rows["recordingInHeader"]["activityShown"], self.rows["recordingPrimary"]["activityShown"])
+        self.assertEqual(self.rows["activityHeaderChanged"]["activityShown"], "Focus")
+        self.assertEqual(self.rows["activityHeaderChanged"]["contentOpacity"], 1)
+        self.assertEqual(self.rows["reducedReturn"]["tabsReveal"], 0)
+        self.assertEqual(self.rows["reducedReturn"]["effectiveContentOpacity"], 1)
+        self.assertFalse(self.rows["reducedReturn"]["dashboardVisible"])
+
+    def test_control_center_tabs_stay_put_when_the_player_appears_or_disappears(self):
+        for name in ("headerPlayerGone", "headerIdle", "headerPlayerRestored"):
+            for prop in ("tabStart", "tabEnd", "tabsReveal", "contentOpacity"):
+                self.assertEqual(self.rows[name][prop], self.rows["opened"][prop], (name, prop))
+            self.assertEqual(self.rows[name]["effectiveContentOpacity"], 0, name)
+            self.assertEqual(self.rows[name]["compactMediaOpacity"], 0, name)
 
     def test_expanded_capsule_is_horizontal_and_uses_seek_fallback(self):
         expanded = self.rows["youtubeExpanded"]
@@ -993,6 +1256,30 @@ int main(int argc, char **argv) {
         self.assertTrue(self.rows['reopened']['expanded'], self.rows['reopened'])
         self.assertEqual(self.rows['reopened']['panelHeight'], 552)
 
+
+    def test_activity_motion_retains_outgoing_content_without_input(self):
+        self.assertEqual(self.rows["recordingDuringPinnedMedia"]["mode"], "expanded")
+        self.assertEqual(self.rows["recordingPrimary"]["activityShown"], "Recording")
+        focus = self.rows["expandedFocus"]
+        self.assertEqual(focus["activityShown"], "Focus")
+        self.assertEqual(focus["panelHeight"], 176)
+        self.assertTrue(focus["scrimInteractive"])
+        outgoing = self.rows["sameModeRetarget"]
+        self.assertEqual(outgoing["activityShown"], "Focus")
+        self.assertFalse(outgoing["activityInput"])
+        build = self.rows["settledReducedActivity"]
+        self.assertEqual(build["activityShown"], "Build")
+        self.assertTrue(build["activityInput"])
+        self.assertFalse(build["shapeAnimating"])
+        for key in ("activityShown", "activityInput", "activityOpacity", "panelHeight"):
+            self.assertEqual(self.rows["mutablePayload"][key], build[key])
+        self.assertFalse(self.rows["dismissedActivity"]["scrimInteractive"])
+        self.assertFalse(self.rows["removedPinnedActivity"]["scrimInteractive"])
+        self.assertEqual(self.rows["osdInterruptsActivity"]["mode"], "volume")
+        self.assertEqual(self.rows["activityRestoredAfterOsd"]["activityShown"], "Build")
+        self.assertEqual(self.rows["activityStalePress"]["activityActionCount"], 0)
+        self.assertEqual(self.rows["activityFreshPress"]["activityActionCount"], 1)
+
     def test_content_fade_and_translation_retarget_without_reset(self):
         middle = self.rows['opening100']
         self.assertGreater(middle['contentOpacity'], 0)
@@ -1050,6 +1337,37 @@ int main(int argc, char **argv) {
         self.assertFalse(self.rows['earlyDismiss']['expanded'], self.rows['earlyDismiss'])
         self.assertFalse(self.rows['doubleToggle']['dashboardVisible'], self.rows['doubleToggle'])
         self.assertFalse(self.rows['doubleToggle']['expanded'], self.rows['doubleToggle'])
+
+    def test_media_does_not_resize_the_hidden_control_center(self):
+        rest = self.rows["mediaReturn"]
+        grown = self.rows["playerBeforeOpen"]
+        self.assertGreater(grown["panelWidth"], rest["panelWidth"])
+        self.assertEqual(rest["surfaceResizes"], grown["surfaceResizes"])
+        self.assertGreater(self.rows["playerInHeader"]["surfaceResizes"], grown["surfaceResizes"])
+
+    def test_layer_width_and_center_stay_fixed_across_dashboard_modes(self):
+        names = ("atOpen", "opening45", "opening100", "opened", "closing45",
+                 "closedSettled", "beforeReopen", "afterReopen", "reopened",
+                 "mediaRest", "mediaDashboard", "mediaReturn")
+        baseline = self.rows["beforeOpen"]
+        for name in names:
+            row = self.rows[name]
+            with self.subTest(mode=name):
+                self.assertEqual(row["layerWidthBudget"], baseline["layerWidthBudget"])
+                self.assertAlmostEqual(row["globalCenter"], baseline["globalCenter"], delta=0.5)
+        self.assertGreaterEqual(baseline["layerRightSpace"],
+                                self.rows["playerBeforeOpen"]["panelWidth"] / 2 + 20)
+        self.assertGreaterEqual(baseline["layerRightSpace"],
+                                self.rows["opened"]["panelWidth"] / 2 + self.rows["opened"]["drawerWidth"])
+
+    def test_media_expansion_has_a_visible_spring_travel(self):
+        # The faster media spring travels 10–90% in about 98 ms. Allow two
+        # sampling ticks for the offscreen clock while guarding against a snap.
+        self.assertGreater(self.rows['mediaTravel']['ms'], 70)
+        self.assertLess(self.rows['mediaTravel']['ms'], 155)
+        growing = self.rows['mediaGrowing']
+        self.assertLess(growing['panelHeight'], 160)
+        self.assertLessEqual(growing['mediaControlsBottom'], growing['panelHeight'])
 
     def test_media_restored_after_dashboard(self):
         self.assertEqual(self.rows['mediaRest']['panelWidth'], 232)
@@ -1312,6 +1630,27 @@ int main(int argc, char **argv) {
         self.assertEqual(expired['probeGraceFires'], reentry['probeGraceFires'] + 1)
         self.assertEqual(expired['probeGraceFiredArm'], expired['probeGraceArm'])
 
+    def test_tab_cycles_hovered_activities_without_opening_a_modal(self):
+        expected = {
+            'hoverTabSecondFocus': ('activity-expanded', 'OtherFocus'),
+            'hoverTabBuild': ('activity-expanded', 'Build'),
+            'hoverTabMedia': ('expanded', ''),
+            'hoverTabStopwatch': ('activity-expanded', 'Stopwatch'),
+            'hoverTabWrap': ('activity-expanded', 'Focus'),
+            'hoverBacktabMedia': ('expanded', ''),
+            'hoverTabDuringOsd': ('activity-expanded', 'Focus'),
+        }
+        for frame, (mode, title) in expected.items():
+            with self.subTest(frame=frame):
+                row = self.rows[frame]
+                self.assertEqual((row['mode'], row['activityShown']), (mode, title))
+                self.assertEqual((row['panelWidth'], row['panelHeight']), (420, 160))
+                self.assertFalse(row['scrimInteractive'])
+        self.assertTrue(self.rows['hoverTabDuringOsd']['inlineOsdActive'])
+        outside = self.rows['hoverTabOutside']
+        self.assertEqual((outside['mode'], outside['activityShown']), ('activity', 'Focus'))
+        self.assertFalse(outside['scrimInteractive'])
+
     def test_media_pin_outside_dismiss_and_hover_rearms_after_exit(self):
         self.assertEqual(self.rows['hoverSettledBeforePin']['panelHeight'], 160)
         self.assertTrue(self.rows['hoverPinnedByClick']['pinned'], self.rows['hoverSettledBeforePin'])
@@ -1324,6 +1663,21 @@ int main(int argc, char **argv) {
         self.assertFalse(self.rows['hoverDismissedUnderPointer']['hoverActive'])
         self.assertEqual(self.rows['hoverDismissedUnderPointer']['mode'], 'media')
         self.assertTrue(self.rows['hoverRearmedAfterExplicitDismiss']['hoverActive'])
+
+    def test_tab_browses_media_and_focus_even_when_idle(self):
+        for frame, mode, title in (
+            ('idleFocusOpened', 'activity-expanded', 'Focus timer'),
+            ('idleTabMedia', 'activity-expanded', 'Media'),
+            ('idleBacktabFocus', 'activity-expanded', 'Focus timer'),
+            ('idleFocusDismissed', 'idle', ''),
+            ('mediaOnlyTabFocus', 'activity-expanded', 'Focus timer'),
+        ):
+            with self.subTest(frame=frame):
+                row = self.rows[frame]
+                self.assertEqual((row['mode'], row['activityShown']), (mode, title))
+                self.assertEqual((row['panelWidth'], row['panelHeight']), (138, 32) if mode == 'idle' else (420, 160))
+                self.assertFalse(row['scrimInteractive'])
+        self.assertEqual(self.rows['idleFocusStartRequested']['focusStartMinutes'], 45)
 
 
 if __name__ == '__main__':

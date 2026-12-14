@@ -218,7 +218,8 @@ class MatugenClientTemplatesTest(unittest.TestCase):
                 self.assertTrue(all('{{' not in value for value in results.values()))
                 alacritty = tomllib.loads(results['alacritty/themes/rice.toml'])
                 self.assertTrue(alacritty['colors']['normal']['red'].startswith('#'))
-                self.assertIn('color15 #', results['kitty/themes/rice.conf'])
+                self.assertNotIn('kitty/themes/rice.conf', results)
+                self.assertFalse((config / 'kitty').exists())
                 self.assertIn('@define-color window_bg_color #', results['gtk-3.0/gtk.css'])
                 self.assertEqual(results['gtk-3.0/gtk.css'], results['gtk-4.0/gtk.css'])
                 self.assertIn('theme[main_bg]="#', results['btop/themes/rice.theme'])
@@ -233,8 +234,8 @@ class MatugenClientTemplatesTest(unittest.TestCase):
 
                 theme.render_matugen(image, config, 'light', backend='quickshell')
                 lighter = {name: (config / name).read_text() for name in results}
-                self.assertNotEqual(lighter['kitty/themes/rice.conf'],
-                                    results['kitty/themes/rice.conf'])
+                self.assertNotEqual(lighter['alacritty/themes/rice.toml'],
+                                    results['alacritty/themes/rice.toml'])
 
                 for mode in ('dark', 'light'):
                     with self.subTest(mode=mode):

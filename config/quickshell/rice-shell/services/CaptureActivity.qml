@@ -20,7 +20,7 @@ QtObject {
     function activeKinds(links: var): var {
         const kinds = [];
         for (const link of links) {
-            if (link.state !== PwLinkState.Active)
+            if (!link.source || link.state !== PwLinkState.Active)
                 continue;
             const source = link.source;
             const kind = captureKind(source.name, source.properties);

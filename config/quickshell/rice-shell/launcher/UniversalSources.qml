@@ -21,7 +21,6 @@ Item {
     property bool clipboardAvailable: false
     property var clipboardIndex: []
     property var emojiIndex: []
-    readonly property string terminal: (Quickshell.env("TERMINAL") || "").trim() || "alacritty"
     readonly property var workspaces: Hyprland.workspaces.values
     readonly property bool queryWindows: active && accepts("windows", 2)
     readonly property var windowResults: queryWindows ? windowItems() : []
@@ -71,8 +70,9 @@ Item {
         const items = [];
         for (const client of Hyprland.toplevels.values) {
             const ipc = client.lastIpcObject || {};
-            const address = client.address || ipc.address;
-            if (!Search.windowSelector(address) || ipc.mapped === false || ipc.hidden === true) continue;
+            const selector = Search.windowSelector(client.address || ipc.address);
+            if (!selector || ipc.mapped === false || ipc.hidden === true) continue;
+            const address = selector.slice(8);
             const appClass = client.wayland?.appId || ipc.initialClass || ipc.class || "";
             const app = DesktopEntries.heuristicLookup(appClass);
             const workspace = client.workspace?.id ?? ipc.workspace?.id;

@@ -28,6 +28,8 @@ Thumbs.db
 
 # Git worktree
 .worktrees/
+/build/
+/.runtime/
 
 # CodeGraph (local index, không commit)
 .codegraph/

@@ -290,14 +290,20 @@ ShellRoot {
                 page.item.width = 724;
                 check(page.item.probeColumns === 3 && page.item.implicitHeight === 444, "restored viewport");
                 check(SystemTelemetry.history.length >= idleCount, "history reset on opening");
-                viewCount = SystemTelemetry.history.length;
-                page.active = false; startsAtClose = SystemTelemetry.probeProcessStarts; phase++;
+                page.active = false; phase++;
             } else if (phase === 2) {
+                if (page.item || SystemTelemetry.processViews !== 0) return;
+                // Loader destruction can complete after its active property changes.
+                check(!SystemTelemetry.processesRequested, "unloading retained process ownership");
+                startsAtClose = SystemTelemetry.probeProcessStarts;
+                viewCount = SystemTelemetry.history.length;
+                phase++;
+            } else if (phase === 3) {
                 if (SystemTelemetry.processViews !== 0 || SystemTelemetry.history.length <= viewCount) return;
                 check(SystemTelemetry.sampleHealthy && !SystemTelemetry.processesRequested, "closing stopped summary or retained process ownership");
                 check(SystemTelemetry.probeProcessStarts === startsAtClose, "process polling continued after unloading");
                 page.active = true; phase++;
-            } else if (phase === 3) {
+            } else if (phase === 4) {
                 if (!page.item || SystemTelemetry.processViews !== 1 || SystemTelemetry.probeProcessStarts <= startsAtClose) return;
                 check(page.item.cpuPct === 37 && SystemTelemetry.history.length > viewCount, "reopen lost summary");
                 console.log("SYSTEM_NATIVE_PASS"); Qt.quit();

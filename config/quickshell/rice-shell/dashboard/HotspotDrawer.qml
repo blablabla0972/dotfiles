@@ -226,7 +226,7 @@ Item {
                                     color: activeSwitch.checked ? Tokens.on_accent : Tokens.text_secondary
                                     Behavior on x {
                                         enabled: !Tokens.reduceMotion
-                                        onEnabledChanged: if (!enabled && animation.running)
+                                        onEnabledChanged: if (!enabled && animation?.running)
                                             switchThumb.x = Qt.binding(() => switchThumb.targetX)
                                         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
                                     }

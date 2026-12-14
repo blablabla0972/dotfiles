@@ -15,6 +15,52 @@ BACKEND = (Path(__file__).resolve().parents[1]
 
 @unittest.skipUnless(shutil.which("fd"), "requires fd for live file discovery")
 class LauncherFilesTests(unittest.TestCase):
+    def test_file_actions_revalidate_paths_content_and_clipboard_mime(self):
+        with tempfile.TemporaryDirectory(prefix="launcher-actions-") as directory:
+            home = Path(directory)
+            docs = home / "Documents"
+            docs.mkdir()
+            report = docs / "Báo cáo $() 'test'.txt"
+            report.write_text("Nội dung thử nghiệm", encoding="utf-8")
+            alias = docs / "shortcut.txt"
+            alias.symlink_to(report)
+            other = docs / "replacement.txt"
+            other.write_text("replacement")
+            tools = home / "bin"
+            tools.mkdir()
+            copy = tools / "wl-copy"
+            copy.write_text('#!/bin/sh\nprintf "%s" "$2" > "$HOME/mime"\ncat > "$HOME/copied"\n')
+            copy.chmod(0o700)
+            env = dict(os.environ, HOME=directory, WAYLAND_DISPLAY="fixture",
+                       XDG_CONFIG_HOME=str(home / "config"), PATH=str(tools) + os.pathsep + os.environ["PATH"])
+
+            def request(payload):
+                result = subprocess.run([sys.executable, "-B", str(BACKEND)], input=json.dumps(payload) + "\n",
+                                        env=env, text=True, check=True, capture_output=True, timeout=6)
+                return json.loads(result.stdout)
+
+            row = request({"sources": ["path"], "query": str(alias)})["rows"][0]
+            target = {"path": row["path"], "originPath": str(alias), "identity": row.get("identity")}
+            self.assertIn("copy-contents", request(dict(target, fileAction="probe"))["actions"])
+            self.assertTrue(request(dict(target, fileAction="copy-contents"))["ok"])
+            self.assertEqual((home / "copied").read_text(encoding="utf-8"), report.read_text(encoding="utf-8"))
+            self.assertTrue(request(dict(target, fileAction="copy-uri"))["ok"])
+            self.assertEqual((home / "mime").read_text(), "text/uri-list")
+            self.assertEqual((home / "copied").read_bytes(), (report.as_uri() + "\r\n").encode())
+            for data in ("password: test-only", "a" * 16385, "\0looks like text"):
+                report.write_text(data)
+                self.assertNotIn("copy-contents", request(dict(target, fileAction="probe"))["actions"])
+                self.assertIn("error", request(dict(target, fileAction="copy-contents")))
+            self.assertIn("error", request(dict(target, fileAction="copy-uri", exclusions=[str(docs)])))
+            alias.unlink()
+            alias.symlink_to(other)
+            self.assertIn("error", request(dict(target, fileAction="copy-uri")))
+            alias.unlink()
+            alias.symlink_to(report)
+            report.rename(docs / "original.txt")
+            os.mkfifo(report)
+            self.assertIn("error", request(dict(target, fileAction="copy-contents")))
+
     @unittest.skipUnless(shutil.which("updatedb") and shutil.which("plocate"), "requires plocate index tools")
     def test_index_limits_results_inside_launcher_scope(self):
         with tempfile.TemporaryDirectory(prefix="launcher-index-") as directory:

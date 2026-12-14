@@ -8,3 +8,5 @@ singleton SystemTelemetry 1.0 SystemTelemetry.qml
 ShellPresentation 1.0 ShellPresentation.qml
 singleton CaptureActivity 1.0 CaptureActivity.qml
 LowBatteryNotice 1.0 LowBatteryNotice.qml
+LiveActivities 1.0 LiveActivities.qml
+DeviceActivities 1.0 DeviceActivities.qml

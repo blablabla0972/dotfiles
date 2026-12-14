@@ -269,9 +269,7 @@ FocusScope {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: DesktopControls.dndUntil ? qsTr("On until %1").arg(
-                        Qt.formatTime(new Date(DesktopControls.dndUntil), "hh:mm"))
-                        : DesktopControls.doNotDisturb ? qsTr("On until turned off") : qsTr("Off")
+                    text: DesktopControls.dndStatus
                 }
 
                 Repeater {

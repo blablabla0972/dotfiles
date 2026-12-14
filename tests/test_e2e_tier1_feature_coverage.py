@@ -31,6 +31,7 @@ class TestTier1FeatureCoverage(E2EBaseTestCase):
         self.assertEqual(proc.returncode, 0, f"Installer failed: {proc.stderr}")
         self.assertIn("(dry-run — chưa thay đổi gì)", proc.stdout)
         self.assertIn("DRY: ln -sT", proc.stdout)
+        self.assertNotIn(f"DRY: ln -sT {REPO_ROOT}/config/kitty", proc.stdout)
 
         # Hermetic disk invariant: No symlinks or config dirs must be created
         self.assertFalse(

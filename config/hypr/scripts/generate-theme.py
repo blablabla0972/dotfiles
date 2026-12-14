@@ -23,7 +23,7 @@ import uuid
 
 
 MATUGEN_OUTPUTS = ('hypr/colors.conf', 'rice/theme/matugen.json', 'micro/colorschemes/adaptive.micro')
-MATUGEN_QUICKSHELL_OUTPUTS = ('kitty/themes/rice.conf', 'alacritty/themes/rice.toml',
+MATUGEN_QUICKSHELL_OUTPUTS = ('alacritty/themes/rice.toml',
     'gtk-3.0/gtk.css', 'gtk-4.0/gtk.css', 'qt5ct/colors/rice.conf',
     'qt6ct/colors/rice.conf', 'btop/themes/rice.theme')
 MATUGEN_FLAGS = ('--prefer', 'less-saturation', '--source-color-index', '0', '--quiet')
@@ -91,6 +91,17 @@ def transition_fps():
         return max(1, min(65535, round(max(rates, default=60))))
     except (RuntimeError, OSError, TypeError, ValueError, subprocess.TimeoutExpired):
         return 60
+
+
+def wallpaper_reduce_motion(config_dir):
+    source = Path(__file__).resolve().parents[2] / 'quickshell/rice-shell/settings/preferences.py'
+    spec = importlib.util.spec_from_file_location('rice_preferences', source)
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except FileNotFoundError:
+        return False
+    return module.reduce_motion_enabled(config_dir)
 
 
 def acquire_request_lock(lock, timeout=15):
@@ -505,7 +516,7 @@ def publish_appearance(settings, previous):
 
 def theme_snapshot_paths(config_dir, state_dir):
     names = ['hypr/current_wallpaper', 'hypr/rice-theme.lua', 'hypr/hyprland.lua',
-             'kitty/kitty.conf', 'alacritty/alacritty.toml', 'btop/btop.conf',
+             'alacritty/alacritty.toml', 'btop/btop.conf',
              'gtk-3.0/settings.ini', 'gtk-4.0/settings.ini', 'gtk-4.0/gtk-dark.css',
              'qt5ct/qt5ct.conf', 'qt6ct/qt6ct.conf', 'kdeglobals']
     outputs = configured_matugen_outputs(config_dir)
@@ -530,16 +541,23 @@ def apply(wallpaper, config_dir, state_dir, runtime, backend='quickshell', targe
     previous_revision = hashlib.sha256(palette_path.read_bytes()).hexdigest() if palette_path.is_file() else None
     changed_backend = False
     try:
+        skip_transition = wallpaper_reduce_motion(config_dir)
+        image = ['swww', 'img', str(wallpaper), '--transition-type']
+        deadline = None
         changed_backend = True
-        duration_sec = 1.8
-        command(['swww', 'img', str(wallpaper), '--transition-type', 'grow', '--transition-pos', 'center',
-                 '--transition-fps', str(transition_fps()), '--transition-duration', str(duration_sec), '--transition-bezier', '.54,0,.34,.99'])
-        deadline = time.monotonic() + duration_sec + 0.05
+        if skip_transition:
+            command([*image, 'none'])
+        else:
+            duration_sec = 1.8
+            command([*image, 'grow', '--transition-pos', 'center', '--transition-fps', str(transition_fps()),
+                     '--transition-duration', str(duration_sec), '--transition-bezier', '.54,0,.34,.99'])
+            deadline = time.monotonic() + duration_sec + 0.05
         _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
         adaptive, revision = stage_adaptive_theme(wallpaper, config_dir, mode)
-        now = time.monotonic()
-        if now < deadline:
-            time.sleep(deadline - now)
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
         appearance = sync_toolkit_settings(config_dir, mode)
         reload_compositor()
         publish_appearance(appearance, snapshot.appearance)

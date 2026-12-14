@@ -49,14 +49,15 @@ Item {
             if (openingFrameUpdates.enabled) dashboardWindow.openingFrames++;
         }
     }
-    // Complete a slow cold incubation before the body begins its fade at 0.24.
-    readonly property bool homeRevealApproaching: expanded && !reduceMotion && revealProgress >= 0.07
-    onHomeRevealApproachingChanged: {
-        if (homeRevealApproaching && homeLoader.status === Loader.Loading)
-            homeLoader.asynchronous = false;
+    // Both directions follow the same rim, even if the spring reverses mid-flight.
+    readonly property real islandOpacity: 1 - smoothReveal(0, 0.21)
+    readonly property real headerReveal: smoothReveal(0.05, 0.33)
+    readonly property real bodyReveal: smoothReveal(0.13, 0.81)
+
+    function smoothReveal(start: real, end: real): real {
+        const p = Math.max(0, Math.min(1, (revealProgress - start) / (end - start)));
+        return p * p * (3 - 2 * p);
     }
-    readonly property real headerReveal: Math.min(1, revealProgress / 0.70)
-    readonly property real bodyReveal: Math.max(0, Math.min(1, (revealProgress - 0.24) / 0.76))
     property real tabEntranceProgress: 1
     NumberAnimation {
         id: tabEntrance
@@ -110,6 +111,8 @@ Item {
     Island.IslandSpring {
         id: drawerSpring
         target: Qt.vector3d(dashboardWindow.sideDrawerOpen ? 1 : 0, 0, 0)
+        openingFrequency: 25
+        dampingRatio: contracting ? 0.96 : 0.81
         contracting: !dashboardWindow.sideDrawerOpen
         reduceMotion: dashboardWindow.reduceMotion
         epsilon: 0.001
@@ -121,7 +124,6 @@ Item {
             : currentTab === "Notifications" ? notificationLoader.item : configLoader.item;
         return loaded ? Math.max(0, loaded.implicitHeight) : 370;
     }
-    readonly property bool connectivityLoaded: connectivityLoader.item !== null
     readonly property bool wifiLoaded: connectivityLoader.item ? connectivityLoader.item.wifiLoaded : false
     readonly property bool bluetoothLoaded: connectivityLoader.item ? connectivityLoader.item.bluetoothLoaded : false
     visible: expanded || closing
@@ -198,13 +200,14 @@ Item {
             && y <= sideDrawerContainer.y + sideDrawerContainer.height;
     }
 
-    // Same geometry as the Island; only the contents are owned here.
+    // Reveal a fixed-size header from the middle of the expanding capsule.
     Item {
         id: morphContainer
-        x: dashboardWindow.surface.x + dashboardWindow.shape.a
-        y: dashboardWindow.surface.y
-        width: dashboardWindow.shape.pillWidth
-        height: dashboardWindow.shape.pillHeight
+        // Media, activity and OSD resizes must not lay out a hidden dashboard.
+        x: visible ? dashboardWindow.surface.x + dashboardWindow.shape.a : 0
+        y: visible ? dashboardWindow.surface.y : 0
+        width: visible ? dashboardWindow.shape.pillWidth : dashboardWindow.cardDimensions.width
+        height: visible ? dashboardWindow.shape.pillHeight : dashboardWindow.cardDimensions.height
         clip: true
 
         MouseArea {
@@ -213,62 +216,83 @@ Item {
             onClicked: {}
         }
 
-        // Dashboard Content Layout
+        Item {
+            id: header
+            x: (parent.width - width) / 2
+            y: Tokens.spaceMd + 1 + 5 * (1 - dashboardWindow.headerReveal)
+            width: Math.max(0, Math.min(headerRow.width, parent.width - 2 * Tokens.spaceLg))
+            readonly property real inset: (headerRow.width - width) / 2
+            height: headerRow.implicitHeight
+            clip: width < headerRow.width
+            opacity: dashboardWindow.headerReveal
+            visible: opacity > 0
+            enabled: dashboardWindow.expanded && opacity === 1 && width >= headerRow.width - 1
+                && !(dashboardWindow.sideDrawerOpen && dashboardWindow.drawerOverlay)
+
+            RowLayout {
+                id: headerRow
+                x: -header.inset
+                width: Math.max(1, dashboardWindow.cardDimensions.width - 2 * Tokens.spaceLg)
+                spacing: Tokens.spaceSm
+                SegmentedTabs {
+                    Layout.fillWidth: true
+                    exposedLeft: header.inset
+                    exposedWidth: header.width
+                    tabs: dashboardWindow.tabItems
+                    currentTab: dashboardWindow.currentTab
+                    showLabels: width >= 520
+                    reduceMotion: dashboardWindow.reduceMotion
+                    onRequested: tab => dashboardWindow.currentTab = tab
+                }
+
+                Island.IslandButton {
+                    id: closeDashboardButton
+                    opacity: Math.max(0, 1 - 3 * header.inset / Math.max(1, width))
+                    themeColors: Tokens
+                    text: qsTr("Close Control Center")
+                    glyph: "󰅖"
+                    onClicked: dashboardWindow.dismiss()
+                }
+            }
+        }
+
         Item {
             id: cardContent
             anchors.horizontalCenter: parent.horizontalCenter
             width: dashboardWindow.cardDimensions.width
             height: dashboardWindow.cardDimensions.height
-            visible: dashboardWindow.revealProgress > 0
-            enabled: dashboardWindow.expanded && dashboardWindow.revealProgress > 0.9
+            visible: dashboardWindow.bodyReveal > 0
+            enabled: dashboardWindow.expanded && dashboardWindow.revealProgress > 0.95
+                && morphContainer.width >= width - 2
                 && !(dashboardWindow.sideDrawerOpen && dashboardWindow.drawerOverlay)
 
-            ColumnLayout {
+            Item {
+                id: bodyBounds
                 anchors.fill: parent
-                anchors.topMargin: Tokens.spaceMd + 1
+                anchors.topMargin: Tokens.spaceMd * 2 + 1 + header.height
                 anchors.bottomMargin: Tokens.spaceMd
                 anchors.leftMargin: Tokens.spaceLg
                 anchors.rightMargin: Tokens.spaceLg
-                spacing: Tokens.spaceMd
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 8
-                    opacity: dashboardWindow.headerReveal
-                    transform: Translate { y: -8 * (1 - dashboardWindow.headerReveal) }
-
-                    SegmentedTabs {
-                        Layout.fillWidth: true
-                        tabs: dashboardWindow.tabItems
-                        currentTab: dashboardWindow.currentTab
-                        showLabels: dashboardWindow.cardDimensions.width >= 680
-                        reduceMotion: dashboardWindow.reduceMotion
-                        onRequested: tab => dashboardWindow.currentTab = tab
-                    }
-
-                    Island.IslandButton {
-                        id: closeDashboardButton
-                        themeColors: Tokens
-                        text: qsTr("Close Control Center")
-                        glyph: "󰅖"
-                        onClicked: dashboardWindow.dismiss()
-                    }
-                }
-
-                // Tab View Body with Lazy Loading
+                // Keep the lower strip of the glass clear as it opens.
                 Item {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
+                    id: bodyViewport
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.max(0, Math.min(parent.width, morphContainer.width - 2 * Tokens.spaceLg))
+                    height: Math.max(0, Math.min(parent.height, morphContainer.height - parent.y - Tokens.spaceMd))
+                    clip: width < parent.width || height < parent.height
 
                     Item {
                         id: tabStage
-                        anchors.fill: parent
-                        clip: true
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: bodyBounds.width
+                        height: bodyBounds.height
+                        readonly property real reveal: Math.min(dashboardWindow.bodyReveal,
+                            dashboardWindow.currentTab === "Home" ? homeLoader.presence : 1)
                         opacity: (dashboardWindow.reduceMotion ? 1 : dashboardWindow.tabEntranceProgress)
-                            * dashboardWindow.bodyReveal
+                            * reveal
                         enabled: opacity >= 0.8
                         transform: Translate {
-                            y: -14 * (1 - dashboardWindow.bodyReveal)
+                            y: -14 * (1 - tabStage.reveal)
                                 + (dashboardWindow.reduceMotion ? 0 : 4) * (1 - dashboardWindow.tabEntranceProgress)
                         }
 
@@ -293,12 +317,22 @@ Item {
                                 Loader {
                                     id: homeLoader
                                     asynchronous: true
-                                    onActiveChanged: if (!active) asynchronous = true
+                                    visible: status === Loader.Ready
+                                    // Cold loads may finish partway through the spring.
+                                    property real presence: status === Loader.Ready ? 1 : 0
+                                    Behavior on presence {
+                                        id: homeFade
+                                        enabled: homeFade.targetValue === 1
+                                            && !dashboardWindow.reduceMotion && dashboardWindow.revealProgress < 1
+                                        NumberAnimation { duration: 95; easing.type: Easing.OutQuad }
+                                    }
                                     anchors.fill: parent
                                     active: dashboardWindow.visible && dashboardWindow.currentTab === "Home"
                                         && (dashboardWindow.reduceMotion
                                             || dashboardWindow.openingFrames >= dashboardWindow.homePreparationFrames)
                                     sourceComponent: Home {
+                                        revealProgress: Math.min(dashboardWindow.revealProgress, homeLoader.presence)
+                                        exposedWidth: bodyViewport.width
                                         onRequestSideDrawer: (type) => dashboardWindow.toggleSideDrawer(type)
                                         onRequestTab: (tab) => dashboardWindow.currentTab = tab
                                     }
@@ -350,17 +384,17 @@ Item {
     FocusScope {
         id: sideDrawerContainer
         anchors.top: morphContainer.top
-        x: morphContainer.x + (dashboardWindow.drawerOverlay
+        x: !visible ? 0 : morphContainer.x + (dashboardWindow.drawerOverlay
             ? 24 * (1 - dashboardWindow.drawerProgress)
             : morphContainer.width + 12 * dashboardWindow.drawerProgress)
         width: dashboardWindow.drawerOverlay ? dashboardWindow.cardDimensions.width
             : dashboardWindow.cardDimensions.drawerWidth
-        height: dashboardWindow.renderedSideDrawer === "night-light" && !dashboardWindow.drawerOverlay && desktopControlLoader.item
+        height: !visible ? 0 : dashboardWindow.renderedSideDrawer === "night-light" && !dashboardWindow.drawerOverlay && desktopControlLoader.item
             ? Math.min(morphContainer.height, desktopControlLoader.item.implicitHeight) : morphContainer.height
         clip: true
         visible: dashboardWindow.sideDrawerOpen || drawerSpring.running
         enabled: dashboardWindow.sideDrawerOpen
-        opacity: Math.max(0, Math.min(1, dashboardWindow.drawerProgress)) * dashboardWindow.bodyReveal
+        opacity: visible ? Math.max(0, Math.min(1, dashboardWindow.drawerProgress)) * dashboardWindow.bodyReveal : 0
 
         // Absorb inner clicks
         MouseArea {

@@ -422,7 +422,8 @@ FloatingWindow {
                         opacity: loaded ? 1 : 0
                         Behavior on opacity {
                             enabled: !root.reducedMotion
-                            NumberAnimation { duration: Tokens.surfaceMotion; easing.type: Easing.OutCubic }
+                            onEnabledChanged: if (!enabled && pageFade?.running) pageFade.complete()
+                            NumberAnimation { id: pageFade; duration: Tokens.surfaceMotion; easing.type: Easing.OutCubic }
                         }
                     }
 

@@ -56,6 +56,74 @@ assert.equal(searchApps(browsers, "coc coc")[0].id, "coc");
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_exact_cross_source_match_beats_a_frequently_used_app_prefix(self):
+        launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
+        matching = (launcher / "LauncherSearch.js").read_text()
+        universal = "\n".join(line for line in (launcher / "UniversalSearch.js").read_text().splitlines()
+                              if not line.startswith((".pragma", ".import")))
+        assertions = r'''
+const Match = {normalize};
+const app = {id: "writer", name: "Ghi chú nhanh"};
+const file = result("files", "notes", "Ghi chú", "", {path: "/fixture/notes"});
+const folder = result("folders", "notes-folder", "Ghi chú công việc", "");
+const matches = [
+    ...searchRankedApps(indexApps([app]), "ghi chu", ["writer"], ["writer"], {writer: 100}),
+    {item: file, score: 1},
+    {item: folder, score: 3}
+];
+require("node:assert/strict").deepEqual(merge(matches, "", "ghi chu").map(item => item.id),
+    ["files:notes", "writer", "folders:notes-folder"]);
+'''
+        result = subprocess.run(["node", "-e", "\n".join((matching, universal, assertions))],
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+@unittest.skipUnless(shutil.which("qs"), "compatible Quickshell required")
+class LauncherWorkerRevisionTests(unittest.TestCase):
+    def test_response_from_an_earlier_identical_query_is_discarded(self):
+        launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
+        with tempfile.TemporaryDirectory(prefix="launcher-request-revision-") as directory:
+            root = Path(directory)
+            (root / "launcher").mkdir()
+            shutil.copyfile(launcher / "UniversalJob.qml", root / "launcher/UniversalJob.qml")
+            (root / "launcher/universal_search.py").write_text(
+                "import json, sys, time\n"
+                "for serial, line in enumerate(sys.stdin, 1):\n"
+                "    time.sleep(.035)\n"
+                "    print(json.dumps({'serial': serial}), flush=True)\n")
+            qml = root / "shell.qml"
+            qml.write_text('''
+import QtQuick
+import Quickshell
+import "./launcher"
+ShellRoot {
+    UniversalJob {
+        id: job
+        request: ({query: "same"})
+        warm: true
+        property bool replaced: false
+        onSentChanged: if (sent && !replaced) {
+            replaced = true;
+            Qt.callLater(() => {
+                job.request = {query: "different"};
+                job.request = {query: "same"};
+            });
+        }
+        onResultChanged: if (result.serial) {
+            console.log("Worker revision", result.serial);
+            Qt.exit(result.serial === 2 ? 0 : 3);
+        }
+    }
+    Timer { interval: 3000; running: true; onTriggered: Qt.exit(4) }
+}
+''')
+            result = subprocess.run(["qs", "--no-color", "-p", str(qml)], capture_output=True, text=True,
+                                    env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), timeout=8)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("Worker revision 2", result.stdout + result.stderr)
+
 
 @unittest.skipUnless(shutil.which("qs") and os.environ.get("WAYLAND_DISPLAY"),
                      "requires Quickshell and a live Wayland session")

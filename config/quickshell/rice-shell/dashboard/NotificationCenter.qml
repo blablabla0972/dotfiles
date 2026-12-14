@@ -54,7 +54,7 @@ Item {
                 AlertButton {
                     objectName: "notifications-dnd"
                     text: qsTr("Do Not Disturb")
-                    labelText: root.dndActive ? qsTr("DND on") : qsTr("DND off")
+                    labelText: root.dndActive ? DesktopControls.dndReason : qsTr("DND off")
                     symbol: "󰖔"
                     checkable: true
                     checked: root.dndActive

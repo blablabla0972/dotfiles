@@ -9,7 +9,6 @@ QtObject {
     id: root
 
     property bool active: false
-    property bool verifiedActive: false
     property string deviceName: ""
     readonly property string devicePath: deviceName
     property string tileStatus: "Checking…"
@@ -26,7 +25,6 @@ QtObject {
     property string lifecycleState: "checking"
     property string errorMessage: ""
     property string pendingOperation: ""
-    property var snapshot: ({})
 
     property int _requestSequence: 0
     property int _pendingRequest: -1
@@ -37,7 +35,11 @@ QtObject {
     signal savedPasswordRead(int requestId, string password, string error)
 
     function refresh(): void {
-        sendRequest("status", {});
+        if (backendProcess.running) sendRequest("status", {});
+        else if (!restartTimer.running) {
+            _restartCount = 0;
+            backendProcess.running = true;
+        }
     }
 
     function toggle(): void {
@@ -106,10 +108,8 @@ QtObject {
 
     function applySnapshot(snapshotValue: var): void {
         var oldDeviceName = deviceName;
-        root.snapshot = snapshotValue;
         available = snapshotValue.available === true;
         active = snapshotValue.active === true;
-        verifiedActive = snapshotValue.verifiedActive === true;
         canStart = snapshotValue.canStart === true;
         canConfigure = snapshotValue.canConfigure === true;
         profileConfigured = snapshotValue.profileConfigured === true;
@@ -136,12 +136,14 @@ QtObject {
             errorMessage = "Hotspot service returned an invalid status.";
             return;
         }
+        const isReply = message.requestId !== undefined && message.requestId !== null;
+        if (isReply && message.requestId !== _pendingRequest) return;
         if (message.snapshot) {
+            if (!available && message.ok === true && message.snapshot.available === true) errorMessage = "";
             applySnapshot(message.snapshot);
-            _restartCount = 0;
         }
-        if (message.requestId !== undefined && message.requestId !== null) {
-            if (message.requestId !== _pendingRequest) return;
+        if (isReply) {
+            if (message.ok === true && pendingOperation === "status") _restartCount = 0;
             _pendingRequest = -1;
             operationTimeout.stop();
             busy = false;
@@ -188,12 +190,9 @@ QtObject {
             root._pendingRequest = -1;
             root.pendingOperation = "";
             root.operationTimeout.stop();
-            root.available = false;
-            root.canStart = false;
-            root.canConfigure = false;
             root.confirmationRequired = false;
             root._confirmationToken = "";
-            root.tileStatus = "Service unavailable";
+            root.applySnapshot({tileStatus: "Service unavailable"});
             if (op && op.length > 0) {
                 root.operationFinished(op, false, "Hotspot backend service stopped.");
             }

@@ -12,12 +12,15 @@ Process {
     readonly property bool loading: !!wire && (queued || !!sent)
     readonly property var unavailable: ({error: "Search source unavailable"})
     property var result: ({})
+    property int revision: 0
+    property int sentRevision: -1
     property string sent: ""
     property bool queued: false
     property string workerPhase: "idle"
 
     onWarmChanged: if (warm) send(); else if (!wire) stop()
     onWireChanged: {
+        revision++;
         queued = !!wire && wire.length < 76000;
         result = wire && !queued ? unavailable : ({});
         if (queued) Qt.callLater(send);
@@ -37,6 +40,7 @@ Process {
         }
         if (workerPhase !== "ready" || !queued || sent) return;
         queued = false;
+        sentRevision = revision;
         sent = wire;
         deadline.restart();
         write(sent + "\n");
@@ -45,7 +49,7 @@ Process {
     function receive(line: string): void {
         if (workerPhase !== "ready" || !sent) return;
         deadline.stop();
-        const current = sent === wire;
+        const current = sentRevision === revision;
         sent = "";
         if (current) {
             queued = false;
@@ -57,7 +61,7 @@ Process {
 
     function finish(): void {
         const resume = queued && (workerPhase === "stopping" || (workerPhase === "ready" && !!sent));
-        const failed = wire && (queued || sent === wire);
+        const failed = wire && (queued || (!!sent && sentRevision === revision));
         workerPhase = "idle";
         sent = "";
         deadline.stop();

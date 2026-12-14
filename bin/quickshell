@@ -2,7 +2,8 @@
 set -eu
 
 packaged=/usr/bin/quickshell
-rebuilt="$HOME/.local/opt/quickshell/current/bin/quickshell"
+repo="$(dirname "$(realpath -- "${BASH_SOURCE[0]}")")/.."
+rebuilt="$repo/.runtime/quickshell/current/bin/quickshell"
 
 if [[ -x "$rebuilt" ]] && ! "$packaged" --private-check-compat >/dev/null 2>&1 \
     && "$rebuilt" --private-check-compat >/dev/null 2>&1; then

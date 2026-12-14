@@ -21,7 +21,7 @@ class ShellMotionPreferenceTest(unittest.TestCase):
                         and 'property: "reduceMotion"' in part), "")
         with tempfile.TemporaryDirectory(prefix="rice-motion-preference-") as directory:
             base = Path(directory)
-            for name in ("settings/SettingsPreferences.qml", "settings/preferences.py"):
+            for name in ("settings/SettingsPreferences.qml", "settings/preferences.py", "services/ShellPresentation.qml"):
                 copy_component(base, name)
             offline_material(base)
             config = base / "config/rice-settings"
@@ -30,13 +30,14 @@ class ShellMotionPreferenceTest(unittest.TestCase):
             initial.write_text(json.dumps({"version": 1, "ui": {"reduceMotion": True}}))
             initial.chmod(0o600)
             update = config / "update.json"
-            update.write_text(json.dumps({"version": 1, "ui": {"reduceMotion": False}}))
+            update.write_text(json.dumps({"version": 1, "ui": {"reduceMotion": False, "liveActivities": False, "showExternalActivities": False}}))
             update.chmod(0o600)
             (base / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import Quickshell.Io
 import "./settings"
 import "./theme"
+import "./services"
 
 ShellRoot {
     id: root
@@ -46,6 +47,7 @@ ShellRoot {
         property bool active: false
 @PREFERENCES@
     }
+    ShellPresentation { id: presentation; preferences: settingsHost.preferences }
     QtObject {
         id: host
         property bool active: false
@@ -60,10 +62,14 @@ ShellRoot {
         interval: 15; repeat: true; running: true
         onTriggered: {
             if (!root.updated && settingsHost.preferences.reduceMotion && Tokens.reduceMotion) {
+                if (!presentation.liveActivities || !presentation.showExternalActivities)
+                    Qt.exit(42);
                 root.updated = true;
                 replaceFile.running = true;
             } else if (root.updated && !settingsHost.preferences.reduceMotion && !Tokens.reduceMotion) {
-                console.log("PREFERENCE_PROPAGATION_PASS");
+                if (presentation.liveActivities || presentation.showExternalActivities
+                        || !presentation.showFocusActivity) Qt.exit(43);
+                else console.log("PREFERENCE_PROPAGATION_PASS");
                 Qt.quit();
             }
         }

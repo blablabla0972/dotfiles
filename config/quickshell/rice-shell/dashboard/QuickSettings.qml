@@ -209,9 +209,7 @@ Rectangle {
                 compact: true
                 icon: "󰂛"
                 label: qsTr("Do Not Disturb")
-                sublabel: DesktopControls.dndUntil
-                    ? qsTr("Until %1").arg(Qt.formatTime(new Date(DesktopControls.dndUntil), "hh:mm"))
-                    : DesktopControls.doNotDisturb ? qsTr("On") : qsTr("Off")
+                sublabel: DesktopControls.dndStatus
                 active: DesktopControls.doNotDisturb
                 hasDetails: true
                 onActivated: DesktopControls.setDndEnabled(!DesktopControls.doNotDisturb)
@@ -262,10 +260,12 @@ Rectangle {
                 Layout.preferredHeight: implicitHeight
                 compact: true
                 icon: "󰻃"
-                label: ScreenRecorder.recording ? qsTr("Stop recording") : qsTr("Record screen")
-                sublabel: ScreenRecorder.pending ? qsTr("Please wait") : ScreenRecorder.recording ? qsTr("Recording") : qsTr("Focused monitor")
+                label: ScreenRecorder.statusUnavailable ? qsTr("Check recording status")
+                    : ScreenRecorder.recording ? qsTr("Stop recording") : qsTr("Record screen")
+                sublabel: ScreenRecorder.statusUnavailable ? qsTr("Status unavailable")
+                    : ScreenRecorder.pending ? qsTr("Please wait") : ScreenRecorder.recording ? qsTr("Recording") : qsTr("Focused monitor")
                 active: ScreenRecorder.recording
-                pending: ScreenRecorder.pending
+                pending: ScreenRecorder.pending && !ScreenRecorder.statusUnavailable
                 onActivated: ScreenRecorder.toggle()
             }
         }

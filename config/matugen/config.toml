@@ -15,10 +15,6 @@ output_path = '~/.config/rice/theme/matugen.json'
 input_path = "~/.config/matugen/templates/micro.micro"
 output_path = "~/.config/micro/colorschemes/adaptive.micro"
 
-[templates.kitty]
-input_path = '~/.config/matugen/templates/kitty.conf'
-output_path = '~/.config/kitty/themes/rice.conf'
-
 [templates.alacritty]
 input_path = '~/.config/matugen/templates/alacritty.toml'
 output_path = '~/.config/alacritty/themes/rice.toml'

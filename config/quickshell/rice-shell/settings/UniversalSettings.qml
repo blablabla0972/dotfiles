@@ -9,6 +9,8 @@ import "../launcher/UniversalSearch.js" as Search
 ColumnLayout {
     id: root
     property var store: null
+    property string editingTarget: ""
+    property string linkError: ""
     readonly property bool writable: !!store?.ready && store.writable
     Layout.fillWidth: true
     spacing: Tokens.spaceMd
@@ -129,15 +131,35 @@ ColumnLayout {
         }
         SettingsActionButton {
             id: addLink
-            text: qsTr("Save")
+            text: root.editingTarget ? qsTr("Update") : qsTr("Save")
             enabled: root.writable && !!linkName.text.trim()
-                && (!!Search.url(linkTarget.text) || /^\/[^\x00-\x1f\x7f]+$/.test(linkTarget.text.trim()))
+                && !!Search.quicklinkTarget(linkTarget.text)
             onClicked: {
-                root.store.saveQuicklink(linkName.text, linkTarget.text.trim());
+                if (!root.store.saveQuicklink(linkName.text, linkTarget.text, root.editingTarget)) {
+                    root.linkError = qsTr("The address is already saved or the link is unavailable.");
+                    return;
+                }
+                root.editingTarget = root.linkError = "";
                 linkName.clear();
                 linkTarget.clear();
             }
         }
+        SettingsActionButton {
+            visible: !!root.editingTarget
+            text: qsTr("Cancel")
+            onClicked: {
+                root.editingTarget = root.linkError = "";
+                linkName.clear();
+                linkTarget.clear();
+            }
+        }
+    }
+    Label {
+        Layout.fillWidth: true
+        visible: !!text
+        text: root.linkError
+        color: Tokens.text_secondary
+        wrapMode: Text.Wrap
     }
     Repeater {
         model: root.store?.quicklinks || []
@@ -156,6 +178,8 @@ ColumnLayout {
                 text: qsTr("Edit")
                 enabled: root.writable
                 onClicked: {
+                    root.editingTarget = link.modelData.target;
+                    root.linkError = "";
                     linkName.text = link.modelData.name;
                     linkTarget.text = link.modelData.target;
                     linkName.forceActiveFocus();

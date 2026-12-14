@@ -17,7 +17,7 @@ Item {
     Behavior on reveal {
         id: transition
         enabled: !root.reduceMotion
-        onEnabledChanged: if (!enabled && animation.running)
+        onEnabledChanged: if (!enabled && animation?.running)
             root.reveal = Qt.binding(() => root.opened ? 1 : 0)
         SmoothedAnimation {
             velocity: transition.targetValue === 1 ? 7 : 11
@@ -68,7 +68,7 @@ Item {
         WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
         color: "transparent"
         readonly property var bar: root.anchorItem?.QsWindow.window ?? null
-        margins.top: bar?.height ?? 0
+        margins.top: (bar?.height ?? 0) + (bar?.barInset ?? 0)
         readonly property real anchorCenter: {
             const item = root.anchorItem;
             if (!item || !bar) return 0;

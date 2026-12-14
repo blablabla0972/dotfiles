@@ -21,7 +21,7 @@ class LauncherClipboardTests(unittest.TestCase):
             shell = root / "shell"
             (shell / "launcher").mkdir(parents=True)
             (root / "clipboard-history").symlink_to(SHELL.parent / "clipboard-history", target_is_directory=True)
-            for name in ("UniversalSearch.js", "LauncherSearch.js"):
+            for name in ("UniversalSearch.js", "LauncherSearch.js", "UniversalJob.qml"):
                 (shell / "launcher" / name).symlink_to(SHELL / "launcher" / name)
             actions = (SHELL / "launcher/UniversalActions.qml").read_text()
             (shell / "launcher/UniversalActions.qml").write_text(

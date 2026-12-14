@@ -8,19 +8,10 @@ local function quote(s)
 end
 
 local config = xdg("XDG_CONFIG_HOME", "/.config")
-local state = xdg("XDG_STATE_HOME", "/.local/state") .. "/rice-session-restore"
+local helper = "/usr/bin/python3 " .. quote(config .. "/hypr/scripts/session-restore.py")
 local preferences = config .. "/rice-settings/preferences.json"
 local signature = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
-local saved = false
-
-local function output(command)
-    local pipe = io.popen(command)
-    if not pipe then return "" end
-    local text = pipe:read("*a")
-    -- Hyprland reaps children itself, so pclose does not reliably report exit status.
-    pipe:close()
-    return text or ""
-end
+local closing, stopping
 
 local function opted_in()
     local file = io.open(preferences, "rb")
@@ -45,20 +36,19 @@ local function title_hash(title)
     return hash
 end
 
-local function capture()
-    if saved or not signature or not signature:match("^[%w_%-]+$") or not opted_in() then return end
-    local dir = quote(state)
-    if output([[jq -e '.version == 1 and .ui.automaticSessionRestore == true' ]]
-        .. quote(preferences) .. " >/dev/null && mkdir -p -m 700 -- " .. dir .. " && test -O " .. dir
-        .. " && test ! -L " .. dir .. " && chmod 700 -- " .. dir .. " && printf ok") ~= "ok" then return end
-
-    local rows = { "rice-session-v1\t" .. signature }
+-- One coherent view, including the PID for transient CWD resolution.
+local function dump()
+    local rows = { "rice-capture-v2\t" .. signature }
     for _, monitor in ipairs(hl.get_monitors()) do
         local workspace = monitor.active_workspace
-        if workspace and not monitor.is_mirror then
+        if workspace and monitor.enabled and not monitor.is_mirror then
+            local width, height = monitor.width, monitor.height
+            if monitor.transform % 2 == 1 then width, height = height, width end
             local special = monitor.active_special_workspace
             rows[#rows + 1] = table.concat({ "M", field(monitor.name), workspace_selector(workspace),
-                monitor.focused and 1 or 0, special and workspace_selector(special) or "" }, "\t")
+                monitor.focused and 1 or 0, special and workspace_selector(special) or "",
+                math.floor(width / monitor.scale + 0.5), math.floor(height / monitor.scale + 0.5),
+                title_hash(monitor.description or "") }, "\t")
         end
     end
 
@@ -70,41 +60,57 @@ local function capture()
                 "W", field(app), title_hash(w.initial_title), workspace_selector(w.workspace),
                 field(w.monitor.name), w.at.x - w.monitor.x, w.at.y - w.monitor.y,
                 w.size.x, w.size.y, w.floating and 1 or 0, w.pinned and 1 or 0,
-                w.fullscreen, w.fullscreen_client,
+                w.fullscreen, w.fullscreen_client, w.active and 1 or 0, w.pid,
             }, "\t")
         end
     end
 
-    local temp = state .. "/." .. signature
-    local file = io.open(temp, "wb")
-    if not file then return end
-    local written = file:write(table.concat(rows, "\n"), "\n")
-    local closed = file:close()
-    saved = written and closed and os.rename(temp, state .. "/latest.tsv") or false
-    if not saved then os.remove(temp) end
+    rows[#rows + 1] = "end\t" .. (#rows - 1)
+    return table.concat(rows, "\n")
+end
+
+local function capture()
+    if stopping or not signature or not opted_in() then return end
+    stopping = true
+    -- No IPC back to Hyprland while its shutdown callback is running.
+    local pipe = io.popen("timeout 0.8s " .. helper .. " --capture", "w")
+    if pipe then
+        pipe:write(closing or dump(), "\n")
+        pipe:close()
+    end
 end
 
 hl.on("hyprland.start", function()
-    if opted_in() then
-        hl.exec_cmd("python3 " .. quote(config .. "/hypr/scripts/session-restore.py"))
+    if opted_in() then hl.exec_cmd(helper) end
+end)
+
+-- Save after quiet periods, at most 20s into a continuous burst.
+local pending, burst
+local function schedule()
+    if stopping or not signature then return end
+    if pending then
+        if os.time() - burst < 15 then pending:set_timeout(5000) end
+        return
     end
+    burst = os.time()
+    pending = hl.timer(function()
+        pending, closing = nil, nil
+        if not stopping and opted_in() then hl.exec_cmd(helper .. " --checkpoint") end
+    end, { timeout = 5000, type = "oneshot" })
+end
+for _, event in ipairs({ "window.open", "window.move_to_workspace", "window.fullscreen", "window.pin",
+        "window.update_state", "monitor.layout_changed", "workspace.move_to_monitor",
+        "workspace.active", "workspace.special_active" }) do
+    hl.on(event, schedule)
+end
+hl.on("window.title", function(w)
+    local app = w.initial_class:lower()
+    if app == "alacritty" or app == "foot" then schedule() end
 end)
-
--- logind can stop apps before UWSM queues its logout. Capture on the first
--- unmap, while Hyprland still has that window and its layout.
 hl.on("window.close", function()
-    if saved or not opted_in() then return end
-    local pending = output([[timeout 0.15s sh -c '
-        busctl --system get-property org.freedesktop.login1 /org/freedesktop/login1 \
-            org.freedesktop.login1.Manager PreparingForShutdown
-        systemctl --user list-jobs --no-legend --plain \
-            graphical-session.target wayland-session-shutdown.target
-    ' 2>/dev/null]])
-    if pending:find("b true\n", 1, true)
-        or pending:find("graphical%-session%.target%s+stop")
-        or pending:find("wayland%-session%-shutdown%.target%s+start") then capture() end
+    -- logind may unmap clients before UWSM invokes ExecStop. No synchronous bus calls here.
+    if not stopping and not closing and signature and opted_in() then closing = dump() end
+    schedule()
 end)
-
 hl.on("hyprland.shutdown", capture)
-
-return { capture = capture }
+return { capture = capture, dump = dump }

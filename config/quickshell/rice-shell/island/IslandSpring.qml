@@ -11,6 +11,8 @@ QtObject {
     property bool reduceMotion: false
     property real openingFrequency: 27
     property real epsilon: 0.15
+    property var renderWindow: null
+    property real presentationLeadMs: 0
     readonly property bool running: driver.running
     property vector3d position
     property vector3d velocity
@@ -18,7 +20,9 @@ QtObject {
     property real travelWeight: 0
     readonly property real frequency: Math.max(1,
         contracting ? 31 - 8 * travelWeight : openingFrequency - 3 * travelWeight)
-    readonly property real dampingRatio: mediaBounce ? (contracting ? 0.71 : 0.64)
+    property real widthFrequency: frequency
+    property real dampingRatio: defaultDamping
+    readonly property real defaultDamping: mediaBounce ? (contracting ? 0.71 : 0.64)
         : (contracting ? 0.96 : 0.77 + 0.11 * travelWeight)
 
     Component.onCompleted: {
@@ -37,23 +41,57 @@ QtObject {
         driver.start();
     }
 
-    readonly property FrameAnimation driver: FrameAnimation {
-        onTriggered: spring.advance(frameTime)
+    // A resize can cause several window syncs between Qt animation ticks.
+    // Drive only the visible capsule from those syncs, including on reversals.
+    readonly property var frameWindow: running && renderWindow?.visible ? renderWindow : null
+    property double lastStepMs: 0
+    onFrameWindowChanged: if (frameWindow) {
+        // The first sync can occur in the input event itself. Sample the spring
+        // for presentation instead of queuing a duplicate of the resting frame.
+        lastStepMs = Date.now() - presentationLeadMs;
+        frameWindow.update();
     }
 
-    function advance(seconds: real): void {
-        if (seconds <= 0) return;
-        // One exact spring step keeps width, height and radius in sync.
-        const rate = frequency;
+    readonly property FrameAnimation driver: FrameAnimation {
+        onTriggered: {
+            if (spring.frameWindow) spring.frameWindow.update();
+            else spring.advance(frameTime);
+        }
+    }
+
+    readonly property Connections frameSync: Connections {
+        target: spring.frameWindow
+        function onAfterAnimating(): void {
+            const now = Date.now();
+            const elapsed = now - spring.lastStepMs;
+            spring.lastStepMs = now;
+            if (elapsed > 0) spring.advance(elapsed / 1000);
+        }
+    }
+
+    // Coefficients for an exact displacement and velocity step at this frame time.
+    function coefficients(rate: real, seconds: real): vector3d {
         const damping = dampingRatio;
         const decay = rate * damping;
         const oscillation = rate * Math.sqrt(1 - damping * damping);
         const attenuation = Math.exp(-decay * seconds);
         const cosine = attenuation * Math.cos(oscillation * seconds);
         const sine = attenuation * Math.sin(oscillation * seconds) / oscillation;
+        return Qt.vector3d(cosine + decay * sine, sine, cosine - decay * sine);
+    }
+
+    function advance(seconds: real): void {
+        if (seconds <= 0) return;
+        const rate = frequency;
+        const step = coefficients(rate, seconds);
         const offset = position.minus(target);
-        const nextOffset = offset.times(cosine + decay * sine).plus(velocity.times(sine));
-        const nextVelocity = velocity.times(cosine - decay * sine).minus(offset.times(rate * rate * sine));
+        const nextOffset = offset.times(step.x).plus(velocity.times(step.y));
+        const nextVelocity = velocity.times(step.z).minus(offset.times(rate * rate * step.y));
+        if (widthFrequency !== rate) {
+            const horizontal = coefficients(widthFrequency, seconds);
+            nextOffset.x = offset.x * horizontal.x + velocity.x * horizontal.y;
+            nextVelocity.x = velocity.x * horizontal.z - offset.x * widthFrequency * widthFrequency * horizontal.y;
+        }
         if (nextOffset.length() <= epsilon && nextVelocity.length() <= rate * epsilon) {
             settle();
         } else {

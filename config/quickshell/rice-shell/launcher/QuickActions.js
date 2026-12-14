@@ -129,6 +129,12 @@ const actions = [
 ];
 
 const actionById = new Map(actions.map(item => [item.action, item]));
+const pinLimit = 4;
+
+function pinnable(id) {
+    return actionById.has(id);
+}
+
 const levels = [
     [["vol", "volume"], "volume", 0, 150, "󰕾"],
     [["brightness", "backlight"], "brightness", 5, 100, "󰃠"],
@@ -155,7 +161,22 @@ function actionMatches(key, terms) {
     return buckets[0].concat(buckets[1], buckets[2], buckets[3]);
 }
 
+function focusActions(query) {
+    const match = /^(?:focus|timer)(?: (.*))?$/.exec(Match.normalize(query));
+    if (!match) return null;
+    const presets = [15, 25, 45, 60];
+    const minutes = Number(match[1]);
+    if (match[1] !== undefined && (!/^\d{1,3}$/.test(match[1]) || (minutes < 1 || minutes > 180)))
+        return [{ kind: "message", name: "Invalid focus duration", comment: "Enter 1–180 minutes", disabled: true }];
+    return (match[1] === undefined ? presets : [minutes]).map(duration => ({
+        kind: "quick-action", action: "focus-start", argument: duration,
+        name: "Focus for " + duration + " minutes", glyph: "󰔛", comment: "Start focus timer"
+    }));
+}
+
 function findActions(query, statuses, availability) {
+    const focus = focusActions(query);
+    if (focus) return focus;
     const key = Match.normalize(query)
         .replace(/^am luong\b/, "volume").replace(/^do sang\b/, "brightness")
         .replace(/^(?:dnd|do not disturb) (on|off)$/, "dnd-$1")
@@ -185,7 +206,8 @@ function findActions(query, statuses, availability) {
                 category: key ? "" : item.category,
                 confirm: !!item.confirm || item.action === "reload" || item.action.startsWith("clear-"),
                 disabled: availability?.[item.action] === false,
-                comment: [status, item.comment || item.category].filter(Boolean).join(" · ")};
+                comment: [status, item.action.startsWith("dnd") ? statuses?.dndReason : "",
+                    item.comment || item.category].filter(Boolean).join(" · ")};
     });
     if (level && terms.length === 1) {
         const [, label, , , glyph] = level;

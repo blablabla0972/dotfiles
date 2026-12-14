@@ -10,6 +10,7 @@ import Quickshell.Bluetooth
 import Quickshell.Services.UPower
 import "../theme"
 import "../services"
+import "../island/IslandState.js" as IslandState
 
 PanelWindow {
     id: barRoot
@@ -19,6 +20,13 @@ PanelWindow {
     property bool reduceMotion: false
     property string connectivityMenuPage: ""
     readonly property bool connectivityMenuOpen: connectivityMenuPage !== ""
+    readonly property int outputWidth: targetScreen?.width ?? 1920
+    readonly property int sideMargin: Tokens.spaceMd
+    readonly property int barInset: IslandState.barTopInset(outputWidth)
+    readonly property int remainingWidth: Math.max(0, outputWidth - 2 * sideMargin
+        - 2 * Tokens.spaceSm - (barInset ? 0 : IslandState.targetDimensions(IslandState.State.ACTIVITY).width))
+    readonly property int leftBudget: Math.floor(remainingWidth * (barInset ? 0.30 : 0.5))
+    readonly property int rightBudget: remainingWidth - leftBudget
     readonly property var battery: UPower.displayDevice
     readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
     readonly property bool wifiConnected: wifiEnabled && Networking.devices.values.some(
@@ -42,6 +50,7 @@ PanelWindow {
     color: "transparent"
     exclusiveZone: 40
     anchors { top: true; left: true; right: true }
+    margins.top: barInset
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "rice-bar"
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
@@ -50,17 +59,55 @@ PanelWindow {
         if (Networking.canCheckConnectivity) Networking.checkConnectivity();
     }
 
+    component Overflow: Flickable {
+        id: rail
+        required property Item row
+        required property color ink
+        property bool scrollLocked: false
+        readonly property bool overflowing: contentWidth > width
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        implicitWidth: row.implicitWidth
+        implicitHeight: 28
+        clip: overflowing
+        interactive: overflowing && !scrollLocked
+        contentWidth: row.implicitWidth
+        contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
+        boundsBehavior: Flickable.StopAtBounds
+        onOverflowingChanged: if (!overflowing) contentX = 0
+
+        function reveal(item: Item): void {
+            if (!overflowing || !item) return;
+            const x = item.mapToItem(contentItem, 0, 0).x;
+            contentX = Math.max(0, Math.min(contentWidth - width,
+                Math.max(x + item.width - width, Math.min(x, contentX))));
+        }
+
+        Rectangle {
+            parent: rail
+            y: rail.height - height
+            x: rail.visibleArea.xPosition * rail.width
+            width: rail.visibleArea.widthRatio * rail.width
+            height: 2
+            radius: 1
+            visible: rail.overflowing
+            color: Qt.alpha(rail.ink, 0.45)
+        }
+    }
+
     BarSurface {
         id: workspacesSurface
         height: 32
         anchors.left: parent.left
-        anchors.leftMargin: Tokens.spaceMd
+        anchors.leftMargin: barRoot.sideMargin
         anchors.verticalCenter: parent.verticalCenter
-        width: leftLayout.implicitWidth + 2 * Tokens.spaceXs
+        width: Math.min(leftLayout.implicitWidth + 2 * Tokens.spaceXs, barRoot.leftBudget)
 
         RowLayout {
             id: leftLayout
             anchors.centerIn: parent
+            width: Math.max(0, parent.width - 2 * Tokens.spaceXs)
             spacing: Tokens.spaceXs
 
             BarButton {
@@ -80,13 +127,20 @@ PanelWindow {
                 color: Qt.alpha(workspacesSurface.foreground, 0.25)
             }
 
-            Workspaces {
-                reduceMotion: barRoot.reduceMotion
-                id: workspaces
+            Overflow {
+                id: workspaceOverflow
+                row: workspaces
                 ink: workspacesSurface.foreground
-                inverseInk: workspacesSurface.inverseForeground
-                targetMonitor: Hyprland.monitorFor(barRoot.targetScreen)
-                workspaceList: Hyprland.workspaces.values
+
+                Workspaces {
+                    id: workspaces
+                    viewport: workspaceOverflow
+                    reduceMotion: barRoot.reduceMotion
+                    ink: workspacesSurface.foreground
+                    inverseInk: workspacesSurface.inverseForeground
+                    targetMonitor: Hyprland.monitorFor(barRoot.targetScreen)
+                    workspaceList: Hyprland.workspaces.values
+                }
             }
         }
     }
@@ -95,13 +149,14 @@ PanelWindow {
         id: statusSurface
         height: 32
         anchors.right: parent.right
-        anchors.rightMargin: Tokens.spaceMd
+        anchors.rightMargin: barRoot.sideMargin
         anchors.verticalCenter: parent.verticalCenter
-        width: rightLayout.implicitWidth + 2 * Tokens.spaceXs
+        width: Math.min(rightLayout.implicitWidth + 2 * Tokens.spaceXs, barRoot.rightBudget)
 
         RowLayout {
             id: rightLayout
             anchors.centerIn: parent
+            width: Math.max(0, parent.width - 2 * Tokens.spaceXs)
             spacing: Tokens.spaceXs
 
             BarButton {
@@ -113,66 +168,104 @@ PanelWindow {
                 onClicked: barRoot.requestDashboard("Home")
             }
 
-            StatusTray {
-                reduceMotion: barRoot.reduceMotion
-                id: statusTray
-                objectName: "bar-system-tray"
-                visible: barRoot.presentation.showTray
-                hideNetworkApplet: barRoot.presentation.showConnectivity
-                Layout.alignment: Qt.AlignVCenter
-                parentWindow: barRoot
+            CaptureIndicators {
+                Layout.minimumWidth: implicitWidth
+                foreground: statusSurface.foreground
             }
 
-            BarButton {
-                reduceMotion: barRoot.reduceMotion
-                id: internetPill
-                objectName: "bar-connectivity"
-                visible: barRoot.presentation.showConnectivity
-                text: "󰖩"
-                glyph: true
-                label: qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
-                tint: barRoot.wifiConnected ? statusSurface.foreground
-                    : statusSurface.mutedForeground
-                selected: barRoot.connectivityMenuPage === "wifi"
-                suppressTooltip: barRoot.connectivityMenuOpen
-                onClicked: barRoot.requestConnectivityMenu("wifi", internetPill)
-            }
+            Overflow {
+                id: statusOverflow
+                row: statusTools
+                ink: statusSurface.foreground
+                scrollLocked: barRoot.connectivityMenuOpen
+                visible: barRoot.presentation.showTray || barRoot.presentation.showConnectivity
+                    || (barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery)
 
-            BarButton {
-                reduceMotion: barRoot.reduceMotion
-                id: bluetoothPill
-                objectName: "bar-bluetooth"
-                visible: barRoot.presentation.showConnectivity
-                text: !barRoot.bluetoothEnabled ? "󰂲" : barRoot.bluetoothConnected ? "󰂱" : "󰂯"
-                glyph: true
-                label: qsTr("Bluetooth · %1").arg(barRoot.bluetoothStatusText)
-                tint: barRoot.bluetoothConnected ? statusSurface.foreground : statusSurface.mutedForeground
-                selected: barRoot.connectivityMenuPage === "bluetooth"
-                suppressTooltip: barRoot.connectivityMenuOpen
-                onClicked: barRoot.requestConnectivityMenu("bluetooth", bluetoothPill)
-            }
-
-            RowLayout {
-                id: batteryStatus
-                objectName: "bar-battery"
-                visible: barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery
-                spacing: Tokens.spaceXs
-                Accessible.role: Accessible.StaticText
-                Accessible.name: qsTr("Battery %1%").arg(Math.round(barRoot.battery.percentage * 100))
-
-                Text {
-                    text: barRoot.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰁹"
-                    font.family: Tokens.iconFamily
-                    font.pixelSize: 15
-                    color: statusSurface.mutedForeground
+                WheelHandler {
+                    enabled: statusOverflow.interactive
+                    target: null
+                    onWheel: event => {
+                        statusOverflow.contentX = Math.max(0, Math.min(statusOverflow.contentWidth - statusOverflow.width,
+                            statusOverflow.contentX - (event.pixelDelta.y || event.angleDelta.y / 3)));
+                    }
                 }
 
-                Text {
-                    text: qsTr("%1%").arg(Math.round(barRoot.battery.percentage * 100))
-                    font.family: Tokens.fontFamily
-                    font.pixelSize: Tokens.textSmall
-                    font.features: ({ tnum: 1 })
-                    color: statusSurface.foreground
+                RowLayout {
+                    id: statusTools
+                    width: implicitWidth
+                    height: statusOverflow.height
+                    spacing: Tokens.spaceXs
+
+                    StatusTray {
+                        reduceMotion: barRoot.reduceMotion
+                        id: statusTray
+                        objectName: "bar-system-tray"
+                        visible: barRoot.presentation.showTray
+                        hideNetworkApplet: barRoot.presentation.showConnectivity
+                        Layout.alignment: Qt.AlignVCenter
+                        parentWindow: barRoot
+                    }
+
+                    BarButton {
+                        reduceMotion: barRoot.reduceMotion
+                        id: internetPill
+                        onActiveFocusChanged: if (activeFocus) statusOverflow.reveal(internetPill)
+                        objectName: "bar-connectivity"
+                        visible: barRoot.presentation.showConnectivity
+                        text: "󰖩"
+                        glyph: true
+                        label: qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
+                        tint: barRoot.wifiConnected ? statusSurface.foreground
+                            : statusSurface.mutedForeground
+                        selected: barRoot.connectivityMenuPage === "wifi"
+                        suppressTooltip: barRoot.connectivityMenuOpen
+                        onClicked: {
+                            statusOverflow.reveal(internetPill);
+                            barRoot.requestConnectivityMenu("wifi", internetPill);
+                        }
+                    }
+
+                    BarButton {
+                        reduceMotion: barRoot.reduceMotion
+                        id: bluetoothPill
+                        onActiveFocusChanged: if (activeFocus) statusOverflow.reveal(bluetoothPill)
+                        objectName: "bar-bluetooth"
+                        visible: barRoot.presentation.showConnectivity
+                        text: !barRoot.bluetoothEnabled ? "󰂲" : barRoot.bluetoothConnected ? "󰂱" : "󰂯"
+                        glyph: true
+                        label: qsTr("Bluetooth · %1").arg(barRoot.bluetoothStatusText)
+                        tint: barRoot.bluetoothConnected ? statusSurface.foreground : statusSurface.mutedForeground
+                        selected: barRoot.connectivityMenuPage === "bluetooth"
+                        suppressTooltip: barRoot.connectivityMenuOpen
+                        onClicked: {
+                            statusOverflow.reveal(bluetoothPill);
+                            barRoot.requestConnectivityMenu("bluetooth", bluetoothPill);
+                        }
+                    }
+
+                    RowLayout {
+                        id: batteryStatus
+                        objectName: "bar-battery"
+                        visible: barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery
+                        spacing: Tokens.spaceXs
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: qsTr("Battery %1%").arg(Math.round(barRoot.battery.percentage * 100))
+
+                        Text {
+                            text: barRoot.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰁹"
+                            font.family: Tokens.iconFamily
+                            font.pixelSize: 15
+                            color: statusSurface.mutedForeground
+                        }
+
+                        Text {
+                            text: qsTr("%1%").arg(Math.round(barRoot.battery.percentage * 100))
+                            font.family: Tokens.fontFamily
+                            font.pixelSize: Tokens.textSmall
+                            font.features: ({ tnum: 1 })
+                            color: statusSurface.foreground
+                        }
+                    }
                 }
             }
 
@@ -187,6 +280,7 @@ PanelWindow {
             BarButton {
                 reduceMotion: barRoot.reduceMotion
                 id: clockPill
+                Layout.minimumWidth: implicitWidth
                 tint: statusSurface.foreground
                 textObjectName: "bar-clock-text"
                 text: Qt.formatDateTime(minuteClock.date, barRoot.presentation.showClockSeconds ? "hh:mm:ss" : "hh:mm")

@@ -27,6 +27,13 @@ def extract_qml_block(source, marker):
 
 @unittest.skipUnless(shutil.which("qml6"), "qml6 required")
 class IslandMonitorDispatchTest(unittest.TestCase):
+    def test_activity_registry_uses_global_outputs(self):
+        source = SHELL.read_text()
+        registry = extract_qml_block(source, "    LiveActivities {")
+        self.assertIn("Quickshell.screens.map(screen => screen.name)", registry)
+        self.assertEqual(source.count("    LiveActivities {"), 1)
+        self.assertIn("activities: liveActivityRegistry.activities", source)
+
     def test_feedback_only_appears_on_focused_monitor(self):
         source = SHELL.read_text()
         instance_fn = extract_qml_block(source, "    function instanceOnScreen(")

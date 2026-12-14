@@ -25,7 +25,7 @@ class AdaptiveTransactionTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.config, self.state, self.runtime = [self.root / p for p in ('config', 'state', 'runtime')]
         self.runtime.mkdir()
-        for app in ('hypr', 'rice/theme', 'micro/colorschemes', 'kitty/themes'):
+        for app in ('hypr', 'rice/theme', 'micro/colorschemes', 'alacritty/themes'):
             (self.config / app).mkdir(parents=True)
         self.old = self.root / 'old.png'
         self.old.write_bytes(b'old wallpaper')
@@ -36,7 +36,7 @@ class AdaptiveTransactionTest(unittest.TestCase):
         self.raw = self.config / 'rice/theme/matugen.json'
         self.palette = json.loads((ROOT / 'config/rice/theme/matugen.json').read_text())
         self.raw.write_text(json.dumps(self.palette))
-        self.native = self.config / 'kitty/themes/rice.conf'
+        self.native = self.config / 'alacritty/themes/rice.toml'
         self.native.write_text('old native')
         self.tokens = self.state / 'desktop-wallpaper/adaptive-theme.json'
         self.tokens.parent.mkdir(parents=True)
@@ -57,7 +57,7 @@ class AdaptiveTransactionTest(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         p = patch.object(theme.time, 'sleep')
-        p.start()
+        self.sleep = p.start()
         self.addCleanup(p.stop)
 
     def render(self, wallpaper, config, mode, backend=None):
@@ -114,6 +114,40 @@ class AdaptiveTransactionTest(unittest.TestCase):
         self.assertEqual(self.tokens.read_text(), 'old adaptive')
         self.assertFalse(self.calls)
 
+    def write_preferences(self, contents):
+        store = self.config / 'rice-settings'
+        store.mkdir(mode=0o700)
+        prefs = store / 'preferences.json'
+        prefs.write_text(contents)
+        prefs.chmod(0o600)
+        return prefs
+
+    def test_wallpaper_reduced_motion_skips_grow_and_its_deadline(self):
+        self.write_preferences('{"version":1,"ui":{"reduceMotion":true}}')
+
+        code, record = self.invoke()
+        self.assertEqual((code, record['status']), (0, 'applied'))
+        self.assertIn(['swww', 'img', str(self.wallpaper), '--transition-type', 'none'], self.calls)
+        self.assertNotIn(['hyprctl', 'monitors', '-j'], self.calls)
+        self.sleep.assert_not_called()
+
+    def test_invalid_motion_preference_keeps_normal_transition(self):
+        self.write_preferences('{"version":1,"ui":{"reduceMotion":true,"compactRows":12}}')
+
+        code, record = self.invoke()
+        self.assertEqual((code, record['status']), (0, 'applied'))
+        self.assertIn(['swww', 'img', str(self.wallpaper), '--transition-type', 'grow',
+                       '--transition-pos', 'center', '--transition-fps', '60',
+                       '--transition-duration', '1.8', '--transition-bezier', '.54,0,.34,.99'], self.calls)
+        self.sleep.assert_called_once()
+
+    def test_overlong_json_integer_in_preferences_does_not_abort_apply(self):
+        self.write_preferences('{"version":1,"ui":{"reduceMotion":true},"extra":' + '9' * 5000 + '}')
+
+        code, record = self.invoke()
+        self.assertEqual((code, record['status']), (0, 'applied'))
+        self.assertIn(['hyprctl', 'monitors', '-j'], self.calls)
+
     def test_failed_steps_restore_old_palette_tokens_and_wallpaper_link(self):
         for failure in ('matugen',):
             with self.subTest(failure=failure):
@@ -140,12 +174,15 @@ class AdaptiveTransactionTest(unittest.TestCase):
 
 
 
-    def test_token_publication_error_rolls_back_all_managed_outputs(self):
+    def test_reduced_motion_token_publication_failure_restores_wallpaper_and_outputs(self):
+        preferences = '{"version":1,"ui":{"reduceMotion":true}}'
+        prefs = self.write_preferences(preferences)
         original = theme.atomic_write
         failed = False
         def write(path, data):
             nonlocal failed
             if path == self.tokens and not failed:
+                self.assertEqual(self.link.resolve(), self.wallpaper)
                 failed = True
                 raise PermissionError('injected adaptive output permission error')
             return original(path, data)
@@ -153,9 +190,20 @@ class AdaptiveTransactionTest(unittest.TestCase):
         with patch.object(theme, 'atomic_write', side_effect=write):
             code, record = self.invoke()
         self.assertTrue(failed)
-        self.assertEqual((code, record['status']), (1, 'rolled_back'))
+        self.assertEqual((code, record['status'], record['error_code']), (1, 'rolled_back', 'apply_failed'))
+        self.assertEqual(record['palette_revision'], hashlib.sha256(before).hexdigest())
+        self.assertEqual([call for call in self.calls if call[0] == 'swww'], [
+            ['swww', 'img', str(self.wallpaper), '--transition-type', 'none'],
+            ['swww', 'img', str(self.old), '--transition-type', 'none'],
+        ])
+        self.assertNotIn(['hyprctl', 'monitors', '-j'], self.calls)
+        self.sleep.assert_not_called()
         self.assertEqual(self.raw.read_bytes(), before)
         self.assertEqual(self.tokens.read_text(), 'old adaptive')
+        self.assertEqual(self.native.read_text(), 'old native')
+        self.assertFalse((self.config / 'hypr/colors.conf').exists())
+        self.assertFalse((self.config / 'micro/colorschemes/adaptive.micro').exists())
+        self.assertEqual(prefs.read_text(), preferences)
         self.assertEqual(self.link.resolve(), self.old)
 
 

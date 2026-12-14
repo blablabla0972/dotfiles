@@ -70,9 +70,16 @@ def allowed(path, exclusions, strict=True):
     except (RuntimeError, OSError, ValueError):
         return None
 
-def read_regular(path, maximum, flags=0):
+def file_identity(info):
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def read_regular(path, maximum, flags=0, identity=None):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | flags), "rb") as stream:
-        return stream.read(maximum) if stat.S_ISREG(os.fstat(stream.fileno()).st_mode) else None
+        info = os.fstat(stream.fileno())
+        if stat.S_ISREG(info.st_mode) and (identity is None or identity == file_identity(info)):
+            return stream.read(maximum)
+        return None
 
 
 def file_row(path, kind, exclusions):
@@ -80,15 +87,16 @@ def file_row(path, kind, exclusions):
     if not real:
         return None
     try:
-        mode = real.stat().st_mode
+        info = real.stat()
     except OSError:
         return None
-    folder = stat.S_ISDIR(mode)
-    if not folder and not stat.S_ISREG(mode):
+    folder = stat.S_ISDIR(info.st_mode)
+    if not folder and not stat.S_ISREG(info.st_mode):
         return None
     if (kind == "folders" and not folder) or (kind in {"recent", "files"} and folder):
         return None
     return {"kind": "folders" if folder else kind if kind == "recent" else "files", "path": str(real),
+            "originPath": str(path) if path != real else None, "identity": file_identity(info),
             "name": path.name or "/", "comment": str(path.parent), "directory": folder,
             "editor": TEXT_EDITOR if not folder and path.suffix.lower() in TEXT_SUFFIXES else None}
 
@@ -227,6 +235,117 @@ def listed_rows(kind, term):
             yield {"kind": kind, "key": key, "name": name, "comment": detail}
 
 
+def file_target(request, exclusions):
+    origin = request.get("originPath")
+    path = allowed(Path(origin or request["path"]), exclusions)
+    if path is None or (origin and path != Path(request["path"])):
+        raise FileNotFoundError
+    info = path.stat()
+    identity = request.get("identity")
+    if (identity and identity != file_identity(info)) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+        raise FileNotFoundError
+    return path, info
+
+
+def clipboard_text(path, info):
+    if (path.suffix.lower() not in TEXT_SUFFIXES or info.st_size > TEXT_LIMIT
+            or not stat.S_ISREG(info.st_mode)):
+        return None
+    with suppress(OSError, UnicodeError):
+        raw = read_regular(path, TEXT_LIMIT + 1, os.O_NOFOLLOW, file_identity(info))
+        if raw and len(raw) <= TEXT_LIMIT and not re.search(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", raw):
+            if not SECRET_TEXT.search(raw.decode("utf-8")):
+                return raw
+    return None
+
+
+def terminal_command(path):
+    terminal = shutil.which(os.environ.get("TERMINAL", "").strip() or "alacritty")
+    if not terminal:
+        return []
+    options = {
+        "kitty": ["--directory", str(path)],
+        "foot": ["--working-directory", str(path)],
+        "alacritty": ["--working-directory", str(path)],
+        "ghostty": [f"--working-directory={path}"],
+        "wezterm": ["start", "--cwd", str(path)],
+    }.get(Path(terminal).name)
+    return [terminal, *options] if options else []
+
+
+def associated_apps(path):
+    with suppress(ImportError, ValueError):
+        from gi.repository import Gio
+
+        mime, _ = Gio.content_type_guess(path.name, None)
+        return {app.get_id(): app for app in Gio.AppInfo.get_recommended_for_type(mime)[:16]
+                if app.get_id() and app.should_show()}
+    return {}
+
+
+def file_action(request, exclusions):
+    operation = request["fileAction"]
+    try:
+        path, info = file_target(request, exclusions)
+        folder = stat.S_ISDIR(info.st_mode)
+        parent = None if folder else allowed(path.parent, exclusions)
+        terminal = terminal_command(path if folder else parent) if folder or parent else []
+        opener = shutil.which("xdg-open")
+        copier = shutil.which("wl-copy") if os.environ.get("WAYLAND_DISPLAY") else None
+        editor = TEXT_EDITOR if not folder and path.suffix.lower() in TEXT_SUFFIXES else None
+        if operation in {"probe", "open-with"}:
+            apps = associated_apps(path) if not folder else {}
+            if operation == "probe":
+                actions = ["preview"] + (["browse"] if folder else [])
+                if opener:
+                    actions += ["open"] + (["open-parent"] if parent else [])
+                if terminal:
+                    actions.append("terminal")
+                if editor:
+                    actions.append("edit-text")
+                if copier:
+                    actions += ["copy-path", "copy-name", "copy-uri"]
+                    if clipboard_text(path, info):
+                        actions.append("copy-contents")
+                return {"actions": actions, "applications": [{"id": key, "name": app.get_display_name()[:120]}
+                                                              for key, app in apps.items()]}
+            app = apps.get(request.get("application"))
+            if app:
+                from gi.repository import Gio, GLib
+
+                with suppress(GLib.Error):
+                    if app.launch([Gio.File.new_for_path(str(path))], None):
+                        return {"ok": True}
+        elif operation == "save-link":
+            return {"ok": True}
+        elif operation == "find" or operation == "browse" and folder:
+            return {"ok": True, "browse": str(path).rstrip("/") + "/" if folder else str(path)}
+        elif operation.startswith("copy-") and copier:
+            values = {"copy-path": (str(path), "text/plain;charset=utf-8"),
+                      "copy-name": (Path(request.get("originPath") or path).name or "/", "text/plain;charset=utf-8"),
+                      "copy-uri": (path.as_uri() + "\r\n", "text/uri-list")}
+            if operation == "copy-contents":
+                data, mime = clipboard_text(path, info), "text/plain;charset=utf-8"
+            else:
+                text, mime = values.get(operation, ("", ""))
+                data = text.encode("utf-8")
+            if data:
+                completed = subprocess.run([copier, "--type", mime], input=data, timeout=1,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if completed.returncode == 0:
+                    return {"ok": True, "copied": True}
+        else:
+            args = {"open": [opener, str(path)], "open-parent": [opener if parent else None, str(parent)],
+                    "edit-text": [editor, str(path)], "terminal": terminal}.get(operation)
+            if args and args[0]:
+                subprocess.Popen(args, start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {"ok": True}
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return {"error": "File unavailable or excluded"}
+    return {"error": "This file action is unavailable"}
+
+
 def preview(request, exclusions):
     kind = request["kind"]
     if kind == "system":
@@ -240,13 +359,13 @@ def preview(request, exclusions):
             return {"error": "Invalid package"}
         data, code = command(["pacman", "-Qi", "--", name])
         return {"text": data[:TEXT_LIMIT].decode(errors="replace")} if not code else {"error": "Package unavailable"}
-    path = allowed(Path(request["path"]), exclusions)
-    if not path:
+    try:
+        path, info = file_target(request, exclusions)
+    except OSError:
         return {"error": "File unavailable"}
-    info = path.stat()
     mime = "Folder" if stat.S_ISDIR(info.st_mode) else mimetypes.guess_type(path)[0] or "Unknown type"
     result = {"detail": f"{path}\n{mime} · {info.st_size:,} bytes"}
-    if not stat.S_ISREG(info.st_mode):
+    if stat.S_ISDIR(info.st_mode):
         return result
     if mime == "application/pdf" and info.st_size <= 20_000_000 and shutil.which("pdftoppm"):
         args = ["pdftoppm", "-f", "1", "-l", "1", "-scale-to", "440", "-png", "-singlefile", str(path)]
@@ -254,7 +373,7 @@ def preview(request, exclusions):
         args = ["magick", "-limit", "thread", "1", "-limit", "memory", "48MiB", "-limit", "map", "48MiB",
                 "-limit", "disk", "0", str(path) + "[0]", "-auto-orient", "-thumbnail", "480x360>", "-strip", "png:-"]
     else:
-        raw = read_regular(path, TEXT_LIMIT + 1, os.O_NOFOLLOW)
+        raw = read_regular(path, TEXT_LIMIT + 1, os.O_NOFOLLOW, file_identity(info))
         if raw and b"\0" not in raw:
             truncated = len(raw) > TEXT_LIMIT
             with suppress(UnicodeDecodeError):
@@ -308,6 +427,8 @@ def main(request):
     for path in tuple(exclusions):
         with suppress(OSError, RuntimeError):
             exclusions.add(path.resolve())
+    if "fileAction" in request:
+        return file_action(request, exclusions)
     if request.get("preview"):
         return preview(request, exclusions)
     query = request.get("query", "")[:256]

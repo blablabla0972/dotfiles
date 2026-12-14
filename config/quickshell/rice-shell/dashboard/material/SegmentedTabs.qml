@@ -10,6 +10,8 @@ Rectangle {
     required property var tabs
     required property string currentTab
     property bool showLabels: true
+    property real exposedLeft: 0
+    property real exposedWidth: width
     property bool reduceMotion: false
     signal requested(string tab)
 
@@ -91,6 +93,10 @@ Rectangle {
                 contentItem: Item {
                     Row {
                         anchors.centerIn: parent
+                        // Fade a label only when both edges fit inside the opening.
+                        readonly property real labelLeft: 4 + tab.x + x - root.exposedLeft
+                        opacity: Math.max(0, Math.min(1, Math.min(labelLeft, root.exposedWidth - labelLeft - width)
+                            / Math.max(1, x)))
                         spacing: 7
                         Text {
                             text: tab.modelData.icon

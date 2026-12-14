@@ -2,6 +2,8 @@ pragma ComponentBehavior: Bound
 
 import Quickshell
 import Quickshell.Io
+import "QuickActions.js" as QuickActions
+import "UniversalSearch.js" as Search
 
 FileView {
     id: store
@@ -10,7 +12,7 @@ FileView {
     property var stored: ({
         favorites: [], recents: [], frequency: {}, calculations: [],
         history: {apps: true, calculations: true},
-        search: {disabled: {}, exclusions: [], quicklinks: []}
+        search: {disabled: {}, exclusions: [], quicklinks: [], pinnedActions: []}
     })
     readonly property var favorites: stored.favorites
     readonly property var savedRecents: stored.recents
@@ -18,6 +20,7 @@ FileView {
     readonly property var disabledSources: stored.search.disabled
     readonly property var excludedPaths: stored.search.exclusions
     readonly property var quicklinks: stored.search.quicklinks
+    readonly property var pinnedActions: stored.search.pinnedActions
     readonly property bool appsAllowed: Quickshell.env("RICE_LAUNCHER_MRU") !== "0"
     readonly property bool calculationsAllowed: Quickshell.env("RICE_LAUNCHER_CALC_HISTORY") !== "0"
     readonly property var recents: appsAllowed ? savedRecents : []
@@ -60,8 +63,10 @@ FileView {
                     exclusions: Array.isArray(search.exclusions)
                         ? search.exclusions.filter(value => typeof value === "string").slice(0, 64) : [],
                     quicklinks: Array.isArray(search.quicklinks) ? search.quicklinks.filter(link =>
-                        typeof link?.name === "string" && typeof link.target === "string"
-                        && link.name.length <= 96 && link.target.length <= 2048).slice(0, 50) : []
+                        typeof link?.name === "string" && link.name.trim() && link.name.length <= 96
+                        && !!Search.quicklinkTarget(link.target)).slice(0, 50) : [],
+                    pinnedActions: Array.isArray(search.pinnedActions)
+                        ? strings(search.pinnedActions.filter(QuickActions.pinnable), QuickActions.pinLimit) : []
                 }
             };
         } catch (error) {
@@ -115,14 +120,32 @@ FileView {
         return [entry].concat(values.filter(value => !matches(value))).slice(0, limit);
     }
 
-    function saveQuicklink(name: string, target: string): void {
-        if (!name.trim() || !target.trim() || target.length > 2048) return;
-        setPreference("search", "quicklinks", prepend(quicklinks, {name: name.trim().slice(0, 96), target},
-            link => link.target === target, 50));
+    function saveQuicklink(name: string, target: string, previous = ""): bool {
+        const address = Search.quicklinkTarget(target);
+        const title = name.trim().slice(0, 96);
+        if (!ready || !writable || !title || !address) return false;
+        const entry = {name: title, target: address};
+        let links;
+        if (previous) {
+            if (!quicklinks.some(link => link.target === previous)
+                    || (previous !== address && quicklinks.some(link => link.target === address))) return false;
+            links = quicklinks.map(link => link.target === previous ? entry : link);
+        } else {
+            links = prepend(quicklinks, entry, link => link.target === address, 50);
+        }
+        setPreference("search", "quicklinks", links);
+        return true;
     }
 
     function removeQuicklink(target: string): void {
         setPreference("search", "quicklinks", quicklinks.filter(link => link.target !== target));
+    }
+
+    function togglePinnedAction(id: string): void {
+        if (!QuickActions.pinnable(id)) return;
+        const other = pinnedActions.filter(value => value !== id);
+        setPreference("search", "pinnedActions", pinnedActions.includes(id) ? other
+            : [id].concat(other).slice(0, QuickActions.pinLimit));
     }
 
     function toggleFavorite(id: string): void {

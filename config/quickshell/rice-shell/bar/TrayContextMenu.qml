@@ -33,12 +33,17 @@ PopupWindow {
         ? Math.max(1, Math.min(244, anchorWindow.width - 16)) : 244
     implicitHeight: anchorWindow
         ? Math.max(1, Math.min(menuList.implicitHeight + 16, 520,
-            anchorWindow.screen.height - anchorWindow.height - 16))
+            anchorWindow.screen.height - anchorWindow.height - (anchorWindow.barInset ?? 0) - 16))
         : Math.min(menuList.implicitHeight + 16, 520)
 
     onVisibleChanged: {
-        if (visible) surface.forceActiveFocus(Qt.PopupFocusReason);
+        if (visible) {
+            surface.forceActiveFocus(Qt.PopupFocusReason);
+            if (!Tokens.reduceMotion) appear.restart();
+        }
         else {
+            appear.stop();
+            surface.reveal = 1;
             selectedIndex = -1;
             menuHandle = null;
             menuPath = [];
@@ -136,6 +141,18 @@ PopupWindow {
 
     GlassSurface {
         id: surface
+        property real reveal: 1
+        transformOrigin: Item.Top
+        opacity: Tokens.reduceMotion ? 1 : reveal
+        scale: 0.975 + 0.025 * opacity
+        NumberAnimation on reveal {
+            id: appear
+            running: false
+            from: 0
+            to: 1
+            duration: Tokens.popupEnterMotion
+            easing.type: Easing.OutCubic
+        }
         anchors.fill: parent
         radius: Tokens.cardRadius
 

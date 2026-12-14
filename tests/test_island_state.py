@@ -132,5 +132,27 @@ console.log(JSON.stringify(values.map(value => [oldGap(value), newGap(value)])))
         result = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True)
         self.assertTrue(all(old == new for old, new in json.loads(result.stdout)))
 
+
+    def test_activity_priority_and_expanded_geometry(self):
+        script = """
+const fs = require("node:fs");
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const c = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), c);
+assert.equal(c.resolveState({type:"volume"}, true, true, false, true, true, true), "dashboard");
+assert.equal(c.resolveState({type:"volume"}, true, true, false, false, true, true), "activity-expanded");
+assert.equal(c.resolveState({type:"volume"}, true, true, true, false, true, false), "expanded");
+assert.equal(c.resolveState({type:"volume"}, true, true, false, false, true, false), "volume");
+assert.equal(c.resolveState(null, true, false, false, false, true, false), "activity");
+assert.equal(c.resolveState(null, true, true, false, false, true, false), "activity-expanded");
+assert.equal(c.resolveState(null, true, true, false, false, false, false), "expanded");
+assert.equal(c.targetDimensions("activity").height, 32);
+assert(c.targetDimensions("activity-expanded").height > 160);
+"""
+        result = subprocess.run(["node", "-e", script, str(STATE)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

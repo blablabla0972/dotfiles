@@ -405,7 +405,7 @@ PanelWindow {
         id: contentContainer
         anchors.fill: parent
         opacity: root.reduceMotion ? 1 : 0
-        scale: root.reduceMotion ? 1 : 0.95
+        scale: root.reduceMotion ? 1 : 0.972
         focus: true
         enabled: !root.closing
 
@@ -745,20 +745,21 @@ PanelWindow {
     // Hoạt ảnh xuất hiện (Entrance)
     ParallelAnimation {
         id: enterAnimation
-        OpacityAnimator {
+        NumberAnimation {
+            property: "opacity"
             target: contentContainer
             from: 0.0
             to: 1.0
             duration: 180
             easing.type: Easing.OutCubic
         }
-        ScaleAnimator {
+        NumberAnimation {
+            property: "scale"
             target: contentContainer
-            from: 0.95
+            from: 0.972
             to: 1.0
             duration: 200
-            easing.type: Easing.OutBack
-            easing.overshoot: 1.05
+            easing.type: Easing.OutQuint
         }
     }
 
@@ -766,15 +767,17 @@ PanelWindow {
     SequentialAnimation {
         id: exitAnimation
         ParallelAnimation {
-            OpacityAnimator {
+            NumberAnimation {
+                property: "opacity"
                 target: contentContainer
                 to: 0.0
                 duration: 150
                 easing.type: Easing.InQuad
             }
-            ScaleAnimator {
+            NumberAnimation {
+                property: "scale"
                 target: contentContainer
-                to: 0.95
+                to: 0.972
                 duration: 150
                 easing.type: Easing.InQuad
             }

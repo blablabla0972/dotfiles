@@ -10,7 +10,9 @@ QtObject {
     property bool watching: false
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
     readonly property string path: configHome + "/rice-settings/preferences.json"
-    property var values: ({ reduceMotion: false, compactRows: false, automaticSessionRestore: false })
+    property var values: ({ reduceMotion: false, compactRows: false, automaticSessionRestore: false,
+        liveActivities: true, showFocusActivity: true, showExternalActivities: true, adaptivePresentation: false,
+        autoDndWhileFocusing: false, autoDndWhileFullscreen: false })
     property var draft: null
     property var importPreview: null
     property string revision: ""
@@ -24,6 +26,7 @@ QtObject {
     readonly property bool writable: status === "ok" && !busy
     readonly property bool reduceMotion: values.reduceMotion
     readonly property bool compactRows: values.compactRows
+    readonly property bool adaptivePresentation: values.adaptivePresentation
 
     onWatchingChanged: if (watching) refresh()
 
@@ -33,7 +36,7 @@ QtObject {
     }
 
     function propose(key: string, value: bool): void {
-        if (!writable || !["reduceMotion", "compactRows", "automaticSessionRestore"].includes(key)) return;
+        if (!writable || !Object.prototype.hasOwnProperty.call(values, key)) return;
         draft = { [key]: value };
         retry();
     }
@@ -92,7 +95,13 @@ QtObject {
         } else if (result && ["ok", "applied"].includes(result.status)
                 && typeof result.values?.reduceMotion === "boolean"
                 && typeof result.values?.compactRows === "boolean"
-                && typeof result.values?.automaticSessionRestore === "boolean") {
+                && typeof result.values?.automaticSessionRestore === "boolean"
+                && typeof result.values?.liveActivities === "boolean"
+                && typeof result.values?.showFocusActivity === "boolean"
+                && typeof result.values?.showExternalActivities === "boolean"
+                && typeof result.values?.adaptivePresentation === "boolean"
+                && typeof result.values?.autoDndWhileFocusing === "boolean"
+                && typeof result.values?.autoDndWhileFullscreen === "boolean") {
             values = result.values;
             revision = result.revision;
             status = "ok";

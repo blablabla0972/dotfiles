@@ -25,7 +25,7 @@ T.AbstractButton {
     property real pressScale: targetPressScale
     Behavior on pressScale {
         enabled: !Tokens.reduceMotion
-        onEnabledChanged: if (!enabled && animation.running)
+        onEnabledChanged: if (!enabled && animation?.running)
             control.pressScale = Qt.binding(() => control.targetPressScale)
         NumberAnimation {
             duration: control.down ? Tokens.pressMotion : Tokens.fastMotion

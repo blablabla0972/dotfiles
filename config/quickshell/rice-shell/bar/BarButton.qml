@@ -38,6 +38,14 @@ T.AbstractButton {
     contentItem: Text {
         id: caption
         objectName: button.textObjectName
+        scale: button.down && button.glyph && !button.reduceMotion ? 0.88 : 1
+        Behavior on scale {
+            enabled: !button.reduceMotion
+            NumberAnimation {
+                duration: button.down ? Tokens.pressMotion : Tokens.fastMotion
+                easing.type: Easing.OutCubic
+            }
+        }
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
         text: button.text

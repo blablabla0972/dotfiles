@@ -7,6 +7,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import "../theme"
+import "../settings" as Settings
 
 PanelWindow {
     id: powerWindow
@@ -33,6 +34,14 @@ PanelWindow {
     WlrLayershell.keyboardFocus: opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     property string pendingAction: ""
+    property bool restoreEnabled: false
+    property bool restoreReady: true
+    property bool reopen: true
+    property string savingAction: ""
+    property bool prepared: false
+    property bool cancellingSave: false
+    readonly property string restoreScript: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config"))
+        + "/hypr/scripts/session-restore.py"
     property int confirmationSeconds: 0
     property string statusMessage: ""
     readonly property var actions: [
@@ -62,6 +71,7 @@ PanelWindow {
 
     function showMenu(message = ""): void {
         confirmationTimer.stop();
+        reopen = true;
         pendingAction = "";
         statusMessage = message;
         focusedIndex = -1;
@@ -71,6 +81,7 @@ PanelWindow {
     }
 
     function dismissMenu(immediate = false): void {
+        savingAction = "";
         if (!opened && (!immediate || reveal === 0)) return;
         confirmationTimer.stop();
         pendingAction = "";
@@ -100,7 +111,7 @@ PanelWindow {
     }
 
     function activate(actionId: string): void {
-        if (!opened || !actions.some(action => action.id === actionId)) return;
+        if (!opened || saver.running || actionProcess.running || !actions.some(action => action.id === actionId)) return;
         if (actionId === "lock" || actionId === "sleep") {
             runAction(actionId);
             return;
@@ -117,7 +128,45 @@ PanelWindow {
         confirmationTimer.stop();
         pendingAction = "";
         statusMessage = "";
+        if (restoreEnabled) {
+            if (!restoreReady) {
+                statusMessage = qsTr("Session settings are busy. Try again in a moment.");
+                return;
+            }
+            savingAction = actionId;
+            statusMessage = reopen ? qsTr("Saving windows…") : qsTr("Preparing a fresh login…");
+            saver.exec(["/usr/bin/python3", restoreScript, reopen ? "--prepare" : "--skip"]);
+            return;
+        }
         runAction(actionId);
+    }
+
+    Process {
+        id: saver
+        onExited: (code, status) => {
+            if (powerWindow.cancellingSave) {
+                powerWindow.cancellingSave = false;
+                if (code !== 0 || status !== 0)
+                    powerWindow.actionFailed(qsTr("Couldn’t resume automatic session saving."));
+                return;
+            }
+            const action = powerWindow.savingAction;
+            powerWindow.savingAction = "";
+            if (code !== 0 || status !== 0) {
+                powerWindow.statusMessage = qsTr("Couldn’t save the session. Try again in a moment.");
+            } else if (action && powerWindow.opened) {
+                powerWindow.prepared = true;
+                powerWindow.runAction(action);
+            } else {
+                powerWindow.cancelPreparation();
+            }
+        }
+    }
+
+    function cancelPreparation(): void {
+        prepared = false;
+        cancellingSave = true;
+        saver.exec(["/usr/bin/python3", restoreScript, "--cancel"]);
     }
 
     function runAction(actionId: string): void {
@@ -164,10 +213,12 @@ PanelWindow {
         id: actionProcess
         command: []
 
-        onExited: (exitCode) => {
-            if (exitCode !== 0) {
+        onExited: (exitCode, status) => {
+            if (exitCode !== 0 || status !== 0) {
+                if (powerWindow.prepared) powerWindow.cancelPreparation();
                 powerWindow.actionFailed(qsTr("Action failed (exit code %1).").arg(exitCode));
             }
+            powerWindow.prepared = false;
         }
     }
 
@@ -328,6 +379,20 @@ PanelWindow {
                         font.family: Tokens.fontFamily
                         font.pixelSize: Tokens.textSmall
                         wrapMode: Text.Wrap
+                    }
+
+                    Settings.SettingsToggle {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.maximumWidth: content.width
+                        visible: powerWindow.restoreEnabled
+                        enabled: !saver.running && powerWindow.restoreReady
+                        checked: powerWindow.reopen
+                        text: qsTr("Reopen windows when signing back in")
+                        Accessible.name: text
+                        onToggled: {
+                            powerWindow.reopen = checked;
+                            if (powerWindow.pendingAction) powerWindow.confirmationSeconds = 5;
+                        }
                     }
                 }
             }

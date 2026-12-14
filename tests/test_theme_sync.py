@@ -29,7 +29,7 @@ class ThemeSyncTest(unittest.TestCase):
         self.wallpaper = root / 'wallpaper.png'
         self.wallpaper.write_bytes(b'image fixture')
         self.outputs = [self.config / p for p in ('hypr/colors.conf', 'micro/colorschemes/adaptive.micro',
-                        'rice/theme/matugen.json', 'kitty/themes/rice.conf')]
+                        'rice/theme/matugen.json', 'alacritty/themes/rice.toml')]
         for p in self.outputs:
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_text('dark')

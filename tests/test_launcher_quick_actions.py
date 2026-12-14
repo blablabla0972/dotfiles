@@ -23,6 +23,14 @@ for (const input of ["", "1/0", "0/(-0)", "1/(2-2)", "NaN", "Infinity", "1e309",
     "Qt.quit()", "0x10", "9".repeat(200) + "*" + "9".repeat(200), "-".repeat(513)])
     assert.ok(calculate(input).error, input);
 assert.match(calculate("1/0").error, /zero/i);
+for (const [input, duration] of [["focus 25", 25], ["timer 45", 45], ["focus 180", 180]]) {
+    const row = findActions(input)[0];
+    assert.equal(row.action, "focus-start");
+    assert.equal(row.argument, duration);
+}
+assert.deepEqual(findActions("focus").map(row => row.argument), [15, 25, 45, 60]);
+for (const input of ["focus 0", "timer 181", "timer 2.5", "focus 25 extra"])
+    assert.equal(findActions(input)[0].disabled, true, input);
 assert.deepEqual(findActions("volume down").map(item => item.action), ["volume-down"]);
 assert.deepEqual(findActions("DND").map(item => item.action), ["dnd"]);
 assert.equal(findActions("audio")[0].action, "audio");
@@ -51,6 +59,9 @@ assert.equal(dndOn.name, "Turn Do Not Disturb on");
 assert.equal(dndOff.name, "Turn Do Not Disturb off");
 assert.match(dndOn.comment, /Off/i);
 assert.match(dndOff.comment, /On/i);
+const autoDnd = findActions("dnd", {dnd: "On", dndReason: "Focus · Fullscreen"})[0];
+assert.match(autoDnd.name, /off/i);
+assert.match(autoDnd.comment, /Focus · Fullscreen/);
 
 const volumeSet = findActions("ÂM LƯỢNG 42.5", {volume: "43%"})[0];
 assert.equal(volumeSet.action, "volume-set");

@@ -5,7 +5,7 @@ import unittest
 
 UNIT = {
     "test_adaptive_tokens", "test_dashboard_home_redesign", "test_idle_telemetry",
-    "test_island_state", "test_notification_actions", "test_palette_surfaces",
+    "test_island_state", "test_live_activities", "test_notification_actions", "test_palette_surfaces",
     "test_wifi_drawer_redesign", "test_launcher_quick_actions", "test_hymission",
     "test_launcher_cache.LauncherSearchTests",
 }

@@ -36,8 +36,11 @@ Rectangle {
     property real seekPreviewPosition: 0
     property var seekPlayer: null
     property int seekTrackId: -1
+    readonly property int activeTrackId: Media.activePlayer?.uniqueId ?? -1
+    onActiveTrackIdChanged: finishSeek(false)
+    onVisibleChanged: if (!visible) finishSeek(false)
 
-    readonly property real displayedPosition: seeking ? seekPreviewPosition : Media.position
+    readonly property real displayedPosition: seeking || seekHold.running ? seekPreviewPosition : Media.position
     readonly property real displayedProgress: Media.length > 0
         ? Math.max(0, Math.min(1, displayedPosition / Media.length)) : 0
 
@@ -46,8 +49,9 @@ Rectangle {
             || Media.length <= 0 || width <= 0)
             return;
         seeking = true;
+        seekHold.stop();
         seekPlayer = Media.activePlayer;
-        seekTrackId = Media.activePlayer.uniqueId;
+        seekTrackId = activeTrackId;
         updateSeek(x, width);
     }
 
@@ -57,20 +61,24 @@ Rectangle {
         seekPreviewPosition = fraction * Media.length;
     }
 
-    function cancelSeek(): void {
+    function finishSeek(commit: bool): void {
+        const player = seekPlayer;
+        if (commit && seeking && player && player === Media.activePlayer
+                && player.uniqueId === seekTrackId && player.canSeek && Media.length > 0) {
+            seekHold.restart();
+            Media.setPosition(seekPreviewPosition);
+        } else {
+            seekHold.stop();
+        }
         seeking = false;
         seekPlayer = null;
         seekTrackId = -1;
     }
 
-    function commitSeek(): void {
-        if (!seeking) return;
-        var target = seekPreviewPosition;
-        var player = seekPlayer;
-        var canCommit = player && player === Media.activePlayer
-            && player.uniqueId === seekTrackId && player.canSeek && Media.length > 0;
-        cancelSeek();
-        if (canCommit) Media.setPosition(target);
+    // shortcut: MPRIS exposes no authoritative seek acknowledgement here; bound the preview until one is available.
+    Timer {
+        id: seekHold
+        interval: 400
     }
 
     // MPRIS positions are refreshed only while this visible card is playing.
@@ -87,7 +95,7 @@ Rectangle {
 
     Connections {
         target: Media
-        function onActivePlayerChanged() { root.cancelSeek(); }
+        function onActivePlayerChanged() { root.finishSeek(false); }
     }
 
     ColumnLayout {
@@ -250,6 +258,13 @@ Rectangle {
                     Item {
                         id: seekHitArea
                         objectName: "player-seek"
+                        property real presentationProgress: root.displayedProgress
+                        Behavior on presentationProgress {
+                            enabled: seekHitArea.visible && !root.seeking && !Tokens.reduceMotion
+                            onEnabledChanged: if (!enabled && animation?.running)
+                                seekHitArea.presentationProgress = Qt.binding(() => root.displayedProgress)
+                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                        }
                         activeFocusOnTab: playerSeekArea.enabled
                         Accessible.role: Accessible.Slider
                         Accessible.name: qsTr("Playback position")
@@ -277,24 +292,18 @@ Rectangle {
 
                             Rectangle {
                                 height: parent.height
-                                id: seekFill
-                                readonly property real targetWidth: parent.width * root.displayedProgress
-                                width: targetWidth
+                                objectName: "player-seek-fill"
+                                width: parent.width * seekHitArea.presentationProgress
                                 radius: parent.radius
                                 color: Tokens.accent
-                                Behavior on width {
-                                    enabled: !root.seeking && !Tokens.reduceMotion
-                                    onEnabledChanged: if (!enabled && animation.running)
-                                        seekFill.width = Qt.binding(() => seekFill.targetWidth)
-                                    NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
-                                }
                             }
                         }
 
                         Rectangle {
+                            objectName: "player-seek-knob"
                             visible: playerSeekArea.enabled
                             anchors.verticalCenter: parent.verticalCenter
-                            x: (parent.width - width) * root.displayedProgress
+                            x: (parent.width - width) * seekHitArea.presentationProgress
                             width: 9
                             height: width
                             radius: width / 2
@@ -313,9 +322,10 @@ Rectangle {
                             }
                             onReleased: (mouse) => {
                                 root.updateSeek(mouse.x, width);
-                                root.commitSeek();
+                                root.finishSeek(true);
                             }
-                            onCanceled: root.cancelSeek()
+                            onCanceled: root.finishSeek(false)
+                            onEnabledChanged: if (!enabled) root.finishSeek(false)
                         }
                     }
                     RowLayout {
