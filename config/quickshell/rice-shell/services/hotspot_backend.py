@@ -24,6 +24,7 @@ WIFI_DEVICE_TYPE = 2
 WIFI_CAP_CCMP = 0x08
 WIFI_CAP_RSN = 0x20
 WIFI_CAP_AP = 0x40
+DEVICE_STATE_UNAVAILABLE = 20
 DEVICE_STATE_DISCONNECTED = 30
 ACTIVE_STATE_ACTIVATED = 2
 WIFI_MODE_AP = 3
@@ -148,6 +149,29 @@ def _owned_active(state):
     )
 
 
+def _device_is_idle(state, device):
+    return (device.get("managed") and device.get("state") == DEVICE_STATE_DISCONNECTED
+            and device.get("mode") != WIFI_MODE_AP and device.get("active_connection") == "/"
+            and not any(device["path"] in item.get("devices", [])
+                        for item in state.get("active_connections", [])))
+
+
+def _idle_adapters(state):
+    """Identify all free radios, including adapters still waiting for firmware."""
+    wifi = [d for d in state.get("devices", []) if d.get("device_type") == WIFI_DEVICE_TYPE]
+    if (not wifi or not state.get("wireless_hardware_enabled") or not state.get("networking_enabled")
+            or any(not d.get("managed") or not d.get("interface") or not d.get("path")
+                   or d.get("active_connection") != "/" or d.get("mode") == WIFI_MODE_AP
+                   or d.get("state") not in (DEVICE_STATE_UNAVAILABLE, DEVICE_STATE_DISCONNECTED)
+                   for d in wifi)):
+        return None
+    paths = {d["path"] for d in wifi}
+    if any(c.get("type") == "802-11-wireless" or paths.intersection(c.get("devices", []))
+           for c in state.get("active_connections", [])):
+        return None
+    return sorted((d["path"], d["interface"]) for d in wifi)
+
+
 class HotspotManager:
     """Implements the profile lifecycle against a small NetworkManager adapter."""
 
@@ -156,6 +180,8 @@ class HotspotManager:
 
     def handle(self, request):
         request_id = request.get("requestId")
+        self.radio_enabled_for_request = False
+        self.restore_adapters = None
         try:
             operation = request.get("op", "status")
             if operation == "status":
@@ -183,6 +209,13 @@ class HotspotManager:
                 "error": "NetworkManager could not complete the hotspot request.",
                 "snapshot": self._unavailable_snapshot(),
             }
+        if self.radio_enabled_for_request and not result.get("ok"):
+            if self.restore_adapters and not result.get("confirmationRequired"):
+                self._restore_radio(result)
+            if not result.get("wifiRestored") and result.get("snapshot", {}).get("wifiEnabled") is not False:
+                result["wifiEnabledByAttempt"] = True
+                if not result.get("confirmationRequired"):
+                    result["error"] += " Wi-Fi may remain enabled; turn it off manually if desired."
         if request_id is not None:
             result["requestId"] = request_id
         return result
@@ -190,6 +223,8 @@ class HotspotManager:
     def snapshot(self, state=None):
         if state is None:
             state = self.nm.snapshot()
+        if type(state.get("wireless_enabled")) is not bool:
+            raise HotspotError("NetworkManager did not report the Wi-Fi radio state.")
         profile = _owned_profile(state)
         profile_settings = profile.get("settings", {}) if profile else {}
         profile_valid = bool(profile and _profile_is_valid(profile_settings))
@@ -331,6 +366,9 @@ class HotspotManager:
         else:
             upstream_status = "Connect an upstream network before starting."
 
+        free = bool(state.get("wireless_enabled") and device and _idle_adapters(state))
+        wifi_idle = free and all(d["state"] == DEVICE_STATE_DISCONNECTED
+                                 for d in state["devices"] if d.get("device_type") == WIFI_DEVICE_TYPE)
         profile_ssid = _decode_ssid(_setting(profile_settings, "802-11-wireless").get("ssid"))
         interface_name = device.get("interface", "") if device else ""
         return {
@@ -352,6 +390,9 @@ class HotspotManager:
             "upstreamAvailable": upstream_available,
             "upstreamStatus": upstream_status,
             "clientConflict": bool(active_client),
+            "wifiEnabled": bool(state.get("wireless_enabled")),
+            "wifiIdle": wifi_idle,
+            "wifiWaiting": free and not wifi_idle,
             "error": "The owned profile settings do not match the secure hotspot configuration."
             if profile and not profile_valid else (
                 "NetworkManager has not verified the owned adapter in AP mode."
@@ -431,12 +472,32 @@ class HotspotManager:
 
     def _confirmation_token(self, device, client):
         identity = "\0".join((
-            OWNED_UUID,
+            OWNED_UUID, getattr(self.nm, "owner", NM_SERVICE),
             device.get("path", "") if device else "",
             client.get("path", "") if client else "",
             client.get("uuid", "") if client else "",
         ))
         return hashlib.sha256(identity.encode("utf-8")).hexdigest()[:32]
+
+    def _restore_radio(self, result):
+        # The checkbox authorizes this attempt only. Never retry a global write
+        # after a timeout, a change of owner, or an uncertain snapshot.
+        try:
+            state = self.nm.snapshot()
+            permissions = state.get("permissions", {})
+            key = "enable-disable-wifi"
+            if (not state.get("wireless_enabled") or _idle_adapters(state) != self.restore_adapters
+                    or permissions.get("org.freedesktop.NetworkManager." + key, permissions.get(key)) != "yes"
+                    or time.monotonic() >= self.restore_until):
+                return
+            sent = self.nm.disable_wifi()
+            result["snapshot"] = self.snapshot()
+            if sent is True and result["snapshot"]["available"] and result["snapshot"]["wifiEnabled"] is False:
+                result["wifiRestored"] = True
+                result["error"] += " Wi-Fi was turned back off."
+        except Exception:
+            # No evidence of restoration. Keep the start error without D-Bus details.
+            result["snapshot"] = self._unavailable_snapshot()
 
     def _start(self, request):
         state = self.nm.snapshot()
@@ -451,25 +512,48 @@ class HotspotManager:
         if not status["canStart"]:
             raise HotspotError(status["tileStatus"] + ". Hotspot was not started.")
         if not state.get("wireless_enabled"):
-            self.nm.enable_wifi()
-            deadline = time.monotonic() + 4.0
+            adapter = next(item for item in state["devices"]
+                           if item.get("interface") == status["deviceName"]
+                           and item.get("device_type") == WIFI_DEVICE_TYPE)
+            token = self._confirmation_token(adapter, None) + "-radio"
+            if request.get("confirmationToken") != token:
+                return {"ok": False, "confirmationRequired": True, "confirmationToken": token,
+                        "confirmationReason": "enable-radio", "snapshot": status}
+            started = time.monotonic()
+            try:
+                self.nm.enable_wifi()
+            except HotspotError:
+                raise
+            except Exception:
+                raise HotspotError("NetworkManager did not confirm the change. Wi-Fi may remain enabled.") from None
+            self.radio_enabled_for_request = True
+            if request.get("restoreWifiOnFailure") is True:
+                self.restore_adapters = _idle_adapters(state)
+                self.restore_until = started + 20.0
+            deadline = started + 4.0
             while True:
                 state = self.nm.snapshot()
-                if state.get("wireless_enabled") and any(
-                    item.get("interface") == status["deviceName"]
-                    and item.get("state", 0) >= DEVICE_STATE_DISCONNECTED
-                    for item in state.get("devices", [])
-                ):
+                current = next((d for d in state["devices"] if d.get("path") == adapter["path"]
+                                and d.get("interface") == adapter["interface"]
+                                and d.get("device_type") == WIFI_DEVICE_TYPE), None)
+                if not current:
+                    self.restore_adapters = None
+                    raise HotspotError("The selected Wi-Fi adapter changed. Try again.")
+                if not state.get("wireless_enabled") or _idle_adapters(state) != self.restore_adapters:
+                    self.restore_adapters = None
+                if state.get("wireless_enabled") and current.get("state", 0) >= DEVICE_STATE_DISCONNECTED:
                     break
                 if time.monotonic() >= deadline:
                     raise HotspotError("The Wi-Fi adapter did not become ready.")
                 time.sleep(0.2)
             status = self.snapshot(state)
-            if status["active"]:
-                return {"ok": True, "snapshot": status}
+            if _owned_active(state):
+                self.restore_adapters = None
+                raise HotspotError("Another hotspot activation appeared while enabling Wi-Fi.")
             if not status["canStart"]:
                 raise HotspotError(status["tileStatus"] + ". Hotspot was not started.")
-            profile = _owned_profile(state)
+            if status["deviceName"] != adapter["interface"] or _owned_profile(state) != profile:
+                raise HotspotError("The saved hotspot or its adapter changed. Try again.")
 
         device = next(
             (item for item in state.get("devices", [])
@@ -498,42 +582,49 @@ class HotspotManager:
                 "snapshot": status,
             }
 
+        if conflict:
+            if device.get("active_connection") != conflict["path"]:
+                raise HotspotError("The Wi-Fi client changed. Try again.")
+        elif not _device_is_idle(state, device):
+            self.restore_adapters = None
+            raise HotspotError("The Wi-Fi adapter is busy. Try again.")
         previous_profile_path = conflict.get("connection", "") if conflict else ""
+        activation = None
         try:
-            self.nm.activate(profile["path"], device["path"])
+            activation = self.nm.activate(profile["path"], device["path"])
             deadline = time.monotonic() + 10.0
             while time.monotonic() < deadline:
                 fresh_state = self.nm.snapshot()
+                current = _owned_active(fresh_state)
+                if current and (current["path"] != activation or device["path"] not in current["devices"]):
+                    self.restore_adapters = None
+                    raise HotspotError("Another hotspot activation replaced this request.")
                 verified = self.snapshot(fresh_state)
                 if verified.get("verifiedActive"):
                     return {"ok": True, "snapshot": verified}
                 time.sleep(0.2)
             raise HotspotError("NetworkManager did not confirm the hotspot became active.")
         except Exception as error:
-            self._rollback_partial_start(device["path"], previous_profile_path)
+            self._rollback_partial_start(device["path"], previous_profile_path, activation)
             if isinstance(error, HotspotError):
                 raise
             raise HotspotError("Hotspot activation failed; unrelated connections and profiles were preserved.")
 
-    def _rollback_partial_start(self, device_path, previous_profile_path):
+    def _rollback_partial_start(self, device_path, previous_profile_path, activation):
         try:
             state = self.nm.snapshot()
             for active in state.get("active_connections", []):
-                if active.get("uuid") == OWNED_UUID and device_path in active.get("devices", []):
-                    self.nm.deactivate(active["path"])
-            if not previous_profile_path:
+                if (activation and active.get("path") == activation and active.get("uuid") == OWNED_UUID
+                        and device_path in active.get("devices", [])):
+                    self.nm.deactivate(activation)
+            if not activation or not previous_profile_path or previous_profile_path == "/":
                 return
             state = self.nm.snapshot()
             device = next((item for item in state.get("devices", [])
                            if item.get("path") == device_path), None)
             if not device or not state.get("wireless_enabled") or not state.get("wireless_hardware_enabled"):
                 return
-            if any(item.get("type") == "802-11-wireless"
-                   and device_path in item.get("devices", [])
-                   and item.get("uuid") != OWNED_UUID
-                   and item.get("state", ACTIVE_STATE_ACTIVATED)
-                   == ACTIVE_STATE_ACTIVATED
-                   for item in state.get("active_connections", [])):
+            if not _device_is_idle(state, device):
                 return
             self.nm.activate(previous_profile_path, device_path)
         except Exception:
@@ -557,16 +648,6 @@ class HotspotManager:
         return {"ok": True, "snapshot": self.snapshot(state)}
 
 
-def _deep_unpack(value):
-    if hasattr(value, "unpack"):
-        return _deep_unpack(value.unpack())
-    if isinstance(value, dict):
-        return {key: _deep_unpack(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_deep_unpack(item) for item in value]
-    return value
-
-
 class GioNetworkManager:
     """Status uses GetSettings. Only an explicit read requests the owned profile's PSK."""
 
@@ -574,6 +655,7 @@ class GioNetworkManager:
         self.connection = connection
         self.gio = gio
         self.glib = glib
+        self.owner = NM_SERVICE
 
     @classmethod
     def connect(cls):
@@ -585,10 +667,53 @@ class GioNetworkManager:
         connection = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         return cls(connection, Gio, GLib)
 
+    def start_request(self, request):
+        # Pin object paths to one daemon. A new owner can reuse them.
+        self.owner = self.connection.call_sync(
+            "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+            "GetNameOwner", self.glib.Variant("(s)", (NM_SERVICE,)), None,
+            self.gio.DBusCallFlags.NONE, 3000, None).unpack()[0]
+        manager = HotspotManager(self)
+        if request.get("restoreWifiOnFailure") is not True:
+            return manager.handle(request)
+
+        # Calls are synchronous. Queue only radio-change signals on a private
+        # context so draining them cannot re-enter the stdin request handler.
+        self.radio_changes = self.glib.MainContext.new()
+        self.radio_changed = False
+        watches = []
+        try:
+            self.radio_changes.push_thread_default()
+            try:
+                for match in (
+                    (self.owner, DBUS_PROPERTIES_IFACE, "PropertiesChanged", NM_PATH, NM_IFACE),
+                    ("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged",
+                     "/org/freedesktop/DBus", NM_SERVICE),
+                ):
+                    watches.append(self.connection.signal_subscribe(
+                        *match, self.gio.DBusSignalFlags.NONE, self._radio_change, None))
+            finally:
+                self.radio_changes.pop_thread_default()
+            return manager.handle(request)
+        finally:
+            for watch in watches:
+                self.connection.signal_unsubscribe(watch)
+
+    def _radio_change(self, _conn, _sender, _path, _iface, name, parameters, _data):
+        if name == "NameOwnerChanged":
+            self.radio_changed = True
+            return
+        _, changes, invalidated = parameters.unpack()
+        relevant = {"WirelessEnabled", "WirelessHardwareEnabled", "NetworkingEnabled",
+                    "ActiveConnections", "Devices"}
+        if (relevant.intersection(invalidated) or changes.get("WirelessEnabled", True) is not True
+                or (relevant - {"WirelessEnabled"}).intersection(changes)):
+            self.radio_changed = True
+
     def _call(self, path, interface, method, signature="", values=()):
         parameters = self.glib.Variant("(" + signature + ")", tuple(values))
         result = self.connection.call_sync(
-            NM_SERVICE,
+            self.owner,
             path,
             interface,
             method,
@@ -598,7 +723,7 @@ class GioNetworkManager:
             8000,
             None,
         )
-        return _deep_unpack(result)
+        return result.unpack()
 
     def _properties(self, path, interface):
         return self._call(
@@ -623,7 +748,7 @@ class GioNetworkManager:
                 "state": props.get("State", 0),
                 "mode": wireless.get("Mode", 0),
                 "capabilities": wireless.get("WirelessCapabilities", 0),
-                "active_connection": props.get("ActiveConnection", "/"),
+                "active_connection": props.get("ActiveConnection"),
             })
 
         active_connections = []
@@ -668,7 +793,7 @@ class GioNetworkManager:
 
         return {
             "networking_enabled": manager.get("NetworkingEnabled", False),
-            "wireless_enabled": manager.get("WirelessEnabled", False),
+            "wireless_enabled": manager.get("WirelessEnabled"),
             "wireless_hardware_enabled": manager.get("WirelessHardwareEnabled", False),
             "can_modify": settings.get("CanModify", False),
             "permissions": permissions,
@@ -721,19 +846,39 @@ class GioNetworkManager:
         return _setting(secrets, section).get("psk")
 
     def enable_wifi(self):
+        # The original snapshot may have taken several synchronous calls.
+        if self._properties(NM_PATH, NM_IFACE).get("WirelessEnabled") is not False:
+            raise HotspotError("The Wi-Fi radio state changed. Try again.")
+        self._set_wifi(True)
+
+    def disable_wifi(self):
+        # A connection may have appeared and disappeared between snapshots.
+        # A busy signal queue is also a reason to leave the radio alone.
+        for _ in range(64):
+            if self.radio_changed:
+                return False
+            if not self.radio_changes.iteration(False):
+                self._set_wifi(False)
+                return True
+        return False
+
+    def _set_wifi(self, enabled):
         self._call(
             NM_PATH, DBUS_PROPERTIES_IFACE, "Set", "ssv",
-            (NM_IFACE, "WirelessEnabled", self.glib.Variant("b", True)),
+            (NM_IFACE, "WirelessEnabled", self.glib.Variant("b", enabled)),
         )
 
     def activate(self, profile_path, device_path):
-        return self._call(
-            NM_PATH,
-            NM_IFACE,
-            "ActivateConnection",
-            "ooo",
-            (profile_path, device_path, "/"),
-        )[0]
+        try:
+            return self._call(NM_PATH, NM_IFACE, "ActivateConnection", "ooo",
+                              (profile_path, device_path, "/"))[0]
+        except self.glib.Error as error:
+            # A lost reply does not mean the daemon rejected the activation.
+            remote = self.gio.DBusError.get_remote_error(error)
+            if not remote or not remote.startswith(NM_SERVICE + "."):
+                self.radio_changed = True
+                raise HotspotError("Hotspot activation could not be confirmed.") from None
+            raise
 
     def deactivate(self, active_path):
         self._call(NM_PATH, NM_IFACE, "DeactivateConnection", "o", (active_path,))
@@ -772,7 +917,7 @@ def _main():
                      signal_name, parameters, _user_data):
         if signal_interface == DBUS_PROPERTIES_IFACE and signal_name == "PropertiesChanged":
             try:
-                changed_interface, changed_properties, _invalidated = _deep_unpack(parameters)
+                changed_interface, changed_properties, _invalidated = parameters.unpack()
             except Exception:
                 return
             changed = set(changed_properties)
@@ -823,7 +968,15 @@ def _main():
                 request = json.loads(line.decode("utf-8"))
                 if not isinstance(request, dict):
                     raise ValueError
-                _emit(manager.handle(request))
+                if request.get("op") == "start":
+                    try:
+                        _emit(GioNetworkManager(nm.connection, Gio, GLib).start_request(request))
+                    except GLib.Error:
+                        _emit({"requestId": request.get("requestId"), "ok": False,
+                               "error": "NetworkManager is unavailable.",
+                               "snapshot": HotspotManager._unavailable_snapshot()})
+                else:
+                    _emit(manager.handle(request))
             except Exception:
                 _emit({"ok": False, "error": "Invalid hotspot request."})
         return GLib.SOURCE_CONTINUE

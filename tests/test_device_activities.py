@@ -28,6 +28,15 @@ ShellRoot {
         connected: []
         captures: []
     }
+    Timer {
+        id: afterExpiry
+        interval: 200
+        onTriggered: {
+            if (source.notice) Qt.exit(11);
+            console.log("DEVICE_EDGES_OK");
+            Qt.quit();
+        }
+    }
     Component.onCompleted: Qt.callLater(() => {
         source.reconcile();
         if (source.notice || source.privacy.length) Qt.exit(1);
@@ -50,8 +59,25 @@ ShellRoot {
         if (source.notice || source.privacy.length !== 1 || !source.privacy[0].subtitle.includes("Microphone")) Qt.exit(5);
         source.captures = [];
         if (source.privacy.length) Qt.exit(6);
-        console.log("DEVICE_EDGES_OK");
-        Qt.quit();
+        source.quiet = false;
+        source.expiry.interval = 100;
+        source.connected = [{id: "a", title: "Headset"}];
+        Qt.callLater(() => {
+            source.connected = [{id: "b", title: "Mouse"}, {id: "c", title: "Keyboard"}];
+            Qt.callLater(() => {
+                if (!["Headset", "Mouse", "Keyboard"].every(s => source.notice.subtitle.includes(s))) Qt.exit(8);
+                source.connected = [];
+                Qt.callLater(() => {
+                    const batch = source.notice;
+                    if (!batch.subtitle.includes("Mouse, Keyboard") || batch.subtitle.includes("Headset")) Qt.exit(9);
+                    source.connected = [];
+                    Qt.callLater(() => {
+                        if (source.notice !== batch) Qt.exit(10);
+                        afterExpiry.start();
+                    });
+                });
+            });
+        });
     })
 }
 ''')

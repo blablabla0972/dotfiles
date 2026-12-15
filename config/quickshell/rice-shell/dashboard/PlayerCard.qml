@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as Controls
 import QtQuick.Window
 import QtQuick.Effects
 import "material"
@@ -103,6 +104,35 @@ Rectangle {
         anchors.fill: parent
         anchors.margins: Tokens.spaceLg
         spacing: Tokens.spaceMd
+
+        Loader {
+            active: (Media.players?.length ?? 0) > 1 || !!Media.excluded?.length || !!Media.pinnedPlayer
+            visible: active
+            Layout.fillWidth: true
+            sourceComponent: RowLayout {
+                Controls.ComboBox {
+                    id: playerChoice
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Accessible.name: qsTr("Media source")
+                    model: [qsTr("Automatic")].concat((Media.players ?? []).map(player =>
+                        (player.identity || player.desktopEntry || qsTr("Media player"))
+                            + (Media.excluded.includes(player) ? qsTr(" · hidden") : "")))
+                    currentIndex: (Media.players ?? []).indexOf(Media.pinnedPlayer) + 1
+                    onActivated: index => {
+                        const player = Media.players[index - 1];
+                        if (player) Media.setExcluded(player, false);
+                        Media.choose(player);
+                    }
+                }
+                Controls.ToolButton {
+                    enabled: Media.hasPlayer
+                    text: qsTr("Hide")
+                    Accessible.name: qsTr("Hide %1 for this session").arg(root.playerIdentity)
+                    onClicked: Media.setExcluded(Media.activePlayer, true)
+                }
+            }
+        }
 
         GridLayout {
             id: mediaGrid
@@ -266,6 +296,14 @@ Rectangle {
                             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
                         }
                         activeFocusOnTab: playerSeekArea.enabled
+                        readonly property real value: Math.max(0, Math.min(Media.length, Media.position))
+                        readonly property real minimumValue: 0
+                        readonly property real maximumValue: Math.max(0, Media.length)
+                        readonly property real stepSize: 5
+                        Accessible.focusable: playerSeekArea.enabled
+                        Accessible.focused: activeFocus
+                        Accessible.onIncreaseAction: if (playerSeekArea.enabled) Media.setPosition(Math.min(Media.length, Media.position + stepSize))
+                        Accessible.onDecreaseAction: if (playerSeekArea.enabled) Media.setPosition(Math.max(0, Media.position - stepSize))
                         Accessible.role: Accessible.Slider
                         Accessible.name: qsTr("Playback position")
                         Accessible.description: Media.formatTime(root.displayedPosition)

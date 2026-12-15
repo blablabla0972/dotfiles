@@ -48,6 +48,115 @@ def client(n, pid=None, name="Alacritty"):
 
 
 class SessionRestore(unittest.TestCase):
+    @unittest.skipUnless(Path("/usr/bin/lua").is_file(), "offline Lua interpreter unavailable")
+    def test_shutdown_capture_after_a_new_window(self):
+        module = Path(__file__).resolve().parents[1] / "config/hypr/config/rice-session-restore.lua"
+        harness = """
+local handlers, windows = {}, {}
+local ws = {id=1, addressable_name="1"}
+local monitor = {name="DP-1", enabled=true, active_workspace=ws, transform=0, scale=1,
+                 width=1280, height=720, x=0, y=0}
+local function window(app)
+    return {mapped=true, class=app, initial_class=app, initial_title="", workspace=ws,
+            monitor=monitor, at={x=11.0,y=12.5}, size={x=640.0,y=480.25},
+            fullscreen=0, fullscreen_client=0, pid=0}
+end
+hl = {on=function(event, fn) handlers[event]=fn end,
+      timer=function() return {set_timeout=function() end} end,
+      get_monitors=function() return {monitor} end, get_windows=function() return windows end}
+io.open = function() return {read=function() return '{"automaticSessionRestore":true}' end,
+                             close=function() end} end
+io.popen = function() return {write=function(_, ...) io.write(...) end, close=function() end} end
+dofile(arg[1])
+windows = {window("Closed")}
+handlers["window.close"]()
+windows = {window("New")}
+handlers["window.open"](windows[1])
+handlers["hyprland.shutdown"]()
+"""
+        result = subprocess.run(["/usr/bin/lua", "-E", "-", str(module)], input=harness,
+                                env={"HYPRLAND_INSTANCE_SIGNATURE": "test", "HOME": "/unused"},
+                                capture_output=True, text=True, timeout=2, check=True)
+        self.assertIn("W\tNew\t", result.stdout)
+        saved = restore["valid_snapshot"](restore["seal"](result.stdout, "test"))[2]
+        self.assertEqual([(w.app, w.x, w.y, w.width, w.height) for w in saved],
+                         [("new", 11, 13, 640, 480)])
+
+    @unittest.skipUnless(Path("/usr/bin/lua").is_file(), "offline Lua interpreter unavailable")
+    def test_unopened_workspace_on_renamed_output_without_follow(self):
+        old = restore["snapshot"](header + row.format("Alacritty", 0, "name:dev"), "")[1][0]
+        fingerprint = restore["title_hash"]("external")
+        saved = restore["replace"](old, monitor="DP-1", screen=(1920, 1080, fingerprint))
+        monitors = [dict(name="DP-2", description="external", disabled=False, mirrorOf="none")]
+        slot = restore["remap_monitors"]([saved], [], monitors)[0]
+        scripts = []
+        with patch.dict(restore["placement"].__globals__, command=lambda *args: scripts.append(args[-1]) or "ok"):
+            restore["placement"](slot, client(1))
+        harness = """
+for _,scenario in ipairs({"new", "assigned", "existing", "occupied", "active", "special", "visible", "unknown", "refused", "stale", "blocked"}) do
+    local a = {name="eDP-1",enabled=true,id=0}
+    local b = {name="DP-2",enabled=true,id=1,active_workspace={},width=1920,height=1080,x=0,y=0,scale=1,transform=0}
+    local origin={addressable_name="1",monitor=a,id=1}
+    a.active_workspace=origin
+    local dest={addressable_name="dev",monitor=a,id=3}
+    if scenario=="blocked" then b.active_workspace=nil end
+    local other={workspace=origin,pid=777,stable_id="foreign"}
+    local w={monitor=a,workspace=origin,pid=101,stable_id="00000001",mapped=true,
+             initial_class="Alacritty",class="Alacritty",size={x=800,y=600}}
+    local function move(t)
+        assert(t.window==w)
+        if t.workspace then
+            assert(scenario~="existing" and t.follow==false and t.workspace=="name:dev")
+            -- Hyprland normally creates on the focused monitor, irrespective of w.monitor.
+            if scenario=="assigned" then dest.monitor=b end
+            if scenario=="active" then a.active_workspace=dest end
+            if scenario=="unknown" then a.active_workspace=nil end
+            dest.special=scenario=="special"
+            dest.active=scenario=="visible"
+            w.workspace=dest; w.monitor=dest.monitor
+        end
+        return t
+    end
+    local function relocate(t)
+        assert(t.monitor==b and t.workspace==dest and (scenario=="new" or scenario=="refused"))
+        if scenario=="refused" then return {ok=false} end
+        dest.monitor=b; w.monitor=b
+        return t
+    end
+    local function noop(t) return t end
+    local hl={get_window=function() return w end,
+              get_workspace=function() if scenario=="existing" then return dest end end,
+              get_workspace_windows=function() return scenario=="occupied" and {w,other} or scenario=="stale" and {other} or {w} end,
+              get_windows=function() return {w,other} end, get_monitor=function(n) assert(n==b.name); return b end,
+              dispatch=function(t) return {ok=t.ok~=false} end,
+              dsp={window={move=move,float=noop,resize=noop},workspace={move=relocate}}}
+    local function place()
+""" + scripts[-1] + """
+    end
+    place()
+    assert(other.workspace==origin)
+    if scenario=="new" or scenario=="assigned" then
+        assert(w.monitor==b and w.workspace==dest and dest.monitor==b)
+    else
+        assert(w.monitor==a and dest.monitor==a)
+        if scenario=="existing" or scenario=="blocked" then
+            assert(w.workspace==origin)
+        else
+            -- A refused relocation leaves only our window on the wrong output.
+            -- The final inventory must still return wrong-destination.
+            assert(w.workspace==dest)
+        end
+    end
+end
+"""
+        subprocess.run(["/usr/bin/lua", "-E", "-"], input=harness, text=True,
+                       check=True, capture_output=True, timeout=2, env={})
+
+    def test_unnamed_special_workspace_can_be_saved(self):
+        data = header.replace("special:tools", "special") + row.format("Editor", 0, "special")
+        _, monitors, windows = restore["valid_snapshot"](data)
+        self.assertEqual((monitors[0][3], windows[0].workspace), ("special", "special"))
+
     def test_saved_splits_do_not_depend_on_capture_order(self):
         order = [1, 2, 3, 4, 0]
         _, saved = restore["snapshot"](header + tiled_rows([boxes[i] for i in order]), "current")
@@ -67,7 +176,7 @@ class SessionRestore(unittest.TestCase):
             restore["placement"](saved[0], client(1))
         harness = """
 local function test(multiple, stale)
-    local m={name="eDP-1",enabled=true,id=0,width=1920,height=1080,x=0,y=0,scale=1,transform=0}
+    local m={name="eDP-1",enabled=true,id=0,active_workspace={},width=1920,height=1080,x=0,y=0,scale=1,transform=0}
     local w={monitor=m,workspace={addressable_name="1"},initial_class="Alacritty",class="Alacritty",
              pid=101, stable_id=stale and "02" or "00000001",mapped=true,size={x=800,y=600}}
     local moved=0
@@ -82,6 +191,7 @@ local function test(multiple, stale)
     end
     local function identity(t) return t end
     local hl={get_workspace=function() return nil end,get_window=function() return w end,
+        get_monitor=function(n) assert(n==m.name); return m end,
         get_windows=function() return {w} end,get_monitors=function() return multiple and {m,m} or {m} end,
         dispatch=dispatch, dsp={window={move=identity,float=identity,resize=identity}}}
     local function apply()
@@ -402,6 +512,31 @@ class DurableSession(unittest.TestCase):
         self.assertEqual(self.latest.read_text(), self.old)
         self.assertFalse(list(self.state.glob(".session-*")))
 
+    def test_bad_same_session_backup_is_repaired_even_for_identical_input(self):
+        backup = self.state / "previous.tsv"
+        for data in (self.snap, restore["seal"](self.raw.replace("938", "936"), "before")):
+            self.latest.write_text(self.snap)
+            backup.write_text("truncated")
+            restore["save_locked"](self.state, data)
+            self.latest.write_text("damaged")
+            self.assertEqual(restore["load_snapshot"](self.state, "after"),
+                             restore["snapshot"](self.snap, ""))
+        self.latest.write_text(self.snap)
+        backup.write_text(self.old)
+        restore["save_locked"](self.state, self.snap)
+        self.assertEqual(backup.read_text(), self.old)
+
+    def test_checkpoint_resumes_after_skip_controller_dies(self):
+        restore["checkpoint"](self.state, self.runtime, "before", "--skip")
+        with patch.dict(self.env, command=MagicMock(side_effect=AssertionError("active controller"))):
+            restore["checkpoint"](self.state, self.runtime, "before", "--checkpoint")
+        with patch.dict(self.env, process_start=MagicMock(side_effect=ProcessLookupError),
+                        command=lambda *_: self.raw):
+            restore["checkpoint"](self.state, self.runtime, "before", "--checkpoint")
+        self.assertEqual(self.latest.read_text(), self.snap)
+        self.assertFalse((self.state / "skip-once").exists())
+        self.assertFalse((self.runtime / "rice-session.prepared").exists())
+
     def test_skip_once_cancel_and_duplicate_login(self):
         for mode in ["--skip", "--cancel", "--skip"]:
             restore["checkpoint"](self.state, self.runtime, "before", mode)
@@ -498,6 +633,17 @@ class DurableSession(unittest.TestCase):
         self.assertEqual((b.x - a.x - a.width, b.x + b.width), (16, 1266))
         self.assertEqual(restore["split_plan"]([a, b]), [(1, 2, "r", 618)])
 
+    def test_identical_displays_keep_the_surviving_connector(self):
+        _, _, windows = restore["valid_snapshot"](self.snap)
+        fingerprint = restore["title_hash"]("same display")
+        windows = [restore["replace"](w, monitor=name, screen=(1920, 1080, fingerprint))
+                   for w, name in zip(windows, ("DP-1", "DP-2"))]
+        current = [dict(name="DP-2", description="same display", mirrorOf="none", disabled=False),
+                   dict(name="DP-3", description="replacement", mirrorOf="none", disabled=False)]
+        saved_monitors = [(w.monitor, "1", False, "") for w in windows]
+        mapped = restore["remap_monitors"](windows, saved_monitors, current)
+        self.assertEqual([w.monitor for w in mapped], ["DP-3", "DP-2"])
+
     def test_fragmented_events_and_titles(self):
         stream = MagicMock()
         with patch.dict(self.env, select=SimpleNamespace(select=lambda *_: ([stream], [], []))):
@@ -518,7 +664,7 @@ class RestoreLoop(unittest.TestCase):
         self.live = []
         self.locked = False
         self.focus_ready = True
-        self.monitors = [dict(name="eDP-1", disabled=False, mirrorOf="none", focused=True,
+        self.monitors = [dict(id=0, name="eDP-1", disabled=False, mirrorOf="none", focused=True,
                               activeWorkspace={"address": "1"}, specialWorkspace={"address": ""})]
         self.version = "0.57.2"
         self.units = {}
@@ -680,7 +826,7 @@ class RestoreLoop(unittest.TestCase):
                     self.assertIn('"address:' + hex(i) + '"', code)
                     self.assertIn(f'"{i:08x}"', code)
                     self.assertIn(f"w.pid == {i}", code)
-                    self.assertNotIn("d.workspace", code)
+                    self.assertNotIn("d.workspace.switch", code)
                     self.assertNotIn("d.focus", code)
                     self.assertEqual(code.count("address:"), 1)
                 (self.root / "rice-session-restore.lock").unlink()
@@ -716,7 +862,8 @@ class RestoreLoop(unittest.TestCase):
         for code in self.actions:
             self.assertIn('hl.get_workspace("2")', code)
             self.assertIn("follow=false", code)
-            self.assertNotIn("d.workspace", code)
+            self.assertNotIn("d.workspace.switch", code)
+            self.assertNotIn("d.focus", code)
 
     def test_startup_reload_rechecks_live_windows_before_launch(self):
         self.events.append(b"configreloaded>>\nopenwindow>>a\n")
@@ -734,8 +881,46 @@ class RestoreLoop(unittest.TestCase):
     def test_target_not_ready_is_bounded(self):
         self.automatic = None
         self.run_restore()
-        self.assertEqual(self.now, 1.25 + 4)
+        self.assertEqual(self.now, 1.25 + 8)
         self.assertEqual((self.launches, self.actions), ([], []))
+
+    def test_slow_readiness_launches_once_after_five_seconds(self):
+        self.automatic = None
+        def ready():
+            if self.now >= 1.25 + 5:
+                self.automatic = set()
+            else:
+                self.assertFalse(self.launches)
+        self.on_wait = ready
+        self.run_restore()
+        self.run_restore()
+        self.assertEqual(len(self.launches), 3)
+
+    def test_only_readiness_failure_allows_one_checkpoint_retry(self):
+        self.automatic = None
+        self.run_restore()
+        self.assertTrue((self.root / "rice-session.incomplete").read_text().startswith("readiness "))
+        self.automatic = set()
+        with patch.dict(restore["checkpoint"].__globals__, Activity=lambda: None):
+            restore["checkpoint"](self.root, self.root, "current", "--checkpoint")
+        self.run_restore()
+        self.assertEqual(len(self.launches), 3)
+
+    def test_expired_readiness_does_not_launch_into_a_later_work_session(self):
+        self.automatic = None
+        self.run_restore()
+        self.automatic = set()
+        self.advance(60)
+        self.run_restore()
+        self.assertFalse(self.launches)
+
+    def test_count_only_cannot_confirm_a_window_on_wrong_monitor(self):
+        self.save(row.format("Alacritty", 0, 1))
+        self.monitors.append(dict(self.monitors[0], id=1, name="DP-2", focused=False))
+        self.live = [dict(client(1), monitor=1)]
+        self.run_restore()
+        self.assertIn("wrong-destination", self.results())
+        self.assertTrue((self.root / "rice-session.incomplete").exists())
 
     def test_conflicting_initial_and_current_class(self):
         self.live = [dict(client(1), initialClass="Other")]

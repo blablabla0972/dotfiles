@@ -320,6 +320,29 @@ FloatingWindow {
             }
 
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.divider }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: Tokens.spaceMd
+                visible: !!root.preferences?.issue || !!root.preferences?.draft
+                Label {
+                    Layout.fillWidth: true
+                    text: root.preferences?.issue || qsTr("Saving preferences…")
+                    wrapMode: Text.Wrap
+                }
+                SettingsActionButton {
+                    visible: !!root.preferences?.draft
+                    text: qsTr("Retry")
+                    enabled: !!root.preferences?.writable
+                    onClicked: root.preferences.retry()
+                }
+                SettingsActionButton {
+                    visible: !!root.preferences?.draft
+                    text: qsTr("Discard")
+                    enabled: !root.preferences?.busy
+                    onClicked: root.preferences.discard()
+                }
+            }
             Label {
                 Layout.fillWidth: true
                 Layout.margins: root.wide ? 24 : 16

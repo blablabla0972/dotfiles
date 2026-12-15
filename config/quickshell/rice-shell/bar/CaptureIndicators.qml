@@ -22,7 +22,9 @@ Rectangle {
 
         Repeater {
             id: repeater
-            model: [
+            model: !CaptureActivity.monitoringAvailable
+                ? [{ kind: "unavailable", icon: "󰅛", label: qsTr("Capture monitoring unavailable") }]
+                : [
                 { kind: "microphone", icon: "󰍬", label: qsTr("Microphone in use") },
                 { kind: "camera", icon: "󰄀", label: qsTr("Camera in use") },
                 { kind: "screen", icon: "󰍹", label: qsTr("Portal screen sharing active") }

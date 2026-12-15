@@ -1,16 +1,26 @@
 import base64
+import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
 BACKEND = Path(__file__).resolve().parents[1] / "config/quickshell/clipboard-history/clipboard.py"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=")
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", "."))
+PRIVATE_COMPOSITOR = (os.environ.get("RICE_PRIVATE_CLIPBOARD_TEST") == "1"
+                      and RUNTIME.parent == Path("/tmp") and RUNTIME.name.startswith("rice-lab.")
+                      and Path.home() == RUNTIME / "home"
+                      and os.environ.get("WAYLAND_DISPLAY") == "wayland-1"
+                      and (RUNTIME / "wayland-1").is_socket())
 
 
 @unittest.skipUnless(shutil.which("cliphist") and shutil.which("file"), "cliphist and file required")
@@ -28,7 +38,8 @@ class ClipboardHistoryTests(unittest.TestCase):
                           "(root / 'copy-args').write_text(json.dumps(sys.argv[1:]))\n")
         copier.chmod(0o755)
         self.env = {**os.environ, "HOME": str(self.home), "XDG_CACHE_HOME": str(self.home / "cache"),
-                    "XDG_CONFIG_HOME": str(self.home / "config"), "PATH": f"{bindir}:{os.environ['PATH']}"}
+                    "XDG_CONFIG_HOME": str(self.home / "config"), "XDG_STATE_HOME": str(self.home / "state"),
+                    "XDG_RUNTIME_DIR": str(self.home), "PATH": f"{bindir}:{os.environ['PATH']}"}
         self.env.pop("CLIPHIST_DB_PATH", None)
 
     def backend(self, action, entry=None):
@@ -115,7 +126,236 @@ class ClipboardHistoryTests(unittest.TestCase):
         self.assertIn("error", json.loads(result.stdout))
         self.assertEqual(len(self.backend("list")["entries"]), 1)
 
+    def test_privacy_markers_never_reach_the_history_command(self):
+        probe = self.home / "bin/cliphist"
+        probe.write_text('#!/bin/sh\ntouch "$HOME/observed"\n')
+        probe.chmod(0o700)
+        for state in ("sensitive", "clear", "nil", "unknown"):
+            with self.subTest(state=state):
+                (self.home / "observed").unlink(missing_ok=True)
+                result = subprocess.run([sys.executable, str(BACKEND), "capture-store"],
+                                        input=b"private fixture", env=dict(self.env, CLIPBOARD_STATE=state),
+                                        capture_output=True, timeout=3)
+                self.assertEqual(result.returncode, 0)
+                self.assertFalse((self.home / "observed").exists())
+        subprocess.run([sys.executable, str(BACKEND), "capture-store"], input=b"ordinary",
+                       env=dict(self.env, CLIPBOARD_STATE="data"), check=True, timeout=3)
+        self.assertTrue((self.home / "observed").exists())
 
+    def test_capture_enforces_entry_and_byte_limits(self):
+        for index in range(751):
+            subprocess.run(["cliphist", "-max-items", "1000", "store"], input=f"fixture {index}".encode(),
+                           env=self.env, check=True, capture_output=True)
+        command = [sys.executable, str(BACKEND), "capture-store"]
+        subprocess.run(command, input=b"retention boundary", env=self.env, check=True, capture_output=True)
+        retained = self.backend("list")["entries"]
+        self.assertEqual(len(retained), 750)
+        self.assertEqual((retained[0]["preview"], retained[-1]["preview"]), ("retention boundary", "fixture 2"))
+        subprocess.run(command, input=b"x" * 5_000_001, env=self.env, check=True, capture_output=True)
+        self.assertEqual(self.backend("list")["entries"], retained)
+
+    def test_dead_subscription_cannot_record_after_resume(self):
+        owner, callback = socket.socketpair()
+        with callback:
+            owner.close()
+            subprocess.run([sys.executable, str(BACKEND), "capture-store", "watch"],
+                           input=b"stale", env=self.env, stdout=callback, check=True, timeout=3)
+        self.assertEqual(self.backend("list"), {"entries": []})
+
+    def test_owner_disconnect_during_read_discards_the_event(self):
+        lock = self.home / "state/rice-clipboard/capture.lock"
+
+        def reading():
+            if not lock.exists():
+                return False
+            with lock.open() as probe:
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return True
+            return False
+
+        owner, callback = socket.socketpair()
+        with owner, callback, subprocess.Popen([sys.executable, str(BACKEND), "capture-store", "watch"],
+                                               env=self.env, stdin=subprocess.PIPE, stdout=callback) as store:
+            wait_for(reading)
+            owner.close()
+            store.communicate(input=b"interrupted", timeout=3)
+            self.assertEqual(store.returncode, 0)
+        self.assertEqual(self.backend("list"), {"entries": []})
+
+
+def wait_for(predicate):
+    until = time.monotonic() + 5
+    while not predicate():
+        if time.monotonic() >= until:
+            raise AssertionError("clipboard state did not settle")
+        time.sleep(.05)
+
+
+class ClipboardStartupTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.state = self.root / "rice-clipboard"
+        self.state.mkdir()
+        self.env = dict(os.environ, XDG_RUNTIME_DIR=temp.name, XDG_STATE_HOME=temp.name,
+                        PATH=f"{temp.name}:{os.environ['PATH']}")
+
+    def start(self, script):
+        paste = self.root / "wl-paste"
+        paste.write_text("#!/bin/sh\n" + script)
+        paste.chmod(0o700)
+        process = subprocess.Popen([sys.executable, str(BACKEND), "capture-watch"], env=self.env,
+                                   start_new_session=True, stdout=subprocess.DEVNULL)
+
+        def stop():
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=5)
+        self.addCleanup(stop)
+        return process
+
+    def action(self, name):
+        result = subprocess.check_output([sys.executable, str(BACKEND), "capture-" + name],
+                                         env=self.env, timeout=7)
+        return json.loads(result)["capture"]
+
+    def test_status_probe_cannot_claim_the_watcher_slot(self):
+        with (self.state / "capture.lock").open("a") as reader, (self.root / "rice-clipboard-watcher.lock").open("a") as probe:
+            for handle in (reader, probe):
+                fcntl.flock(handle, fcntl.LOCK_EX)
+            process = self.start('shift; "$@" </dev/null; exec sleep 30')
+            with self.assertRaises(subprocess.TimeoutExpired):
+                process.wait(timeout=.3)
+        wait_for(lambda: self.action("status") == "active")
+
+    def test_failed_resume_never_clears_pause(self):
+        marker = self.state / "paused"
+        marker.touch()
+        self.start("exit 0")
+        wait_for(lambda: self.action("status") == "paused")
+        self.assertEqual(self.action("resume"), "unavailable")
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.action("status"), "paused")
+
+    def test_unremovable_pause_marker_never_reports_active(self):
+        # A directory is unremovable even if the test runs with elevated privileges.
+        marker = self.state / "paused"
+        marker.mkdir()
+        self.start('shift; "$@" </dev/null; exec sleep 30')
+        wait_for(lambda: self.action("status") == "paused")
+        self.assertEqual(self.action("resume"), "unavailable")
+        self.assertEqual(self.action("status"), "paused")
+
+    def test_abandoned_resume_leaves_the_subscription_paused(self):
+        marker = self.state / "paused"
+        marker.touch()
+        self.start('shift; "$@" </dev/null; exec sleep 30')
+        wait_for(lambda: self.action("status") == "paused")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+            client.connect(str(self.root / "rice-clipboard.sock"))
+            client.sendall(b"capture-resume")
+        self.assertEqual(self.action("status"), "paused")
+        self.assertTrue(marker.exists())
+        self.assertEqual(self.action("resume"), "active")
+        self.assertEqual(self.action("status"), "active")
+
+    def test_watcher_stops_reporting_active_when_subscription_dies(self):
+        process = self.start('echo $$ > "$XDG_RUNTIME_DIR/child"; shift; "$@" </dev/null; exec sleep 30')
+        wait_for(lambda: self.action("status") == "active")
+        os.kill(int((self.root / "child").read_text()), signal.SIGKILL)
+        self.assertNotEqual(process.wait(timeout=5), 0)
+        self.assertEqual(self.action("status"), "unavailable")
+
+
+@unittest.skipUnless(PRIVATE_COMPOSITOR, "requires the private clipboard compositor fixture")
+class ClipboardCaptureWatcherTest(unittest.TestCase):
+    def test_pause_drops_current_selection_and_survives_watcher_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            env = dict(os.environ, CLIPHIST_DB_PATH=str(root / "db"), XDG_STATE_HOME=str(root / "state"))
+            command = [sys.executable, str(BACKEND)]
+
+            def backend(action):
+                return json.loads(subprocess.check_output([*command, action], env=env, timeout=10))
+
+            def copy(value):
+                subprocess.run(["wl-copy", "--type", "text/plain", value], env=env, check=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+
+            def start():
+                return subprocess.Popen([*command, "capture-watch"], env=env, start_new_session=True,
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            def stop(process):
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=5)
+
+            def contents():
+                return [entry["preview"] for entry in backend("list")["entries"]]
+
+            def start_legacy():
+                return subprocess.Popen(["wl-paste", "--watch", "cliphist", "store"], env=env,
+                                        start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+            marker = Path(env["XDG_STATE_HOME"]) / "rice-clipboard/paused"
+            legacy = start_legacy()
+            try:
+                copy("synthetic legacy watcher")
+                wait_for(lambda: "synthetic legacy watcher" in contents())
+                duplicate = start()
+                try:
+                    self.assertEqual(duplicate.wait(timeout=5), 0)
+                finally:
+                    stop(duplicate)
+                self.assertEqual(backend("capture-status"), {"capture": "unavailable"})
+                self.assertEqual(backend("capture-pause"), {"capture": "unavailable"})
+                self.assertFalse(marker.exists())
+            finally:
+                stop(legacy)
+
+            watcher = start()
+            try:
+                wait_for(lambda: backend("capture-status") == {"capture": "active"})
+                legacy = start_legacy()
+                try:
+                    wait_for(lambda: backend("capture-status") == {"capture": "unavailable"})
+                    self.assertEqual(backend("capture-pause"), {"capture": "unavailable"})
+                    self.assertFalse(marker.exists())
+                finally:
+                    stop(legacy)
+                if b"--sensitive" in subprocess.run(["wl-copy", "--help"], capture_output=True).stdout:
+                    subprocess.run(["wl-copy", "--sensitive", "synthetic marked selection"], env=env,
+                                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                copy("synthetic before pause")
+                wait_for(lambda: "synthetic before pause" in contents())
+                self.assertNotIn("synthetic marked selection", contents())
+                self.assertEqual(backend("capture-pause"), {"capture": "paused"})
+                self.assertEqual(backend("capture-pause"), {"capture": "paused"})
+                copy("synthetic private clipboard selection")
+                self.assertNotIn("synthetic private clipboard selection", contents())
+                stop(watcher)
+                watcher = start()
+                wait_for(lambda: backend("capture-status") == {"capture": "paused"})
+                self.assertEqual(backend("capture-resume"), {"capture": "active"})
+                self.assertEqual(backend("capture-resume"), {"capture": "active"})
+                self.assertNotIn("synthetic private clipboard selection", contents())
+                stop(watcher)
+                watcher = start()
+                wait_for(lambda: backend("capture-status") == {"capture": "active"})
+                for index in range(5):
+                    self.assertEqual(backend("capture-pause"), {"capture": "paused"})
+                    copy(f"synthetic rapid private {index}")
+                    self.assertEqual(backend("capture-resume"), {"capture": "active"})
+                copy("synthetic after resume")
+                wait_for(lambda: "synthetic after resume" in contents())
+                self.assertFalse(any("rapid private" in item for item in contents()))
+                self.assertNotIn("synthetic private clipboard selection", contents())
+            finally:
+                stop(watcher)
 
 @unittest.skipUnless(shutil.which("qml6"), "qml6 required")
 class ClipboardPasteTimerTest(unittest.TestCase):
@@ -250,6 +490,179 @@ ShellRoot {
                 self.assertEqual(stat.read_text().rsplit(")", 1)[1].split()[0], "Z")
             except FileNotFoundError:
                 pass
+
+
+@unittest.skipUnless(PRIVATE_COMPOSITOR and shutil.which("quickshell") and shutil.which("wtype"),
+                     "requires Quickshell and wtype in the private compositor fixture")
+class ClipboardOverlayRuntimeTest(unittest.TestCase):
+    def test_slow_destructive_actions_escape_empty_target_and_copy(self):
+        from qml_fixture import copy_component, isolated_qs_env, offline_material
+
+        with tempfile.TemporaryDirectory(prefix="rice-clipboard-overlay-") as directory:
+            base = Path(directory)
+            shell_dir = base / "rice-shell"
+            (shell_dir / "overlays").mkdir(parents=True)
+            (base / "clipboard-history").mkdir()
+            copy_component(shell_dir, "overlays/ClipboardHistory.qml")
+            offline_material(shell_dir)
+            for name in ("GlassSurface.qml", "glass-rim.vert.qsb", "glass-rim.frag.qsb"):
+                shutil.copyfile(BACKEND.parent.parent / "rice-shell/theme" / name, shell_dir / "theme" / name)
+            (shell_dir / "theme/qmldir").write_text("singleton Tokens 1.0 Tokens.qml\nGlassSurface 1.0 GlassSurface.qml\n")
+            backend = base / "clipboard-history/clipboard.py"
+            backend.write_text('''#!/usr/bin/env python3
+import json, os, sys, time
+from pathlib import Path
+action = sys.argv[1] if len(sys.argv) > 1 else ""
+log = Path(os.environ["HOME"]) / "clipboard-actions.log"
+if action == "version": print("db-path\\t" + str(Path(os.environ["HOME"]) / "db"))
+elif action == "list":
+    actions = log.read_text().splitlines() if log.exists() else []
+    if "wipe-finished" not in actions:
+        if "delete-finished" not in actions:
+            print("1\\tfirst clipboard")
+        print("2\\tsecond clipboard")
+elif action == "capture-status":
+    attempts = log.with_name("probe")
+    if not attempts.exists():
+        attempts.touch()
+        print(json.dumps({"capture": "paused"}))
+    else: print(json.dumps({"capture": "active"}))
+elif action == "capture-resume": raise SystemExit(1)
+elif action in {"delete", "wipe"}:
+    log.open("a").write(action + "-started\\n")
+    time.sleep(.65)
+    log.open("a").write(action + "-finished\\n")
+    print(json.dumps({"ok": True}))
+elif action == "copy":
+    log.open("a").write("copy\\n")
+    print(json.dumps({"ok": True}))
+else: raise SystemExit(1)
+''')
+            bindir = base / "bin"
+            bindir.mkdir()
+            cli = bindir / "cliphist"
+            cli.write_text(f'#!{sys.executable}\nimport os, sys\n'
+                           f'os.execv(sys.executable, [sys.executable, {str(backend)!r}, sys.argv[-1]])\n')
+            focus = bindir / "hyprctl"
+            focus.write_text("#!/bin/sh\nprintf '{}\\n'\n")
+            for stub in (cli, focus):
+                stub.chmod(0o700)
+            script = shell_dir / "shell.qml"
+            script.write_text('''import QtQuick
+import Quickshell
+import Quickshell.Io
+import "overlays"
+ShellRoot {
+    id: root
+    ClipboardHistory { id: clip; reducedMotion: true }
+    Component.onCompleted: clip.showOn(Quickshell.screens[0])
+    Process {
+        id: escapeKey
+        command: ["wtype", "-s", "150", "-k", "Escape", "-s", "50"]
+        onExited: code => { if (code) root.fail("Escape injection failed"); }
+    }
+    function control(name, item = clip.contentItem) {
+        if (item.objectName === name) return item;
+        for (const child of item.children) {
+            const object = control(name, child);
+            if (object) return object;
+        }
+        return null;
+    }
+    function submit() {
+        const submit = control("clipboard-confirm-submit");
+        if (!submit.visible || !submit.enabled) return fail("confirmation button unavailable");
+        submit.clicked();
+        escapeKey.running = true;
+    }
+    Timer {
+        id: scenario
+        interval: 35; repeat: true; running: true
+        property int phase: -3
+        onTriggered: {
+            if (escapeKey.running) return;
+            const capture = root.control("clipboard-capture");
+            if (phase < 0) {
+                if (!capture?.enabled || !capture.visible) return;
+                if (phase === -3 && clip.captureState === "paused") {
+                    capture.clicked();
+                    phase++;
+                } else if (phase === -2 && clip.captureState === "unavailable") {
+                    if (capture.text !== "Kiểm tra lại") return root.fail("stale paused label");
+                    capture.clicked();
+                    phase++;
+                } else if (phase === -1 && clip.captureState === "active") {
+                    phase++;
+                }
+                return;
+            }
+            const paste = root.control("clipboard-action-paste");
+            const copy = root.control("clipboard-action-copy");
+            const status = root.control("clipboard-action-status");
+            if (phase === 0) {
+                if (!clip.fresh || clip.target === null || !paste) return;
+                if (clip.entries.length !== 2) return root.fail("history not loaded");
+                if (clip.target !== "" || paste.enabled || !status.visible
+                        || !status.text.includes("Không có cửa sổ đích"))
+                    return root.fail("paste did not explain missing destination");
+                clip.choose("paste");
+                if (clip.busy) return root.fail("empty-target paste started");
+                if (!copy.enabled) return root.fail("copy disabled without destination");
+                copy.clicked();
+                phase = 1;
+            } else if (phase === 1 && !clip.presented) {
+                clip.showOn(null, "0x123");
+                phase = 2;
+            } else if (phase === 2 && clip.fresh && paste?.enabled) {
+                root.control("clipboard-action-delete").clicked();
+                if (clip.confirm !== "delete") return root.fail("delete did not ask for confirmation");
+                escapeKey.running = true;
+                phase = 3;
+            } else if (phase === 3 && !clip.confirm) {
+                if (!clip.presented || clip.busy) return root.fail("Escape did not cancel confirmation");
+                root.control("clipboard-action-delete").clicked();
+                root.submit();
+                phase = 4;
+            } else if (phase === 4 || phase === 6) {
+                if (!clip.destructivePending || !clip.presented || !status.visible
+                        || status.text !== "Đang xóa…" || root.control("clipboard-confirm-cancel").visible
+                        || root.control("clipboard-confirm-submit").visible)
+                    return root.fail("Escape changed the submitted operation, pending=" + clip.destructivePending
+                                     + ", status=" + status.text + ", confirm=" + clip.confirm);
+                clip.choose(phase === 4 ? "delete" : "wipe");
+                if (clip.confirm) return root.fail("operation accepted duplicate submission");
+                phase++;
+            } else if (phase === 5 && !clip.destructivePending && clip.fresh) {
+                if (!clip.presented || clip.error || clip.entries.length !== 1 || clip.selectedId !== "2")
+                    return root.fail("delete completion failed");
+                clip.confirm = "wipe";
+                root.submit();
+                phase = 6;
+            } else if (phase === 7 && !clip.destructivePending && clip.fresh) {
+                if (!clip.presented || clip.error || clip.entries.length)
+                    return root.fail("wipe completion failed");
+                console.log("CLIPBOARD_OVERLAY_OK");
+                Qt.quit();
+            }
+        }
+    }
+    function fail(message) { console.error("CLIPBOARD_OVERLAY_FAIL " + message); Qt.exit(1); }
+    Timer {
+        interval: 6000; running: true
+        onTriggered: root.fail("timed out at phase " + scenario.phase + ", fresh=" + clip.fresh
+                               + ", target=" + clip.target + ", confirm=" + clip.confirm + ", error=" + clip.error)
+    }
+}
+''')
+            env = dict(isolated_qs_env(base), QT_QPA_PLATFORM="wayland",
+                       XDG_RUNTIME_DIR=str(RUNTIME), WAYLAND_DISPLAY="wayland-1", PATH=f"{bindir}:{os.environ['PATH']}")
+            result = subprocess.run(["quickshell", "--path", str(script), "--no-color"],
+                                    env=env, capture_output=True, text=True, timeout=8)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output[-3000:])
+            self.assertIn("CLIPBOARD_OVERLAY_OK", output)
+            actions = (Path(env["HOME"]) / "clipboard-actions.log").read_text().splitlines()
+            self.assertEqual(actions, ["copy", "delete-started", "delete-finished", "wipe-started", "wipe-finished"])
 
 
 if __name__ == "__main__":

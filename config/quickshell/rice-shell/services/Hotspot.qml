@@ -18,6 +18,9 @@ QtObject {
     property bool canConfigure: false
     property bool profileConfigured: false
     property bool confirmationRequired: false
+    property string confirmationReason: ""
+    property bool wifiEnabledByAttempt: false
+    property bool wifiIdle: false
     property bool clientConflict: false
     property string ssid: ""
     property string security: ""
@@ -29,8 +32,11 @@ QtObject {
     property int _requestSequence: 0
     property int _pendingRequest: -1
     property int _restartCount: 0
+    property bool _reconciling: false
+    property bool _discardWorker: false
     property string _confirmationToken: ""
 
+    signal snapshotChanged()
     signal operationFinished(string operation, bool ok, string message)
     signal savedPasswordRead(int requestId, string password, string error)
 
@@ -46,6 +52,7 @@ QtObject {
         if (busy) return;
         confirmationRequired = false;
         _confirmationToken = "";
+        wifiEnabledByAttempt = false;
         errorMessage = "";
         if (active) {
             sendRequest("stop", {});
@@ -64,13 +71,15 @@ QtObject {
         return sendRequest("read-password", {}) ? _pendingRequest : -1;
     }
 
-    function confirmStart(): void {
+    function confirmStart(restoreWifiOnFailure: bool): void {
         if (!confirmationRequired || _confirmationToken.length === 0 || busy) return;
-        var token = _confirmationToken;
+        const details = {confirmationToken: _confirmationToken};
+        if (confirmationReason === "enable-radio" && restoreWifiOnFailure)
+            details.restoreWifiOnFailure = true;
         confirmationRequired = false;
         _confirmationToken = "";
         errorMessage = "";
-        sendRequest("start", {confirmationToken: token});
+        sendRequest("start", details);
     }
 
     function cancelConfirmation(): void {
@@ -80,6 +89,7 @@ QtObject {
     }
 
     function sendRequest(operation: string, details: var): bool {
+        if (_discardWorker || (_reconciling && operation !== "status")) return false;
         if (_pendingRequest >= 0 || !backendProcess.running) {
             if (!backendProcess.running) errorMessage = "NetworkManager service is unavailable.";
             return false;
@@ -91,7 +101,7 @@ QtObject {
         var serialized = JSON.stringify(request) + "\n";
         _pendingRequest = requestId;
         pendingOperation = operation;
-        busy = operation !== "status";
+        busy = _reconciling || operation !== "status";
         if (operation === "start") {
             lifecycleState = "starting";
             tileStatus = "Starting…";
@@ -120,15 +130,25 @@ QtObject {
         upstreamStatus = String(snapshotValue.upstreamStatus || "");
         lifecycleState = String(snapshotValue.state || "unavailable");
         clientConflict = snapshotValue.clientConflict === true;
+        wifiIdle = snapshotValue.wifiIdle === true;
+        if (!wifiIdle && snapshotValue.wifiWaiting !== true) wifiEnabledByAttempt = false;
         if (snapshotValue.error) errorMessage = String(snapshotValue.error);
-        if (confirmationRequired && (!clientConflict || oldDeviceName !== deviceName)) {
+        if (confirmationRequired && ((confirmationReason === "enable-radio" ? snapshotValue.wifiEnabled !== false : !clientConflict)
+                                     || oldDeviceName !== deviceName)) {
             confirmationRequired = false;
             _confirmationToken = "";
             errorMessage = "Wi-Fi state changed; review the hotspot before starting.";
         }
+        snapshotChanged();
+    }
+
+    function discardWorker(): void {
+        _discardWorker = true;
+        backendProcess.signal(9);
     }
 
     function handleBackendLine(line: string): void {
+        if (_discardWorker) return;
         var message;
         try {
             message = JSON.parse(line);
@@ -138,6 +158,18 @@ QtObject {
         }
         const isReply = message.requestId !== undefined && message.requestId !== null;
         if (isReply && message.requestId !== _pendingRequest) return;
+        // Ignore unsolicited startup data until the replacement has answered
+        // a new status request. Never replay the interrupted operation.
+        const recovering = _reconciling;
+        if (recovering) {
+            if (!isReply || pendingOperation !== "status") return;
+            if (message.ok !== true || !message.snapshot || typeof message.snapshot.available !== "boolean"
+                    || message.snapshot.state === "starting" || message.snapshot.state === "stopping") {
+                discardWorker();
+                return;
+            }
+            _reconciling = false;
+        }
         if (message.snapshot) {
             if (!available && message.ok === true && message.snapshot.available === true) errorMessage = "";
             applySnapshot(message.snapshot);
@@ -146,9 +178,11 @@ QtObject {
             if (message.ok === true && pendingOperation === "status") _restartCount = 0;
             _pendingRequest = -1;
             operationTimeout.stop();
+            recoveryTimeout.stop();
             busy = false;
             var operation = pendingOperation;
             pendingOperation = "";
+            if (recovering) return;
             if (operation === "read-password") {
                 const password = message.ok === true && typeof message.password === "string" ? message.password : "";
                 savedPasswordRead(message.requestId, password, password ? ""
@@ -156,12 +190,22 @@ QtObject {
                 return;
             }
             if (message.confirmationRequired === true) {
+                confirmationReason = String(message.confirmationReason || "client-conflict");
                 confirmationRequired = true;
                 _confirmationToken = String(message.confirmationToken || "");
             }
+            if (operation === "status" && !message.snapshot) {
+                wifiIdle = false;
+                wifiEnabledByAttempt = false;
+            }
+            if (message.wifiEnabledByAttempt === true)
+                wifiEnabledByAttempt = message.snapshot != null && (wifiIdle || message.snapshot.wifiWaiting === true);
+            else if (operation !== "status" && message.ok === true) wifiEnabledByAttempt = false;
             if (message.error) {
                 errorMessage = String(message.error);
-            } else if (message.ok === true) {
+                if (wifiEnabledByAttempt && !message.confirmationRequired && !errorMessage.includes("Wi-Fi may remain enabled"))
+                    errorMessage += " Wi-Fi may remain enabled; turn it off manually if desired.";
+            } else if (message.ok === true && !(operation === "status" && wifiEnabledByAttempt)) {
                 errorMessage = "";
             }
             operationFinished(operation, message.ok === true,
@@ -184,17 +228,24 @@ QtObject {
             // The helper sends only credential-free diagnostics to stderr; discard them.
             onRead: _line => {}
         }
+        onStarted: {
+            if (root._reconciling) root.sendRequest("status", {});
+        }
         onExited: (code) => {
             var op = root.pendingOperation;
-            root.busy = false;
+            root._discardWorker = false;
+            if (op) root._reconciling = true;
+            root.busy = root._reconciling && root._restartCount < 2;
             root._pendingRequest = -1;
             root.pendingOperation = "";
             root.operationTimeout.stop();
+            root.recoveryTimeout.stop();
             root.confirmationRequired = false;
             root._confirmationToken = "";
             root.applySnapshot({tileStatus: "Service unavailable"});
-            if (op && op.length > 0) {
-                root.operationFinished(op, false, "Hotspot backend service stopped.");
+            if (op && op !== "status") {
+                root.errorMessage = "Hotspot service stopped before confirming the result. Check the current network state.";
+                root.operationFinished(op, false, root.errorMessage);
             }
             if (root._restartCount < 2) {
                 root._restartCount += 1;
@@ -210,15 +261,20 @@ QtObject {
         interval: 20000
         repeat: false
         onTriggered: {
-            var op = root.pendingOperation;
-            root.busy = false;
-            root._pendingRequest = -1;
-            root.pendingOperation = "";
-            root.errorMessage = "NetworkManager request timed out.";
-            if (op && op.length > 0) {
-                root.operationFinished(op, false, "NetworkManager request timed out.");
-            }
+            // The worker may still mutate NetworkManager. Keep ownership until
+            // its correlated reply or exit, including for a slow status query.
+            root.busy = true;
+            root.recoveryTimeout.restart();
+            root.errorMessage = "NetworkManager request is taking longer than expected; waiting for its result.";
         }
+    }
+
+    // Allow a slow reply for another 40 seconds, then wait for confirmed
+    // process exit before starting a replacement. Retries are capped above.
+    property Timer recoveryTimeout: Timer {
+        interval: 40000
+        repeat: false
+        onTriggered: root.discardWorker()
     }
 
     property Timer restartTimer: Timer {

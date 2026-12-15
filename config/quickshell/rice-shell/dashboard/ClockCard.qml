@@ -64,6 +64,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
+            // Keep 24-hour time in every locale, including en_US.
             text: Qt.formatDateTime(clock.date, "hh:mm")
             font.pixelSize: 38
             font.weight: Font.DemiBold
@@ -76,7 +77,7 @@ Rectangle {
         Text {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignVCenter
-            text: Qt.formatDateTime(clock.date, "dddd, d MMMM yyyy")
+            text: Qt.locale().toString(clock.date, "dddd, d MMMM yyyy")
             font.family: Tokens.fontFamily
             font.pixelSize: Tokens.textBody
             font.weight: Font.Medium

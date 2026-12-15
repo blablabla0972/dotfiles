@@ -132,10 +132,10 @@ FocusScope {
             visible: root.activePage === "wifi"
             text: {
                 switch (root.vpnState) {
-                case "active": return qsTr("VPN connected");
-                case "inactive": return qsTr("VPN disconnected");
-                case "unavailable": return qsTr("VPN status unavailable");
-                default: return qsTr("Checking VPN…");
+                case "active": return qsTr("NetworkManager VPN active");
+                case "inactive": return qsTr("No NetworkManager VPN detected");
+                case "unavailable": return qsTr("NetworkManager VPN status unavailable");
+                default: return qsTr("Checking NetworkManager VPN…");
                 }
             }
             font.family: Tokens.fontFamily

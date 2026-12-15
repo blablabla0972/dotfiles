@@ -27,10 +27,12 @@ PanelWindow {
         - 2 * Tokens.spaceSm - (barInset ? 0 : IslandState.targetDimensions(IslandState.State.ACTIVITY).width))
     readonly property int leftBudget: Math.floor(remainingWidth * (barInset ? 0.30 : 0.5))
     readonly property int rightBudget: remainingWidth - leftBudget
-    readonly property var battery: UPower.displayDevice
+    readonly property var battery: SystemTelemetry.battery
     readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
     readonly property bool wifiConnected: wifiEnabled && Networking.devices.values.some(
         device => device.type === DeviceType.Wifi && device.connected)
+    readonly property bool wiredConnected: Networking.devices.values.some(
+        device => device.type === DeviceType.Wired && device.connected)
     readonly property string wifiStatusText: !Networking.wifiHardwareEnabled ? qsTr("Unavailable")
         : !wifiEnabled ? qsTr("Off") : wifiConnected ? qsTr("Connected") : qsTr("On")
     readonly property var bluetoothAdapter: Bluetooth.defaultAdapter
@@ -53,7 +55,14 @@ PanelWindow {
     margins.top: barInset
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "rice-bar"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: statusTray.keyboardMode ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    mask: Region {
+        Region { item: workspacesSurface; radius: Math.floor(workspacesSurface.radius) }
+        Region { item: statusSurface; radius: Math.floor(statusSurface.radius) }
+    }
+    readonly property bool trayFocused: statusTray.keyboardMode
+    function focusTray(): void { statusTray.moveFocus(1, -1); }
+    function releaseTray(): void { statusTray.releaseFocus(); }
 
     Component.onCompleted: {
         if (Networking.canCheckConnectivity) Networking.checkConnectivity();
@@ -130,6 +139,7 @@ PanelWindow {
             Overflow {
                 id: workspaceOverflow
                 row: workspaces
+                scrollLocked: workspaces.wheelLocked
                 ink: workspacesSurface.foreground
 
                 Workspaces {
@@ -163,7 +173,9 @@ PanelWindow {
                 reduceMotion: barRoot.reduceMotion
                 visible: ScreenRecorder.recording
                 text: "●"
-                label: qsTr("Screen recording in progress")
+                label: !ScreenRecorder.statusKnown ? qsTr("Recording status unavailable; last known active")
+                    : ScreenRecorder.stopping || ScreenRecorder.state === "deactivating" ? qsTr("Stopping screen recording")
+                    : ScreenRecorder.activity?.output ? qsTr("Screen recording in progress") : qsTr("Waiting for recorder")
                 tint: Tokens.danger
                 onClicked: barRoot.requestDashboard("Home")
             }
@@ -179,7 +191,7 @@ PanelWindow {
                 ink: statusSurface.foreground
                 scrollLocked: barRoot.connectivityMenuOpen
                 visible: barRoot.presentation.showTray || barRoot.presentation.showConnectivity
-                    || (barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery)
+                    || (barRoot.presentation.showBattery && SystemTelemetry.hasBattery)
 
                 WheelHandler {
                     enabled: statusOverflow.interactive
@@ -199,6 +211,7 @@ PanelWindow {
                     StatusTray {
                         reduceMotion: barRoot.reduceMotion
                         id: statusTray
+                        onRevealIcon: icon => statusOverflow.reveal(icon)
                         objectName: "bar-system-tray"
                         visible: barRoot.presentation.showTray
                         hideNetworkApplet: barRoot.presentation.showConnectivity
@@ -212,10 +225,12 @@ PanelWindow {
                         onActiveFocusChanged: if (activeFocus) statusOverflow.reveal(internetPill)
                         objectName: "bar-connectivity"
                         visible: barRoot.presentation.showConnectivity
-                        text: "󰖩"
+                        text: barRoot.wiredConnected ? "󰈀" : "󰖩"
                         glyph: true
-                        label: qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
-                        tint: barRoot.wifiConnected ? statusSurface.foreground
+                        label: barRoot.wiredConnected
+                            ? (barRoot.wifiConnected ? qsTr("Ethernet and Wi-Fi connected") : qsTr("Ethernet connected"))
+                            : qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
+                        tint: barRoot.wiredConnected || barRoot.wifiConnected ? statusSurface.foreground
                             : statusSurface.mutedForeground
                         selected: barRoot.connectivityMenuPage === "wifi"
                         suppressTooltip: barRoot.connectivityMenuOpen
@@ -246,10 +261,10 @@ PanelWindow {
                     RowLayout {
                         id: batteryStatus
                         objectName: "bar-battery"
-                        visible: barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery
+                        visible: barRoot.presentation.showBattery && SystemTelemetry.hasBattery
                         spacing: Tokens.spaceXs
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Battery %1%").arg(Math.round(barRoot.battery.percentage * 100))
+                        Accessible.name: qsTr("Battery %1%").arg(SystemTelemetry.charge)
 
                         Text {
                             text: barRoot.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰁹"
@@ -259,7 +274,7 @@ PanelWindow {
                         }
 
                         Text {
-                            text: qsTr("%1%").arg(Math.round(barRoot.battery.percentage * 100))
+                            text: qsTr("%1%").arg(SystemTelemetry.charge)
                             font.family: Tokens.fontFamily
                             font.pixelSize: Tokens.textSmall
                             font.features: ({ tnum: 1 })

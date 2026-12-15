@@ -1,7 +1,7 @@
 .pragma library
 
-// Keep apps outside the shell/IDE cgroup. A failed service
-// registration falls back to exec; positional arguments never become shell code.
+// Type=exec acknowledges execve. A failed registration falls back to a
+// detached Popen, which also reports execve errors before returning.
 function launchContext(app, terminal, home) {
     if (!app || !app.command || app.command.length === 0) return null;
     var command = Array.from(app.command);
@@ -9,9 +9,13 @@ function launchContext(app, terminal, home) {
         command = [(terminal || "").trim() || "alacritty", "-e"].concat(command);
     return {
         command: ["sh", "-c",
-            'systemd-run --user --quiet --collect --slice=app.slice --service-type=exec --expand-environment=no '
+            'command -v "$1" >/dev/null 2>&1 || exit 127; '
+            + (app.runInTerminal ? 'command -v "$3" >/dev/null 2>&1 || exit 127; ' : "")
+            + 'timeout -k 1 5 systemd-run --user --quiet --collect --slice=app.slice --service-type=exec --expand-environment=no '
             + '--property=ExitType=cgroup --property=OOMPolicy=continue '
-            + '--working-directory="$PWD" -- "$@" && exit 0; exec "$@"',
+            + '--working-directory="$PWD" -- "$@"; rc=$?; '
+            + 'case $rc in 0|124|137) exit "$rc";; esac; '
+            + 'exec python3 -ISc \'import subprocess,sys; subprocess.Popen(sys.argv[1:], start_new_session=True)\' "$@"',
             "rice-launch"].concat(command),
         workingDirectory: app.workingDirectory || home
     };

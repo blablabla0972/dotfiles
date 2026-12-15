@@ -54,7 +54,7 @@ QtObject {
         } else {
             message = qsTr("Could not read or apply the window layout.");
         }
-        if (reason === "conflict" || reason === "recovery_unconfirmed" || ended === "read")
+        if (ended === "read" || (reason !== "layout_reverted" && reason !== "display_preview"))
             snapshot = null;
     }
 

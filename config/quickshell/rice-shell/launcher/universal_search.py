@@ -6,6 +6,8 @@ import mimetypes
 import os
 import re
 import resource
+import select
+import time
 import shutil
 import signal
 import stat
@@ -14,7 +16,7 @@ import sys
 import unicodedata
 import xml.etree.ElementTree as ET
 from codecs import utf_8_decode
-from contextlib import suppress
+from contextlib import closing, suppress
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
@@ -123,8 +125,27 @@ def fd_pattern(term):
     return "".join(escaped)
 
 def result_paths(args, timeout):
-    data, _ = command(args, timeout)
-    return (Path(os.fsdecode(raw)) for raw in data.split(b"\0") if raw)
+    # Count only usable matches. Stream NUL-delimited records so an ignored
+    # subtree cannot consume a provider quota or force an unbounded capture.
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            pending = b""
+            while (left := deadline - time.monotonic()) > 0:
+                if not select.select([proc.stdout], [], [], left)[0]:
+                    break
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                *records, pending = (pending + chunk).split(b"\0")
+                if len(pending) > 65536:
+                    break
+                for raw in records:
+                    if raw:
+                        yield Path(os.fsdecode(raw))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 def home_may_match(term):
     # A negative check is enough to skip fd; positive entries still honor its ignore rules.
@@ -145,14 +166,16 @@ def find_files(query, terms, kind, exclusions, explicit):
     if shutil.which("plocate") and all(len(term) >= 3 for term in terms):
         prefix = os.path.commonpath((HOME, *roots)).rstrip("/")
         scope = [prefix + "/*"] if prefix and not any(char in prefix for char in "*?[\\") else []
-        indexed = result_paths(["plocate", "-i", "-0", "-l", "160", "--", *scope, *terms], .25)
-        rows.update(file_rows((path for path in indexed if path.parent == HOME
-                               or any(path.is_relative_to(root) for root in roots)), kind, exclusions))
-    if len(rows) < 8 and shutil.which("fd") and (explicit or len(query) >= 3):
+        indexed = result_paths(["plocate", "-i", "-0", "--", *scope, *terms], .25)
+        with closing(indexed):
+            eligible = (path for path in indexed if not any(path.is_relative_to(skip) for skip in exclusions)
+                        and (path.parent == HOME or any(path.is_relative_to(root) for root in roots)))
+            rows.update(islice(file_rows(eligible, kind, exclusions), 100))
+    if shutil.which("fd") and (explicit or len(query) >= 3):
         # The index can miss new and accent-normalized names.
         anchor = max(terms, key=len)
         pattern = fd_pattern(anchor)
-        flags = ["fd", "-i", "-0", "-j", "4", "--max-results", "120",
+        flags = ["fd", "-i", "-0", "-j", "4",
                  "--exclude", "node_modules", "--exclude", "vendor", "--exclude", "target"]
         flags += {"files": ["-t", "f"], "folders": ["-t", "d"]}.get(kind, [])
         if "/" in query or " " in query:
@@ -165,7 +188,11 @@ def find_files(query, terms, kind, exclusions, explicit):
                 continue
             paths = result_paths([*flags, "--max-depth", depth, "--", pattern, *map(str, search_roots)], .45)
             normalized = ((path, normalize(str(path))) for path in paths)
-            rows.update(file_rows((path for path, name in normalized if all(term in name for term in terms)), kind, exclusions))
+            eligible = (path for path, name in normalized if all(term in name for term in terms)
+                        and not any(path.is_relative_to(skip) for skip in exclusions))
+            with closing(paths):
+                live = dict(islice(file_rows(eligible, kind, exclusions), 100))
+            rows = {**live, **rows}
     return list(rows.values())[:100]
 
 def navigate(query, exclusions):
@@ -372,6 +399,9 @@ def preview(request, exclusions):
     elif mime in {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"} and info.st_size <= 12_000_000 and shutil.which("magick"):
         args = ["magick", "-limit", "thread", "1", "-limit", "memory", "48MiB", "-limit", "map", "48MiB",
                 "-limit", "disk", "0", str(path) + "[0]", "-auto-orient", "-thumbnail", "480x360>", "-strip", "png:-"]
+    elif mime == "application/pdf" or mime.startswith("image/"):
+        result["error"] = "Preview unavailable for this file size, type or renderer"
+        return result
     else:
         raw = read_regular(path, TEXT_LIMIT + 1, os.O_NOFOLLOW, file_identity(info))
         if raw and b"\0" not in raw:
@@ -384,6 +414,8 @@ def preview(request, exclusions):
     png, status = command(args, 1.25)
     if not status and png.startswith(b"\x89PNG") and len(png) <= 650_000:
         result["image"] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    else:
+        result["error"] = "Preview timed out" if status == -1 else "Preview rendering failed"
     return result
 
 

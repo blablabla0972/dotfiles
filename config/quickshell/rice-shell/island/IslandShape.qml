@@ -45,6 +45,7 @@ Item {
     IslandSpring {
         id: spring
         renderWindow: root.Window.window
+        syncClock: ElapsedTimer {}
         presentationLeadMs: Math.min(7, 1000 / Math.max(1, root.Screen.refreshRate))
         target: root.targetGeometry
         contracting: root.contracting

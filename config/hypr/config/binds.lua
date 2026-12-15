@@ -116,10 +116,10 @@ local configHome = '"${XDG_CONFIG_HOME:-$HOME/.config}'
 local qsIpc = "qs ipc -p " .. configHome .. '/quickshell/rice-shell" '
 local qsRice = qsIpc .. "call rice "
 local riceControl = "bash " .. configHome .. '/hypr/scripts/start-rice-shell.sh" '
-hl.bind(mainMod .. " + CONTROL + SHIFT + F12", hl.dsp.exec_cmd(riceControl .. "safe"))
-hl.bind(mainMod .. " + CONTROL + SHIFT + R", hl.dsp.exec_cmd(riceControl .. "restart"))
+hl.bind(mainMod .. " + CONTROL + SHIFT + F12", hl.dsp.exec_cmd(riceControl .. "safe"), { description = "Start Rice Safe Mode" })
+hl.bind(mainMod .. " + CONTROL + SHIFT + R", hl.dsp.exec_cmd(riceControl .. "restart"), { description = "Restart Rice Shell" })
 hl.bind(mainMod .. " + Escape", hl.dsp.exec_cmd(
-    'test "$(' .. qsRice .. 'cancelWindowSwitcher 2>/dev/null)" = true || hyprctl kill'))
+    'test "$(' .. qsRice .. 'cancelWindowSwitcher 2>/dev/null)" = true || hyprctl kill'), { description = "Cancel switcher or enter window kill mode" })
 local function switchWindow(shortcut)
     return function()
         hl.dispatch(hl.dsp.global("rice:" .. shortcut))
@@ -131,20 +131,21 @@ hl.bind(mainMod .. " + SHIFT + Tab", switchWindow("window-switcher-prev"))
 hl.bind("code:133", hl.dsp.global("rice:window-switcher-super-left"), { ignore_mods = true, non_consuming = true })
 hl.bind("code:134", hl.dsp.global("rice:window-switcher-super-right"), { ignore_mods = true, non_consuming = true })
 
-hl.bind(mainMod .. " + Return",     hl.dsp.exec_cmd(launchPrefix .. TERMINAL))
-hl.bind(mainMod .. " + E",          hl.dsp.exec_cmd(launchPrefix .. FILE_MANAGER))
-hl.bind(mainMod .. " + T",          hl.dsp.exec_cmd(launchPrefix .. TERMINAL))
-hl.bind(mainMod .. " + C",          hl.dsp.exec_cmd(launchPrefix .. CALCULATOR))
-hl.bind(mainMod .. " + B",          hl.dsp.exec_cmd(launchPrefix .. BROWSER))
-hl.bind(mainMod .. " + W",          hl.dsp.exec_cmd(riceControl .. "wallpaper"))
+hl.bind(mainMod .. " + Return",     hl.dsp.exec_cmd(launchPrefix .. TERMINAL), { description = "Open terminal" })
+hl.bind(mainMod .. " + E",          hl.dsp.exec_cmd(launchPrefix .. FILE_MANAGER), { description = "Open file manager" })
+hl.bind(mainMod .. " + T",          hl.dsp.exec_cmd(launchPrefix .. TERMINAL), { description = "Open terminal" })
+hl.bind(mainMod .. " + C",          hl.dsp.exec_cmd(launchPrefix .. CALCULATOR), { description = "Open calculator" })
+hl.bind(mainMod .. " + B",          hl.dsp.exec_cmd(launchPrefix .. BROWSER), { description = "Open browser" })
+hl.bind(mainMod .. " + W",          hl.dsp.exec_cmd(riceControl .. "wallpaper"), { description = "Choose wallpaper" })
 hl.bind("CONTROL + SHIFT + Escape", hl.dsp.exec_cmd(launchPrefix .. TERMINAL .. " -e btop"))
 hl.bind(mainMod .. " + Z",          hl.dsp.exec_cmd('test "$(' .. qsRice .. 'openSettings appearance 2>/dev/null)" = true || ' .. qsRice .. "toggleDashboard Config 2>/dev/null"))
-hl.bind(mainMod .. " + X",          hl.dsp.global("rice:control-center"))
+hl.bind(mainMod .. " + F10",        hl.dsp.global("rice:tray"), { description = "Focus system tray" })
+hl.bind(mainMod .. " + X",          hl.dsp.global("rice:control-center"), { description = "Control Center" })
 hl.bind(mainMod .. " + D",          hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-fullscreen-unless-overview.sh"))
-hl.bind(mainMod .. " + Space",      hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"))
-hl.bind(mainMod .. " + period",     hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"))
-hl.bind(mainMod .. " + L",          hl.dsp.exec_cmd("pidof hyprlock || hyprlock"))
-hl.bind(mainMod .. " + ALT + C",    hl.dsp.exec_cmd(qsRice .. "togglePowerMenu 2>/dev/null"))
+hl.bind(mainMod .. " + Space",      hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"), { description = "Open launcher" })
+hl.bind(mainMod .. " + period",     hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"), { description = "Open launcher" })
+hl.bind(mainMod .. " + L",          hl.dsp.exec_cmd(riceControl .. "lock"), { description = "Lock screen" })
+hl.bind(mainMod .. " + ALT + C",    hl.dsp.exec_cmd(qsRice .. "togglePowerMenu 2>/dev/null"), { description = "Power menu" })
 
 
 ---------------------------
@@ -177,7 +178,7 @@ hl.bind("Print",               hl.dsp.exec_cmd("~/.config/hypr/scripts/screensho
 hl.bind(mainMod .. " + Print", hl.dsp.exec_cmd("~/.config/hypr/scripts/screenshot-region.sh full"))
 
 -- Theming and Wallpaper
-hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd(riceControl .. "wallpaper"))
+hl.bind(mainMod .. " + SHIFT + W", hl.dsp.exec_cmd(riceControl .. "wallpaper"), { description = "Choose wallpaper" })
 
 -- Clipboard
 local clipboardFallback = hl.dsp.exec_cmd(
@@ -200,9 +201,9 @@ hl.bind(mainMod .. " + A", hl.dsp.exec_cmd(qsRice .. "toggleNotifications 2>/dev
 -- Direct (SUPER + 1, 2, 3...)
 for i = 1, NUM_WPM do
     local key = i % 10
-    hl.bind(mainMod .. " + " .. digitCode(key),           hl.dsp.focus({ workspace = i }))
-    hl.bind(mainMod .. " + ALT + " .. digitCode(key),     hl.dsp.focus({ workspace = i }))
-    hl.bind(mainMod .. " + CONTROL + " .. digitCode(key), hl.dsp.focus({ workspace = "m~" .. i }))
+    hl.bind(mainMod .. " + " .. digitCode(key),           hl.dsp.focus({ workspace = i }), { description = "Focus workspace " .. i })
+    hl.bind(mainMod .. " + ALT + " .. digitCode(key),     hl.dsp.focus({ workspace = i }), { description = "Focus workspace " .. i })
+    hl.bind(mainMod .. " + CONTROL + " .. digitCode(key), hl.dsp.focus({ workspace = "m~" .. i }), { description = "Focus monitor workspace " .. i })
 end
 
 -- Focus on monitors (when multi-monitor is present)

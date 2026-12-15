@@ -97,6 +97,161 @@ ShellRoot {
 @unittest.skipUnless(shutil.which("qs") and os.environ.get("WAYLAND_DISPLAY"),
                      "requires Quickshell and a live Wayland session")
 class LauncherStoreTests(unittest.TestCase):
+    def test_audio_action_failures_only_reach_the_requesting_session(self):
+        from test_island_monitor_dispatch import extract_qml_block
+        shell = (LAUNCHER.parent / "shell.qml").read_text()
+        audio = (LAUNCHER.parent / "services/Audio.qml").read_text()
+        with tempfile.TemporaryDirectory(prefix="launcher-audio-") as directory:
+            base = Path(directory)
+            # Mute commands fail. Volume commands exit successfully without changing the device.
+            stub = base / "wpctl"
+            stub.write_text('#!/bin/sh\n[ "$1" = set-volume ]\n')
+            stub.chmod(0o755)
+            commands = "\n".join(extract_qml_block(audio, marker) for marker in (
+                "function setMicVolume(", "function toggleMicMute(", "function requestOutputMute(",
+                "function runAudioCommand(", "function confirmAudioChange(",
+                "property Process _audioCommand:", "property Timer _commandTimeout:"))
+            self.assertIn('"wpctl"', commands)
+            commands = commands.replace("PwNode", "var").replace('"wpctl"', json.dumps(str(stub)))
+            commands = commands.replace("interval: 2500", "interval: 350")
+            (base / "AudioBackend.qml").write_text("""
+import QtQuick
+import Quickshell.Io
+QtObject {
+    id: root
+    property var sink: ({id: 1, audio: {muted: false}})
+    property var source: ({id: 2, audio: {muted: false, volume: 0.5}})
+    property bool available: true
+    property bool micAvailable: true
+    property bool muted: false
+    property bool micMuted: false
+    property bool changeBusy: commandTimeout.running || audioCommand.running
+    property bool micBusy: changeBusy
+    property string error: ""
+    @@COMMANDS@@
+}
+""".replace("@@COMMANDS@@", commands))
+            methods = "\n".join(extract_qml_block(shell, "function " + name + "(") for name in (
+                "trackAudio", "finishLauncherAudio", "launcherFeedback", "runLauncherAction"))
+            connection = extract_qml_block(shell, "Connections {\n        target: Audio")
+            handler = extract_qml_block(connection, "function onChangeBusyChanged(")
+            qml = base / "check.qml"
+            qml.write_text("""
+import QtQuick
+import Quickshell
+ShellRoot {
+    id: root
+    AudioBackend { id: backend }
+    Connections { target: backend; @@HANDLER@@ }
+    property var audioRequester: null
+    property int audioSession: -1
+    @@METHODS@@
+    QtObject {
+        id: launcher
+        property bool visible: true
+        property bool closing: false
+        property int session: 1
+        property string feedback: ""
+    }
+    Timer {
+        interval: 20; repeat: true; running: true
+        property int phase: 0
+        readonly property var cases: [
+            ["volume-mute-on", 0, "Could not change output settings"],
+            ["mic-mute-on", 0, "Could not change microphone settings"],
+            ["mic-set", 65, "Audio change could not be confirmed"],
+            ["mic-set", 50, "Audio updated"],
+            ["mic-mute", 0, "Reopened"],
+            ["mic-set", 70, "Closed"]
+        ]
+        onTriggered: {
+            if (backend.changeBusy || root.audioRequester) return;
+            if (phase && launcher.feedback !== cases[phase - 1][2]) {
+                console.error("Wrong feedback at phase", phase, launcher.feedback);
+                Qt.exit(1); return;
+            }
+            if (phase === cases.length) { console.log("AUDIO_OK"); Qt.quit(); return; }
+            const entry = cases[phase++];
+            root.runLauncherAction(launcher, entry[0], entry[1]);
+            if (launcher.feedback !== "Adjusting audio…") { Qt.exit(2); return; }
+            if (entry[2] === "Reopened") { launcher.session++; launcher.feedback = "Reopened"; }
+            if (entry[2] === "Closed") { launcher.visible = false; launcher.feedback = "Closed"; }
+        }
+    }
+}
+""".replace("@@METHODS@@", methods.replace("launcher: Launcher", "launcher: var"))
+               .replace("@@HANDLER@@", handler).replace("Audio.", "backend."))
+            result = subprocess.run(["qs", "--no-color", "-p", str(qml)], capture_output=True, text=True,
+                                    env=dict(os.environ, LC_ALL="C"), timeout=8)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output[-2500:])
+            self.assertIn("AUDIO_OK", output)
+
+    def test_clear_during_copy_rejects_its_completion_after_reload(self):
+        from test_island_monitor_dispatch import extract_qml_block
+        with tempfile.TemporaryDirectory(prefix="rice-history-") as directory:
+            root = Path(directory)
+            for component in ("launcher", "settings"):
+                (root / component).symlink_to(LAUNCHER.parent / component, target_is_directory=True)
+            store = root / "history.json"
+            copy = extract_qml_block((LAUNCHER.parent / "shell.qml").read_text(),
+                                     "Process {\n        id: copyResult")
+            copy = copy.replace("property Launcher requester", "property var requester").replace(
+                "launcher: Launcher", "launcher: var")
+            stub = root / "wl-copy"
+            stub.write_text("#!/bin/sh\nsleep .1\n")
+            stub.chmod(0o755)
+            qml = root / "history.qml"
+            source = """
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import "./launcher"
+ShellRoot {
+    id: root
+    property int session: 1
+    property string feedback: ""
+    function launcherFeedback(_owner, _session, message) { feedback = message; }
+    LauncherStore { id: launcherStore; path: @@STORE@@ }
+    @@PROCESS@@
+    Timer {
+        interval: 20; repeat: true; running: true
+        property int phase: 0
+        onTriggered: {
+            if (!launcherStore.ready || launcherStore.saving || copyResult.running) return;
+            if (phase === 0) {
+                if (launcherStore.calculations.length !== (@@RELOAD@@ ? 1 : 0)) { Qt.exit(1); return; }
+                if (@@RELOAD@@) {
+                    if (launcherStore.calculations[0].value !== "4") { Qt.exit(4); return; }
+                    console.log("CLEAR_OK"); Qt.quit(); return;
+                }
+                launcherStore.recordCalculation("seed", "0");
+                copyResult.request(root, "2", "1+1");
+                launcherStore.clearHistory(true);
+                phase++;
+            } else if (phase === 1) {
+                if (root.feedback !== "Copied to clipboard" || launcherStore.calculations.length) { Qt.exit(2); return; }
+                copyResult.request(root, "4", "2+2");
+                phase++;
+            } else {
+                if (launcherStore.calculations[0]?.value !== "4") { Qt.exit(3); return; }
+                console.log("COPY_OK");
+                Qt.quit();
+            }
+        }
+    }
+}
+""".replace("@@STORE@@", json.dumps(str(store))).replace("@@PROCESS@@", copy)
+            for reload in (False, True):
+                qml.write_text(source.replace("@@RELOAD@@", json.dumps(reload)))
+                result = subprocess.run(["qs", "--no-color", "-p", str(qml)], capture_output=True, text=True,
+                                        env=dict(os.environ, PATH=directory + ":" + os.environ["PATH"]), timeout=6)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output[-2500:])
+                self.assertIn("CLEAR_OK" if reload else "COPY_OK", output)
+                if not reload:
+                    self.assertEqual([r["value"] for r in json.loads(store.read_text())["calculations"]], ["4"])
+
     def test_deduplicates_orders_reloads_and_recovers_from_malformed_json(self):
         with tempfile.TemporaryDirectory(prefix="launcher-store-") as temp:
             base = Path(temp)

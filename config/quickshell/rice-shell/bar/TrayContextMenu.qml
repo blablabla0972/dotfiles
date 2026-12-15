@@ -10,6 +10,23 @@ PopupWindow {
 
     property var anchorWindow: null
     property var menuHandle: null
+    property Item owner: null
+    readonly property bool ownerValid: !owner || (owner.visible && owner.modelData?.hasMenu
+        && owner.modelData.menu === menuHandle)
+    onOwnerValidChanged: if (visible && !ownerValid) closeMenu()
+    onMenuHandleChanged: if (visible && !menuHandle) closeMenu()
+    // Observe the parents, including the root, while a submenu is displayed.
+    readonly property int validDepth: {
+        for (let i = 0; i < menuPath.length; ++i) {
+            const opener = i ? submenuOpeners.objectAt(i - 1) : menuOpener;
+            const entry = menuPath[i];
+            if (!entry?.hasChildren || !opener?.children.values.includes(entry)) return i;
+        }
+        return menuPath.length;
+    }
+    onValidDepthChanged: Qt.callLater(() => {
+        if (validDepth < menuPath.length) menuPath = menuPath.slice(0, validDepth);
+    })
     property real clickX: 0
     property real clickY: 0
     property var menuPath: []
@@ -45,6 +62,7 @@ PopupWindow {
             appear.stop();
             surface.reveal = 1;
             selectedIndex = -1;
+            owner = null;
             menuHandle = null;
             menuPath = [];
         }
@@ -62,12 +80,14 @@ PopupWindow {
         rect.height: 1
     }
 
-    function openMenu(menu, x, y) {
+    function openMenu(menu, x, y, icon = null) {
         if (!menu || !anchorWindow) {
             closeMenu();
             return;
         }
+        owner = null;
         menuHandle = menu;
+        owner = icon;
         menuPath = [];
         clickX = x;
         clickY = y;
@@ -90,7 +110,7 @@ PopupWindow {
     }
 
     function activateEntry(entry: var): void {
-        if (!entry || !entry.enabled || entry.isSeparator) return;
+        if (!visible || !ownerValid || validDepth !== menuPath.length || !entry || !entry.enabled || entry.isSeparator) return;
         if (entry.hasChildren) menuPath = menuPath.concat([entry]);
         else {
             entry.triggered();
@@ -207,7 +227,7 @@ PopupWindow {
 
                         Text {
                             text: root.menuPath.length
-                                ? root.menuPath[root.menuPath.length - 1].text
+                                ? root.menuPath[root.menuPath.length - 1]?.text ?? ""
                                 : ""
                             color: Tokens.text_secondary
                             font.pixelSize: 12

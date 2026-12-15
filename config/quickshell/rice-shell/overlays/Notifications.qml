@@ -2,9 +2,11 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import "../services"
+import "../services/ActivityState.js" as ActivityState
 import "../launcher/LaunchCommand.js" as LaunchCommand
 
 Item {
@@ -14,6 +16,31 @@ Item {
     signal notificationReceived(int notificationId, string summary, string body,
                                 string appName, string appIcon, string actionsJson)
     signal notificationRetired(int notificationId)
+
+    property QtObject expiryState: QtObject { property string deadlinesJson: "{}" }
+
+    FileView {
+        id: bootClock
+        path: "/proc/uptime"
+        preload: false
+        printErrors: false
+        blockAllReads: true
+    }
+
+    function bootTime(): double {
+        bootClock.reload();
+        return ActivityState.bootTime(bootClock.text());
+    }
+
+    function deadlineFor(notificationId: int, duration: real, keep: bool): double {
+        const deadlines = JSON.parse(expiryState.deadlinesJson);
+        if (keep && deadlines[notificationId] !== undefined) return deadlines[notificationId];
+        const now = duration > 0 ? bootTime() : -1;
+        if (now >= 0) deadlines[notificationId] = now + duration;
+        else delete deadlines[notificationId];
+        expiryState.deadlinesJson = JSON.stringify(deadlines);
+        return deadlines[notificationId] ?? -1;
+    }
 
     function actionMetadata(notification): var {
         var result = [];
@@ -33,13 +60,14 @@ Item {
     function registerNotification(notification): void {
         liveNotifications[notification.id] = {
             notification: notification,
-            invokedActions: ({})
+            invokedActions: Object.create(null)
         };
     }
 
     function unregisterNotification(notificationId: int): void {
         if (!liveNotifications[notificationId]) return;
         delete liveNotifications[notificationId];
+        deadlineFor(notificationId, 0, false);
         DesktopControls.deactivateNotification(notificationId);
         root.notificationRetired(notificationId);
     }
@@ -100,13 +128,13 @@ Item {
         }
     }
 
-    function publishNotification(notif): void {
+    function publishNotification(notif, restored: bool): void {
         DesktopControls.lastSummary = notif.summary || "Notification";
         DesktopControls.lastBody = notif.body || "";
         DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-            notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);
-        if (!notif.lastGeneration && DesktopControls.allowsNotification(notif.urgency === NotificationUrgency.Critical))
+            restored, root.actionMetadata(notif), notif.desktopEntry);
+        if (!restored && DesktopControls.allowsNotification(notif.urgency === NotificationUrgency.Critical))
             root.notificationReceived(notif.id, DesktopControls.lastSummary,
                 DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
                 JSON.stringify(root.actionMetadata(notif)));
@@ -121,12 +149,22 @@ Item {
             property int notificationId: -1
             property bool disposed: false
             property bool updateQueued: false
+            readonly property var actionData: notification ? root.actionMetadata(notification) : []
+            onActionDataChanged: {
+                const live = root.liveNotifications[notificationId];
+                if (!live) return;
+                live.invokedActions = Object.create(null);
+                scheduleUpdate();
+            }
 
-            function restartTimer(): void {
+            function restartTimer(keepDeadline: bool): void {
                 timer.stop();
-                if (disposed || !notification || notification.expireTimeout === 0)
-                    return;
-                timer.interval = notification.expireTimeout < 0 ? 5000 : notification.expireTimeout;
+                if (disposed || !notification) return;
+                const duration = notification.expireTimeout < 0 ? 5000 : notification.expireTimeout;
+                const deadline = root.deadlineFor(notification.id, duration, keepDeadline);
+                if (!duration) return;
+                const now = keepDeadline ? root.bootTime() : -1;
+                timer.interval = deadline >= 0 && now >= 0 ? Math.max(0, deadline - now) : duration;
                 timer.start();
             }
 
@@ -139,8 +177,8 @@ Item {
             function publishUpdate(): void {
                 updateQueued = false;
                 if (disposed || !notification) return;
-                restartTimer();
-                root.publishNotification(notification);
+                restartTimer(false);
+                root.publishNotification(notification, false);
             }
 
             function dispose() {
@@ -156,7 +194,8 @@ Item {
 
             Component.onCompleted: {
                 notificationId = notification.id;
-                restartTimer();
+                if (notification.lastGeneration) Qt.callLater(() => expiration.restartTimer(true));
+                else restartTimer(false);
             }
 
             Timer {
@@ -212,7 +251,7 @@ Item {
             notif.tracked = true;
             root.registerNotification(notif);
             expirationTimer.createObject(root, { notification: notif });
-            root.publishNotification(notif);
+            root.publishNotification(notif, notif.lastGeneration);
         }
     }
 }

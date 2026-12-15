@@ -167,6 +167,7 @@ assert.equal(s.phase, 'applied'); assert.equal(s.applied, '/A');
         self.js(functions + r"""
 const home = '/tmp/home # %23 ? Ảnh';
 const cache = '/tmp/cache # %23 ? Ảnh';
+const libraryRoot = home + '/Pictures/Wallpaper';
 const Quickshell = {env: key => ({HOME: home, XDG_CACHE_HOME: cache})[key]};
 const Qt = {md5: () => 'a'.repeat(32)};
 let applyState = s;
@@ -179,7 +180,7 @@ const displayModel = {get count() {return items.length;}, clear: () => {items.le
     append: item => items.push(item), get: i => items[i]};
 const carousel = {currentIndex: 0};
 const transition = event => {applyState = api.reduce(applyState, event);};
-const root = {localFileUrl};
+const root = {localFileUrl, libraryRoot};
 const decode = url => decodeURIComponent(new URL(url).pathname);
 """ + 'assert.equal(decode(' + folder_url + "), home + '/Pictures/Wallpaper');\n" + r"""
 updateDisplayModel();
@@ -264,7 +265,7 @@ class ThumbnailEnumerationTests(unittest.TestCase):
                            XDG_PICTURES_DIR=str(wallpapers.parent))
                 result = subprocess.run(['bash', str(CAROUSEL / 'generate-thumbs.sh'), '--notify'],
                                         env=env, capture_output=True, text=True, timeout=20)
-                key = hashlib.md5(b'linked.png').hexdigest()
+                key = hashlib.md5(os.fsencode(wallpapers / 'linked.png')).hexdigest()
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), [key])
                 self.assertTrue((cache / 'wallpaper-switcher-thumbs-v3' / (key + '.jpg')).is_file())

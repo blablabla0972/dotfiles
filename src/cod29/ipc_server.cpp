@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <poll.h>
 
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <algorithm>
@@ -281,16 +282,15 @@ void IpcServer::handleClientMessage(int clientFd, const std::string& line) noexc
     }
 
     if (line.rfind("CARD_HOVER ", 0) == 0) {
-        try {
-            int wsId = std::stoi(line.substr(11));
-            if (m_onHover) {
-                m_onHover(wsId);
-            }
-        } catch (...) {}
+        int wsId = 0;
+        const auto end = line.data() + line.size();
+        const auto [ptr, error] = std::from_chars(line.data() + 11, end, wsId);
+        if (error == std::errc{} && ptr == end && wsId > 0 && m_onHover)
+            m_onHover(wsId);
         return;
     }
 
-    if (line.rfind("CARD_LEAVE", 0) == 0) {
+    if (line == "CARD_LEAVE") {
         if (m_onLeave) {
             m_onLeave();
         }

@@ -10,6 +10,8 @@ Item {
     property var result: null
     property var exclusions: []
     signal closed()
+    property bool imageFailed: false
+    onResultChanged: imageFailed = false
     readonly property var neutral: Tokens.fixedColors(Tokens.mode)
     clip: true
     UniversalJob {
@@ -55,7 +57,8 @@ Item {
             Layout.fillWidth: true
             visible: !!text
             text: job.loading ? qsTr("Loading preview…") : [job.result.truncated
-                ? qsTr("Showing the first 16 KiB") : "", job.result.error || job.result.detail].filter(Boolean).join("\n")
+                ? qsTr("Showing the first 16 KiB") : "", job.result.detail, job.result.error,
+                    pane.imageFailed ? qsTr("Could not load preview image") : ""].filter(Boolean).join("\n")
             textFormat: Text.PlainText
             wrapMode: Text.WrapAnywhere
             maximumLineCount: job.result.truncated ? 5 : 4
@@ -64,12 +67,23 @@ Item {
             font.family: Tokens.fontFamily
             font.pixelSize: Tokens.textSmall
         }
+        Button {
+            visible: !job.loading && (!!job.result.error || pane.imageFailed)
+            text: qsTr("Retry preview")
+            onClicked: {
+                pane.imageFailed = false;
+                job.result = ({});
+                job.queued = true;
+                job.send();
+            }
+        }
         Loader {
             Layout.fillWidth: true
             Layout.fillHeight: true
             sourceComponent: job.result.image ? picture : job.result.text ? textPreview : null
             property Component picture: Image {
                 source: job.result.image || ""
+                onStatusChanged: if (status === Image.Error) pane.imageFailed = true
                 asynchronous: true
                 cache: false
                 sourceSize: Qt.size(480, 440)

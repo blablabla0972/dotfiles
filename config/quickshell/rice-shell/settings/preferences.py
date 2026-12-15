@@ -21,7 +21,11 @@ DEFAULTS = {
     "liveActivities": True, "showFocusActivity": True, "showExternalActivities": True,
     "adaptivePresentation": False,
     "autoDndWhileFocusing": False, "autoDndWhileFullscreen": False,
+    "showTray": True, "showConnectivity": True, "showBattery": True, "showClockSeconds": False,
+    "showMediaPreview": True, "volumeOsd": True, "brightnessOsd": True, "microphoneOsd": True,
+    "dashboardTab": "Home",
 }
+DASHBOARD_TABS = ("Home", "Notifications", "System", "Power", "Config")
 
 
 class Invalid(ValueError):
@@ -30,6 +34,12 @@ class Invalid(ValueError):
 
 class Conflict(ValueError):
     pass
+
+
+class Oversized:
+    def __init__(self, info):
+        metadata = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        self.revision = hashlib.sha256(str(metadata).encode()).hexdigest()
 
 
 def unique_object(pairs):
@@ -56,25 +66,33 @@ def parse(raw):
     try:
         return json.loads(raw, object_pairs_hook=unique_object,
                           parse_constant=reject_constant, parse_float=finite_float)
-    except (UnicodeError, json.JSONDecodeError, RecursionError, OverflowError) as error:
+    except (ValueError, RecursionError, OverflowError) as error:
         raise Invalid("invalid_document") from error
 
 
 def validate(raw):
     if raw is None:
         return {"version": 1, "ui": DEFAULTS.copy()}
+    if isinstance(raw, Oversized):
+        raise Invalid("too_large")
     document = parse(raw)
     if not isinstance(document, dict) or type(document.get("version")) is not int:
         raise Invalid("invalid_document")
     if document["version"] != 1:
         raise Invalid("unsupported_version")
     ui = document.setdefault("ui", {})
-    if not isinstance(ui, dict) or any(key in ui and type(ui[key]) is not bool for key in DEFAULTS):
+    if not isinstance(ui, dict) or any(key in ui and not valid_value(key, ui[key]) for key in DEFAULTS):
         raise Invalid("invalid_document")
     return document
 
 
+def valid_value(key, value):
+    return value in DASHBOARD_TABS if key == "dashboardTab" else type(value) is bool
+
+
 def revision(raw):
+    if isinstance(raw, Oversized):
+        return raw.revision
     return "missing" if raw is None else hashlib.sha256(raw).hexdigest()
 
 
@@ -136,7 +154,7 @@ def lock(directory, name=".lock"):
         os.close(fd)
 
 
-def read_member(directory, name, *, private=True):
+def read_member(directory, name, *, private=True, allow_oversized=False):
     if directory is None:
         return None
     try:
@@ -149,9 +167,15 @@ def read_member(directory, name, *, private=True):
         if info.st_nlink != 1:
             raise Invalid("unsafe_file")
         if info.st_size > LIMIT:
+            if allow_oversized:
+                return Oversized(info)
             raise Invalid("too_large")
         raw = stream.read(LIMIT + 1)
         if len(raw) > LIMIT:
+            if allow_oversized:
+                current = os.fstat(stream.fileno())
+                if current.st_size > LIMIT:
+                    return Oversized(current)
             raise Invalid("too_large")
         return raw
 
@@ -182,7 +206,7 @@ def write_member(directory, name, data, expected, *, create_only=False):
                 raise Invalid("destination_exists") from error
             os.unlink(staged, dir_fd=directory)
         else:
-            if read_member(directory, name) != expected:
+            if revision(read_member(directory, name, allow_oversized=isinstance(expected, Oversized))) != revision(expected):
                 raise Conflict
             os.replace(staged, name, src_dir_fd=directory, dst_dir_fd=directory)
         os.fsync(directory)
@@ -204,7 +228,7 @@ def valid_backup(directory):
 
 
 def snapshot(directory, status="ok"):
-    raw = read_member(directory, FILE)
+    raw = read_member(directory, FILE, allow_oversized=True)
     backup = valid_backup(directory)
     try:
         doc = validate(raw)
@@ -263,11 +287,11 @@ def execute(action, request):
         return transfer(action, request.get("url"), expected)
     patch = request.get("patch")
     if action == "update" and (not isinstance(patch, dict) or not patch
-            or any(key not in DEFAULTS or type(value) is not bool for key, value in patch.items())):
+            or any(key not in DEFAULTS or not valid_value(key, value) for key, value in patch.items())):
         raise Invalid("invalid_request")
 
     with open_store(True) as directory, lock(directory):
-        current = read_member(directory, FILE)
+        current = read_member(directory, FILE, allow_oversized=True)
         if revision(current) != expected:
             raise Conflict
         try:
@@ -276,19 +300,33 @@ def execute(action, request):
             if action != "restore" or str(error) == "unsupported_version":
                 raise
             document = None
-        backup = read_member(directory, BACKUP)
         if action == "restore":
+            backup = read_member(directory, BACKUP)
             if backup is None:
                 raise Invalid("no_backup")
-            replacement = encode(validate(backup))
+            validate(backup)
+            replacement = backup
         else:
-            replacement = encode({**document, "ui": document["ui"] | patch})
-        if document is not None:
-            write_member(directory, BACKUP, current if current is not None else encode(document), backup)
-        write_member(directory, FILE, replacement, current)
+            updated = document["ui"] | patch
+            if current is not None and updated == document["ui"]:
+                replacement = current
+            else:
+                replacement = encode({**document, "ui": updated})
+            if len(replacement) > LIMIT:
+                raise Invalid("too_large")
+            backup = read_member(directory, BACKUP)
+        save_previous = document is not None and replacement != current
+        if replacement != current:
+            write_member(directory, FILE, replacement, current)
         result = snapshot(directory, "applied")
         if result["revision"] != revision(replacement):
             raise Conflict
+        if save_previous:
+            try:
+                write_member(directory, BACKUP, current if current is not None else encode(document), backup)
+            except (Conflict, Invalid, OSError):
+                result["backupWarning"] = True
+            result["canRestore"] = valid_backup(directory) is not None
         return result
 
 

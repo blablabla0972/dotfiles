@@ -241,8 +241,8 @@ PanelWindow {
     readonly property var indexedApps: sharedIndex ?? LauncherSearch.indexApps(allApps)
     readonly property var categoryApps: selectedCategory === "All" || Search.bySource[selectedCategory] ? indexedApps
         : indexedApps.filter(record => LauncherSearch.matchesCategory(record.app, selectedCategory))
-    readonly property var alphabeticalApps: categoryApps.map(record => record.app)
-        .sort((a, b) => a.name.localeCompare(b.name))
+    readonly property var alphabeticalApps: categoryApps.slice()
+        .sort((a, b) => a.order - b.order).map(record => record.app)
     readonly property var zeroStateApps: {
         if (!sources.enabled("apps")) return [];
         const byId = new Map(alphabeticalApps.map(app => [app.id, app]));
@@ -355,13 +355,8 @@ PanelWindow {
     function executeCommand(cmd: string): void {
         if (!cmd) return;
         const terminal = (Quickshell.env("TERMINAL") || "").trim() || "alacritty";
-        const args = ["uwsm", "app", "--", terminal, "-e", "bash", "-c", cmd];
-        try {
-            Quickshell.execDetached(args);
-            dismiss();
-        } catch (e) {
-            console.warn("Command execution failed: " + e);
-        }
+        const entry = { command: [terminal, "-e", "bash", "-c", cmd] };
+        universalActions.startApplication(LaunchCommand.launchContext(entry, terminal, Quickshell.env("HOME")), "");
     }
 
     function isFavorite(app): bool {
@@ -487,7 +482,13 @@ PanelWindow {
     }
 
     function handleKey(event): void {
+        const field = contextApp ? actionInput : searchInput;
+        if (field.inputMethodComposing) return;
         const {key, modifiers, isAutoRepeat} = event;
+        if (field.consumeImeShortcut(event)) {
+            event.accepted = true;
+            return;
+        }
         switch (key) {
         case Qt.Key_Escape:
             if (contextApp) backFromActions();
@@ -585,10 +586,17 @@ PanelWindow {
     function launchApp(app, desktopAction = null): void {
         const item = desktopAction || app;
         if (typeof item.execute !== "function") return;
-        const command = !desktopAction && LaunchCommand.launchContext(app, Quickshell.env("TERMINAL"), Quickshell.env("HOME"));
-        if (command) Quickshell.execDetached(command);
-        else item.execute();
-        store?.recordLaunch(app.id);
+        const entry = desktopAction ? {command: desktopAction.command, runInTerminal: app.runInTerminal,
+            workingDirectory: app.workingDirectory} : app;
+        const command = LaunchCommand.launchContext(entry, Quickshell.env("TERMINAL"), Quickshell.env("HOME"));
+        try {
+            if (command) return universalActions.startApplication(command, app.id);
+            else item.execute();
+        } catch (error) {
+            feedback = qsTr("Could not launch application");
+            return;
+        }
+        // Native D-Bus-only activation does not acknowledge a successful start.
         dismiss();
     }
 
@@ -664,6 +672,64 @@ PanelWindow {
     }
 
     component SearchInput: TextField {
+        id: field
+
+        property int imeShortcut: 0
+        property var pendingEnter: null
+        onInputMethodComposingChanged: {
+            pendingEnter = null;
+            imeShortcut = 0;
+            commitGuard.settled = false;
+            if (inputMethodComposing) commitGuard.stop();
+            else if (activeFocus) {
+                commitGuard.restart();
+                Qt.callLater(() => commitGuard.settled = true);
+            }
+        }
+        onActiveFocusChanged: if (!activeFocus) {
+            commitGuard.stop();
+            imeShortcut = 0;
+            pendingEnter = null;
+        }
+        Keys.onReleased: event => {
+            const enter = pendingEnter;
+            if (event.isAutoRepeat && enter && event.key === enter.key && event.nativeScanCode === enter.scan) return;
+            pendingEnter = null;
+            if (event.isAutoRepeat) return;
+            // A letter can be released after its commit. A separate Space,
+            // number or shortcut release finishes the IME interaction.
+            if (event.key < Qt.Key_A || event.key > Qt.Key_Z) commitGuard.stop();
+            if (enter && activeFocus && !inputMethodComposing && event.key === enter.key
+                    && event.nativeScanCode === enter.scan && !(event.modifiers & ~Qt.KeypadModifier)
+                    && enter.revision === launcherWindow.actionRevision && enter.item === launcherWindow.selectedResult)
+                launcherWindow.launchSelected();
+        }
+
+        function consumeImeShortcut(event): bool {
+            const { key, isAutoRepeat } = event;
+            if (isAutoRepeat && key === imeShortcut) return true;
+            pendingEnter = null;
+            imeShortcut = 0;
+            if (!commitGuard.running) return false;
+            commitGuard.stop();
+            if (![Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape, Qt.Key_Tab, Qt.Key_Backtab,
+                    Qt.Key_Up, Qt.Key_Down, Qt.Key_Right].includes(key)) return false;
+            imeShortcut = key;
+            // A mouse commit has no key release. Accept a later, independent
+            // Return only on a matching native pair. Fcitx forwards one half
+            // with scan code zero, including when a held Return starts repeating.
+            if (commitGuard.settled && (key === Qt.Key_Return || key === Qt.Key_Enter) && !isAutoRepeat
+                    && !(event.modifiers & ~Qt.KeypadModifier) && event.nativeScanCode && launcherWindow.selectedResult)
+                pendingEnter = {key, scan: event.nativeScanCode, item: launcherWindow.selectedResult, revision: launcherWindow.actionRevision};
+            return true;
+        }
+
+        Timer {
+            id: commitGuard
+            property bool settled: false
+            interval: 1000 // Fcitx can defer a held Return until the first repeat (~500 ms).
+        }
+
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.fillHeight: true
@@ -786,6 +852,9 @@ PanelWindow {
             }
             readonly property real viewportHeight: parent.height || Screen.height
             readonly property real availableBodyHeight: Math.max(0, viewportHeight - y - headerHeight - footerHeight - 16)
+            readonly property real listViewport: Math.min(listHeight, showingPreview && !splitPreview
+                ? Math.max(0, availableBodyHeight - Math.min(216, availableBodyHeight / 2))
+                : availableBodyHeight - actionHeaderHeight)
             property real bodyHeight: 0
             property real openProgress: 0
 
@@ -1089,7 +1158,7 @@ PanelWindow {
                     y: card.actionHeaderHeight + card.listPadding
                     width: card.splitPreview ? Math.round(resultsBody.width * 0.53) - 6 : resultsBody.width
                     // Clip the list during resize without re-laying out its delegates on each frame.
-                    height: Math.max(0, Math.min(card.listHeight, card.availableBodyHeight - card.actionHeaderHeight)
+                    height: Math.max(0, card.listViewport
                         - 2 * card.listPadding)
                     readonly property int rowCount: launcherWindow.displayedRows.length
                     model: ScriptModel { values: Array.from({length: appList.rowCount}, (_, i) => i) }
@@ -1240,7 +1309,7 @@ PanelWindow {
                     x: 10
                     y: card.actionHeaderHeight
                     width: parent.width - 2 * x
-                    height: Math.min(card.listHeight, parent.height)
+                    height: Math.min(card.listViewport, parent.height)
                     spacing: Tokens.spaceMd
                     Text {
                         text: card.searching ? "󰔟" : "󰍉"
@@ -1296,7 +1365,7 @@ PanelWindow {
                 Rectangle {
                     visible: card.showingPreview
                     x: card.splitPreview ? appList.width + 6 : 0
-                    y: card.splitPreview ? 0 : Math.min(card.listHeight, parent.height)
+                    y: card.splitPreview ? 0 : Math.min(card.listViewport, parent.height)
                     width: card.splitPreview ? 1 : parent.width
                     height: card.splitPreview ? parent.height : 1
                     color: card.line
@@ -1304,7 +1373,7 @@ PanelWindow {
                 Loader {
                     active: card.showingPreview
                     x: card.splitPreview ? appList.width + 13 : 0
-                    y: card.splitPreview ? card.listPadding : Math.min(card.listHeight, parent.height)
+                    y: card.splitPreview ? card.listPadding : Math.min(card.listViewport, parent.height)
                     width: Math.max(0, parent.width - x)
                     height: Math.max(0, parent.height - y - card.listPadding)
                     sourceComponent: UniversalPreview {

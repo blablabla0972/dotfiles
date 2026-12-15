@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import "../island" as Island
 import "../services"
+import "../settings/Registry.js" as Registry
 import "material"
 
 Item {
@@ -250,7 +251,7 @@ Item {
                                     text: entry.modelData.time || ""
                                     font.family: Tokens.fontFamily
                                     font.pixelSize: Tokens.textSmall
-                                    color: Qt.tint(Tokens.text_secondary, Qt.alpha(Tokens.dashboardCard, 0.17))
+                                    color: Registry.readable(Tokens.text_secondary, entry.color, 4.5)
                                 }
                             }
 

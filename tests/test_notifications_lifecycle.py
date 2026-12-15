@@ -14,7 +14,6 @@ SOURCE = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/ove
 def _write_harness(directory):
     source = SOURCE.read_text()
     for dependency in (
-        "import Quickshell\n",
         "import Quickshell.Wayland\n",
         "import Quickshell.Services.Notifications\n",
         'import "../services"\n',
@@ -56,7 +55,9 @@ def _write_harness(directory):
         1,
     )
     source = source.replace('import "../launcher/LaunchCommand.js"', 'import "./LaunchCommand.js"')
+    source = source.replace('import "../services/ActivityState.js"', 'import "./ActivityState.js"')
     shutil.copyfile(SOURCE.parent.parent / "launcher/LaunchCommand.js", directory / "LaunchCommand.js")
+    shutil.copyfile(SOURCE.parent.parent / "services/ActivityState.js", directory / "ActivityState.js")
     (directory / "Instrumented.qml").write_text(source)
     (directory / "MockState.js").write_text(".pragma library\nvar lastNotification = null;\n")
     (directory / "MockNotificationServer.qml").write_text(
@@ -106,7 +107,7 @@ QtObject {
     )
 
 
-@unittest.skipUnless(shutil.which("qml6"), "qml6 required")
+@unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
 class NotificationLifecycleTest(unittest.TestCase):
     def _run_qml(self, scenario):
         with tempfile.TemporaryDirectory(prefix="notification-qml-") as tmp:
@@ -147,7 +148,7 @@ Item {
             env = os.environ.copy()
             env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
             run = subprocess.run(
-                ["qml6", "-f", str(directory / "Main.qml"), "--quit-after", "4000"],
+                ["quickshell", "--path", str(directory / "Main.qml"), "--no-color"],
                 env=env,
                 text=True,
                 capture_output=True,

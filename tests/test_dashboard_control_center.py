@@ -12,6 +12,8 @@ import select
 from unittest.mock import patch
 from types import SimpleNamespace
 
+from qml_fixture import requires_quickshell
+
 ROOT = Path(__file__).resolve().parents[1]
 TELEMETRY_SCRIPT = ROOT / "config/quickshell/rice-shell/dashboard/telemetry.py"
 DASHBOARD_QML = ROOT / "config/quickshell/rice-shell/dashboard/Dashboard.qml"
@@ -184,6 +186,7 @@ ShellRoot {
         self.assertIn("SYSTEM_PARTIAL_PASS", output, output[-1500:])
         self.assertIn("SYSTEM_RECOVERY_PASS", output, output[-1500:])
 
+    @requires_quickshell
     def test_native_system_recovers_from_corrupt_telemetry(self):
         shell_dir = SYSTEM_QML.parents[1]
         with tempfile.TemporaryDirectory(prefix="rice-system-bad-json-test-") as directory:
@@ -237,6 +240,7 @@ ShellRoot {
         self.assertNotIn("SYSTEM_CORRUPT_FAIL", output, output[-1200:])
         self.assertIn("SYSTEM_CORRUPT_PASS", output, output[-1200:])
 
+    @requires_quickshell
     def test_native_system_view_streams_and_stops_when_hidden(self):
         # System is a lazy-loaded page, not the owner of the persistent summary stream.
         from qml_fixture import status_dependencies, isolated_qs_env
@@ -762,6 +766,7 @@ QtObject { property bool recording: false; property bool pending: false; signal 
             hotspot_path.write_text(hotspot_path.read_text().replace("property bool active: false", "property bool active: true"))
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
             shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("ActivityState.js"), services / "ActivityState.js")
             (isolated / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import "./dashboard"
@@ -883,6 +888,7 @@ fi
             (services / "qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
             shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("ActivityState.js"), services / "ActivityState.js")
             shell_path = isolated / "shell.qml"
             shell_path.write_text('''
 import QtQuick
@@ -1015,7 +1021,7 @@ ShellRoot {
                 (isolated / folder).mkdir()
             source = (ROOT / "config/quickshell/rice-shell/dashboard/PlayerCard.qml").read_text()
             source = source.replace(
-                "id: root\n", "id: root\n    readonly property alias probeSeekEnabled: playerSeekArea.enabled\n", 1)
+                "id: root\n", "id: root\n    readonly property alias probeSeekEnabled: playerSeekArea.enabled\n    readonly property alias probeSeek: seekHitArea\n", 1)
             (isolated / "dashboard/PlayerCard.qml").write_text(source)
             (isolated / "theme/qmldir").write_text("singleton Tokens 1.0 Tokens.qml\n")
             (isolated / "theme/Tokens.qml").write_text('''pragma Singleton
@@ -1054,7 +1060,8 @@ QtObject {
         property bool positionSupported: true
     }
     function formatTime(value) { return "0:10"; }
-    function setPosition(value) {}
+    property int seekCalls: 0
+    function setPosition(value) { seekCalls++; position = value; }
     function previous() {}
     function togglePlaying() {}
     function next() {}
@@ -1076,7 +1083,18 @@ Window {
             if (!card.probeSeekEnabled) console.error("PLAYER_SEEK_FAIL: capable player was disabled");
             if (card.artworkPixels < card.artworkSize || card.artworkPixels > 3 * card.artworkSize)
                 console.error("PLAYER_ARTWORK_FAIL: source scale was not bounded");
+            const seek = card.probeSeek;
+            if (!seek || seek.value !== 10 || seek.minimumValue !== 0 || seek.maximumValue !== 60 || seek.stepSize !== 5)
+                console.error("PLAYER_SEEK_FAIL: accessible value contract");
+            if (seek) {
+                seek.Accessible.increaseAction();
+                if (Media.position !== 15 || Media.seekCalls !== 1) console.error("PLAYER_SEEK_FAIL: accessible increase");
+                seek.Accessible.decreaseAction();
+                if (Media.position !== 10 || Media.seekCalls !== 2) console.error("PLAYER_SEEK_FAIL: accessible decrease");
+            }
             Media.activePlayer.canSeek = false;
+            if (seek) seek.Accessible.increaseAction();
+            if (Media.seekCalls !== 2) console.error("PLAYER_SEEK_FAIL: unavailable accessible action");
             if (card.probeSeekEnabled) console.error("PLAYER_SEEK_FAIL: non-seekable player remained enabled");
             Media.activePlayer.canSeek = true;
             Media.length = 0;
@@ -1133,7 +1151,14 @@ QtObject {
         function next() {}
         function previous() {}
     }
-    property var players: ({ values: [player] })
+    property QtObject emptyPlayer: QtObject {
+        property bool isPlaying: false
+        property string trackTitle: ""
+        property string trackArtist: ""
+        property string trackAlbum: ""
+        property string trackArtUrl: ""
+    }
+    property var players: ({ values: [emptyPlayer, player] })
 }
 ''')
             (isolated / "Main.qml").write_text('''import QtQuick
@@ -1146,6 +1171,34 @@ ShellRoot {
         Timer {
             interval: 80; running: true; repeat: false
             onTriggered: {
+                if (Media.activePlayer !== Mpris.player)
+                    console.error("MEDIA_SELECTION_FAIL: empty player hid paused track");
+                Media.choose(Mpris.player);
+                Mpris.emptyPlayer.isPlaying = true;
+                if (Media.activePlayer !== Mpris.player) console.error("MEDIA_SELECTION_FAIL: pin lost");
+                Media.setExcluded(Mpris.emptyPlayer, true);
+                Media.choose(null);
+                if (Media.activePlayer !== Mpris.player) console.error("MEDIA_SELECTION_FAIL: exclusion ignored");
+                Media.setExcluded(Mpris.emptyPlayer, false);
+                if (Media.activePlayer !== Mpris.emptyPlayer)
+                    console.error("MEDIA_SELECTION_FAIL: playing player did not win");
+                Mpris.emptyPlayer.isPlaying = false;
+                Media.setExcluded(Mpris.player, true);
+                if (Media.hasPlayer) console.error("MEDIA_SELECTION_FAIL: empty stopped player");
+                Media.setExcluded(Mpris.player, false);
+                if (Media.activePlayer !== Mpris.player)
+                    console.error("MEDIA_SELECTION_FAIL: paused track not restored");
+                Mpris.player.canTogglePlaying = false;
+                Mpris.player.canPlay = false;
+                Mpris.player.canPause = true;
+                if (Media.canToggle) console.error("MEDIA_SELECTION_FAIL: paused pause-only source enabled");
+                Mpris.player.isPlaying = true;
+                if (!Media.canToggle) console.error("MEDIA_SELECTION_FAIL: playing pause-capable source disabled");
+                Mpris.player.canPause = false;
+                Mpris.player.canPlay = true;
+                if (Media.canToggle) console.error("MEDIA_SELECTION_FAIL: playing play-only source enabled");
+                Mpris.player.isPlaying = false;
+                if (!Media.canToggle) console.error("MEDIA_SELECTION_FAIL: paused play-capable source disabled");
                 if (Media.length !== 60 || Math.abs(Media.progress - 1 / 6) > 0.001)
                     console.error("MEDIA_PROGRESS_FAIL: initial position was not normalized");
                 Media.setPosition(30);
@@ -1188,6 +1241,7 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, output)
             self.assertNotIn("MEDIA_PROGRESS_FAIL", output, output[-1400:])
             self.assertNotIn("MEDIA_SEEK_FAIL", output, output[-1400:])
+            self.assertNotIn("MEDIA_SELECTION_FAIL", output, output[-1400:])
 
     def test_native_bluetooth_drawer_instantiates_and_tracks_device_state(self):
         shell_dir = BT_DRAWER_QML.parents[1]
@@ -1385,6 +1439,8 @@ ShellRoot {
                 destination = isolated / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(shell_dir / relative, destination)
+            from qml_fixture import offline_material
+            offline_material(isolated)
             services = isolated / "services"
             services.mkdir()
             (services / "qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\n")
@@ -1435,6 +1491,10 @@ QtObject {
         property bool scannerEnabled: false
         property var networks: fakeNetModel
     }
+    property bool editorFailureSeen: false
+    onStatusMessageChanged: if (statusMessage.includes("Could not open")) editorFailureSeen = true
+    readonly property bool editorRunning: profileEditor.running
+    property var testNetworkingRef: testNetworking
     property var fakeDevRef: fakeDev
     property var fakeNetRef: fakeNet
     property var testWifiDevices: [fakeDev]
@@ -1468,7 +1528,6 @@ ShellRoot {
             // When drawer starts scan, closing drawer restores scannerEnabled = false.
             drawer.fakeDevRef.scannerEnabled = false;
             drawer.visible = true;
-            if (!drawer.fakeDevRef.scannerEnabled) console.error("WIFI_OWN_SCAN_START_FAIL");
             drawer.visible = false;
             if (drawer.fakeDevRef.scannerEnabled) console.error("WIFI_OWN_SCAN_STOP_FAIL: own scan not stopped on close");
             else console.log("WIFI_OWN_SCAN_PASS");
@@ -1511,18 +1570,45 @@ ShellRoot {
             if (drawer.operationPending) console.error("WIFI_STATE_CHANGING_STUCK_FAIL");
             else console.log("WIFI_STATE_CHANGING_PASS");
 
+            // Opening with the radio off must schedule a scan when it becomes available.
+            drawer.openProfileEditor();
+            drawer.openProfileEditor();
+            drawer.visible = false;
+            drawer.testNetworkingRef.wifiEnabled = false;
+            drawer.visible = true;
+            resumeRadio.start();
+        } }
+        Timer { id: resumeRadio; interval: 300; repeat: false; onTriggered: {
+            if (drawer.fakeDevRef.scannerEnabled) console.error("WIFI_RESUME_FAIL: scanned while radio off");
+            drawer.testNetworkingRef.wifiEnabled = true;
+            verifyResume.start();
+        } }
+        Timer { id: verifyResume; interval: 350; repeat: false; onTriggered: {
+            if (!drawer.fakeDevRef.scannerEnabled) console.error("WIFI_RESUME_FAIL: scan did not resume");
+            drawer.visible = false;
+            if (drawer.fakeDevRef.scannerEnabled) console.error("WIFI_RESUME_FAIL: owned scan not released");
+            if (!drawer.editorFailureSeen) console.error("WIFI_EDITOR_FAIL: missing launch failure");
             Qt.quit();
         } }
     }
 }
 ''')
-            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software")
+            bin_dir = isolated / "bin"
+            bin_dir.mkdir()
+            editor = bin_dir / "nm-connection-editor"
+            editor.write_text("#!/bin/sh\nprintf 'start\\n' >> \"$HOME/editor-starts\"\nexit 1\n")
+            editor.chmod(0o755)
+            env = dict(os.environ, HOME=str(isolated), PATH=str(bin_dir) + ":" + os.environ["PATH"],
+                       QT_QPA_PLATFORM="offscreen", QSG_RHI_BACKEND="software")
             result = subprocess.run(
                 ["quickshell", "--path", str(shell_path), "--no-color"],
                 capture_output=True, text=True, timeout=8, env=env,
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output[-1200:])
+            self.assertNotIn("WIFI_EDITOR_FAIL", output, output[-1200:])
+            self.assertEqual((isolated / "editor-starts").read_text().splitlines(), ["start"])
+            self.assertNotIn("WIFI_RESUME_FAIL", output, output[-1200:])
             self.assertNotIn("WIFI_FOREIGN_SCAN_FAIL", output, output[-1200:])
             self.assertNotIn("WIFI_PASSWORD_HIDE_FAIL", output, output[-1200:])
             self.assertNotIn("WIFI_ADAPTER_DISAPPEAR_FAIL", output, output[-1200:])
@@ -1628,6 +1714,7 @@ ShellRoot {
             (services / "qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
             shutil.copyfile(DESKTOP_CONTROLS_QML, services / "DesktopControls.qml")
             shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("DesktopControlTiming.js"), services / "DesktopControlTiming.js")
+            shutil.copyfile(DESKTOP_CONTROLS_QML.with_name("ActivityState.js"), services / "ActivityState.js")
 
             bin_dir = isolated / "bin"
             bin_dir.mkdir()

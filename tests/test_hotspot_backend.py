@@ -1,4 +1,5 @@
 import copy
+import shutil
 import json
 import sys
 from types import SimpleNamespace
@@ -351,6 +352,260 @@ class HotspotBackendTests(unittest.TestCase):
         self.assertFalse(self.nm.state["wireless_enabled"])
         self.assertEqual(self.nm.activate_calls, [])
 
+    def prepare_disabled_radio(self):
+        self.configure()
+        self.nm.state["wireless_enabled"] = False
+        self.nm.state["permissions"]["enable-disable-wifi"] = "yes"
+        self.nm.state["active_connections"].append({"path": "/ethernet", "uuid": "wired", "type": "802-3-ethernet", "devices": ["/eth"], "state": 2, "default": True})
+        self.nm.state["active_connections"] = [item for item in self.nm.state["active_connections"] if item["path"] != CLIENT_ACTIVE]
+        self.nm.state["devices"][0].update(state=30, active_connection="/")
+        def disable_wifi():
+            self.nm.state["wireless_enabled"] = False
+            return True
+        self.nm.disable_wifi = mock.Mock(side_effect=disable_wifi)
+        self.nm.enable_wifi = mock.Mock(side_effect=lambda: self.nm.state.update(wireless_enabled=True))
+        first = self.manager.handle({"op": "start"})
+        self.assertTrue(first["confirmationRequired"])
+        self.assertEqual(first["confirmationReason"], "enable-radio")
+        self.nm.enable_wifi.assert_not_called()
+        return first["confirmationToken"]
+
+    def test_radio_enable_requires_confirmation_and_failed_start_reports_wifi(self):
+        token = self.prepare_disabled_radio()
+        self.nm.activate = mock.Mock(side_effect=RuntimeError("failed"))
+        second = self.manager.handle({"op": "start", "confirmationToken": token})
+        self.assertFalse(second["ok"])
+        self.assertTrue(second["wifiEnabledByAttempt"])
+        self.assertTrue(second["snapshot"]["wifiIdle"])
+        self.assertIn("Wi-Fi may remain enabled", second["error"])
+        self.nm.enable_wifi.assert_called_once()
+        self.assertTrue(self.nm.state["wireless_enabled"])
+
+    def test_radio_consent_does_not_follow_replaced_adapter(self):
+        token = self.prepare_disabled_radio()
+        self.nm.state["devices"][0]["path"] = "/replacement"
+        result = self.manager.handle({"op": "start", "confirmationToken": token})
+        self.assertEqual(result["confirmationReason"], "enable-radio")
+        self.assertNotEqual(result["confirmationToken"], token)
+        self.nm.enable_wifi.assert_not_called()
+
+    def test_radio_readiness_timeout_preserves_user_choice(self):
+        token = self.prepare_disabled_radio()
+        self.nm.state["devices"][0]["state"] = 20
+        self.nm.disable_wifi = mock.Mock()
+        with mock.patch("time.monotonic", side_effect=[0, 5]):
+            result = self.manager.handle({"op": "start", "confirmationToken": token})
+        self.assertIn("did not become ready", result["error"])
+        self.assertTrue(result["wifiEnabledByAttempt"])
+        self.assertFalse(result["snapshot"]["wifiIdle"])
+        self.nm.disable_wifi.assert_not_called()
+        self.assertEqual(self.nm.activate_calls, [])
+
+    def test_activation_failure_preserves_connecting_client_on_another_adapter(self):
+        token = self.prepare_disabled_radio()
+        self.nm.disable_wifi = mock.Mock()
+
+        def other_client(*_):
+            self.nm.state["active_connections"].append({
+                "path": "/client", "uuid": "foreign", "type": "802-11-wireless",
+                "devices": ["/other"], "state": 1,
+            })
+            raise RuntimeError("activation failed")
+
+        self.nm.activate = other_client
+        result = self.manager.handle({"op": "start", "confirmationToken": token})
+        self.assertFalse(result["ok"])
+        self.assertFalse(result["snapshot"]["wifiIdle"])
+        self.nm.disable_wifi.assert_not_called()
+        self.assertEqual(self.nm.deactivate_calls, [])
+
+    def start_with_recovery(self, token):
+        return self.manager.handle({"op": "start", "confirmationToken": token,
+                                    "restoreWifiOnFailure": True})
+
+    def test_confirmed_wifi_rollback_after_activation_failure(self):
+        token = self.prepare_disabled_radio()
+        self.nm.activate = mock.Mock(side_effect=RuntimeError("activation rejected"))
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertIn("activation failed", result["error"])
+        self.assertTrue(result["wifiRestored"])
+        self.assertFalse(result["snapshot"]["wifiEnabled"])
+        self.assertFalse(result.get("wifiEnabledByAttempt"))
+        self.assertNotIn("may remain enabled", result["error"])
+        self.nm.disable_wifi.assert_called_once_with()
+
+    def test_confirmed_wifi_rollback_after_readiness_timeout(self):
+        token = self.prepare_disabled_radio()
+        self.nm.state["devices"][0]["state"] = 20
+        with mock.patch("time.monotonic", side_effect=[0, 5, 5]):
+            result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertIn("did not become ready", result["error"])
+        self.assertTrue(result["wifiRestored"])
+        self.assertFalse(self.nm.state["wireless_enabled"])
+        self.nm.disable_wifi.assert_called_once_with()
+        self.assertEqual(self.nm.activate_calls, [])
+
+    def test_ambiguous_enable_failure_does_not_claim_or_disable_radio(self):
+        token = self.prepare_disabled_radio()
+        def failed():
+            self.nm.state.update(wireless_enabled=True)
+            raise RuntimeError("no receipt")
+        self.nm.enable_wifi.side_effect = failed
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertIn("Wi-Fi may remain enabled", result["error"])
+        self.assertNotIn("no receipt", result["error"])
+        self.assertTrue(result["snapshot"]["wifiEnabled"])
+        self.assertFalse(result.get("wifiEnabledByAttempt"))
+        self.assertTrue(self.nm.state["wireless_enabled"])
+        self.nm.disable_wifi.assert_not_called()
+
+    def test_radio_write_requires_explicit_off_before_enable(self):
+        adapter = hotspot_backend.GioNetworkManager(None, None, None)
+        adapter._set_wifi = mock.Mock()
+        for props in ({}, {"WirelessEnabled": True}, {"WirelessEnabled": 0}):
+            adapter._properties = mock.Mock(return_value=props)
+            with self.assertRaises(hotspot_backend.HotspotError):
+                adapter.enable_wifi()
+        adapter._set_wifi.assert_not_called()
+
+    def test_unknown_radio_state_prevents_start(self):
+        token = self.prepare_disabled_radio()
+        del self.nm.state["wireless_enabled"]
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertNotIn("wifiEnabled", result["snapshot"])
+        self.nm.enable_wifi.assert_not_called()
+
+    def test_restore_requires_both_write_and_explicit_readback(self):
+        for sent in (True, False):
+            with self.subTest(sent=sent):
+                self.setUp()
+                token = self.prepare_disabled_radio()
+                self.nm.activate = mock.Mock(side_effect=RuntimeError())
+                def disable():
+                    if sent:
+                        del self.nm.state["wireless_enabled"]
+                    else:
+                        self.nm.state["wireless_enabled"] = False
+                    return sent
+                self.nm.disable_wifi.side_effect = disable
+                result = self.start_with_recovery(token)
+                self.nm.disable_wifi.assert_called_once_with()
+                self.assertFalse(result.get("wifiRestored"))
+
+    def test_another_hotspot_after_enable_is_not_ours(self):
+        token = self.prepare_disabled_radio()
+        def enable():
+            self.nm.state["wireless_enabled"] = True
+            self.nm.state["active_connections"].append({
+                "uuid": hotspot_backend.OWNED_UUID, "path": "/other",
+                "devices": [WIFI_DEVICE], "state": 1, "type": "802-11-wireless",
+            })
+        self.nm.enable_wifi.side_effect = enable
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["snapshot"]["active"])
+        self.assertEqual(self.nm.activate_calls + self.nm.deactivate_calls, [])
+        self.nm.disable_wifi.assert_not_called()
+
+    def test_incomplete_connection_snapshot_blocks_start_and_client_restore(self):
+        self.prepare_disabled_radio()
+        self.nm.state["wireless_enabled"] = True
+        for state, active in ((40, "/"), (30, "/new")):
+            self.nm.state["devices"][0].update(state=state, active_connection=active)
+            result = self.manager.handle({"op": "start"})
+            self.assertFalse(result["ok"])
+            self.manager._rollback_partial_start(WIFI_DEVICE, "/old", HOTSPOT_ACTIVE)
+            self.assertEqual(self.nm.activate_calls, [])
+
+    def test_confirmed_wifi_rollback_does_not_follow_replaced_device(self):
+        token = self.prepare_disabled_radio()
+        def replace():
+            self.nm.state.update(wireless_enabled=True)
+            self.nm.state["devices"][0]["path"] = "/replacement"
+        self.nm.enable_wifi.side_effect = replace
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.nm.activate_calls, [])
+        self.nm.disable_wifi.assert_not_called()
+
+    def test_concurrent_activation_with_same_uuid_is_not_ours(self):
+        token = self.prepare_disabled_radio()
+        activate = self.nm.activate
+        def concurrent(*args):
+            activate(*args)
+            raise RuntimeError("connection already active")
+        self.nm.activate = concurrent
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["snapshot"]["verifiedActive"])
+        self.assertEqual(self.nm.deactivate_calls, [])
+        self.nm.disable_wifi.assert_not_called()
+
+    def test_active_path_replaced_during_verification_is_never_deactivated(self):
+        token = self.prepare_disabled_radio()
+        activate = self.nm.activate
+        def replacement(*args):
+            activate(*args)
+            return "/previous"
+        self.nm.activate = replacement
+        result = self.start_with_recovery(token)
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.nm.deactivate_calls, [])
+        self.nm.disable_wifi.assert_not_called()
+
+    def test_radio_rollback_requires_fresh_unchanged_idle_inventory(self):
+        def changed(kind):
+            state = self.nm.state
+            device = state["devices"][0]
+            if kind == "joining":
+                state["active_connections"].append({"type": "802-11-wireless", "devices": ["/other"], "state": 1})
+            elif kind == "lost-permission":
+                state["permissions"]["enable-disable-wifi"] = "no"
+            elif kind == "hotplug":
+                state["devices"].append(dict(device, path="/other", interface="wlan1"))
+            elif kind == "user-disabled":
+                state["wireless_enabled"] = False
+            elif kind == "foreign":
+                device.update(active_connection="/other")
+            elif kind == "unmanaged":
+                device.update(managed=False)
+            else:
+                device.update(state=kind)
+            raise RuntimeError("rejected")
+
+        for kind in ("joining", "lost-permission", "hotplug", "user-disabled", "foreign", "unmanaged", 0, 40, 100, 110):
+            with self.subTest(kind=kind):
+                self.setUp()
+                token = self.prepare_disabled_radio()
+                self.nm.activate = lambda *_: changed(kind)
+                self.assertFalse(self.start_with_recovery(token)["ok"])
+                self.nm.disable_wifi.assert_not_called()
+
+    def test_recovery_requires_true_and_off_readback(self):
+        for choice in (True, "true", 1, False, None):
+            with self.subTest(choice=choice):
+                self.setUp()
+                token = self.prepare_disabled_radio()
+                self.nm.activate = mock.Mock(side_effect=RuntimeError("failure"))
+                self.nm.disable_wifi = mock.Mock()
+                result = self.manager.handle({"op": "start", "confirmationToken": token,
+                                              "restoreWifiOnFailure": choice})
+                self.assertEqual(self.nm.disable_wifi.call_count, int(choice is True))
+                self.assertFalse(result.get("wifiRestored"))
+                self.assertTrue(result["wifiEnabledByAttempt"])
+                self.assertTrue(result["snapshot"]["wifiEnabled"])
+                self.assertIn("may remain enabled", result["error"])
+
+    def test_successful_start_never_reverts_wifi(self):
+        token = self.prepare_disabled_radio()
+        self.assertTrue(self.start_with_recovery(token)["ok"])
+        self.assertTrue(self.nm.state["wireless_enabled"])
+        self.nm.disable_wifi.assert_not_called()
+
     def test_network_control_permission_is_required_to_start(self):
         self.configure()
         self.nm.state["permissions"]["network-control"] = "no"
@@ -400,7 +655,7 @@ class HotspotBackendTests(unittest.TestCase):
         settings = hotspot_backend.build_profile_settings("Rice Test", password, "wlan0")
         profile_data = hotspot_backend.GioNetworkManager._profile_data(settings, GLib)
         variant = GLib.Variant("a{sa{sv}}", profile_data)
-        unpacked = hotspot_backend._deep_unpack(variant)
+        unpacked = variant.unpack()
         call_args = GLib.Variant(
             "(a{sa{sv}}ua{sv})",
             (profile_data, 1, {}),
@@ -409,6 +664,10 @@ class HotspotBackendTests(unittest.TestCase):
         self.assertEqual(call_args.get_type_string(), "(a{sa{sv}}ua{sv})")
         self.assertEqual(bytes(unpacked["802-11-wireless"]["ssid"]), b"Rice Test")
         self.assertEqual(unpacked["802-11-wireless-security"]["psk"], password)
+        wrapped = GLib.Variant("(a{sv})", ({"bytes": GLib.Variant("ay", [1, 2]), "flag": GLib.Variant("b", True)},))
+        self.assertEqual(wrapped.unpack(), ({"bytes": [1, 2], "flag": True},))
+        signal = GLib.Variant("(sa{sv}as)", ("org.example.Interface", {"Enabled": GLib.Variant("b", True)}, ["Old"]))
+        self.assertEqual(signal.unpack(), ("org.example.Interface", {"Enabled": True}, ["Old"]))
 
     def test_profile_valid_without_deprecated_wireless_security_property(self):
         settings = hotspot_backend.build_profile_settings("Rice Test", "safe-test-pass", "wlan0")
@@ -454,7 +713,7 @@ class HotspotBackendTests(unittest.TestCase):
             "default": True,
             "default6": False,
         })
-        self.nm.state["devices"][0]["active_connection"] = "/"
+        self.nm.state["devices"][0].update(state=30, active_connection="/")
         self.nm.state["active_connections"] = [
             conn for conn in self.nm.state["active_connections"]
             if conn["path"] == eth_active
@@ -493,7 +752,7 @@ class HotspotBackendTests(unittest.TestCase):
             "default": True,
             "default6": False,
         })
-        self.nm.state["devices"][0]["active_connection"] = "/"
+        self.nm.state["devices"][0].update(state=30, active_connection="/")
         self.nm.state["active_connections"] = [
             conn for conn in self.nm.state["active_connections"]
             if conn["path"] == wlan1_active
@@ -605,7 +864,7 @@ class HotspotBackendTests(unittest.TestCase):
                 "default6": False,
             }
         ]
-        self.manager._rollback_partial_start(WIFI_DEVICE, client_connection_path)
+        self.manager._rollback_partial_start(WIFI_DEVICE, client_connection_path, HOTSPOT_ACTIVE)
         self.assertEqual(self.nm.activate_calls, [])
 
     def test_stop_is_idempotent(self):
@@ -651,6 +910,25 @@ class HotspotBackendTests(unittest.TestCase):
         uuid_calls = [c for c in calls if c[2] == "GetConnectionByUuid"]
         self.assertEqual(len(uuid_calls), 1)
         self.assertEqual(uuid_calls[0][3], (hotspot_backend.OWNED_UUID,))
+
+    def test_uncertain_activation_and_owner_loss_veto_radio_rollback(self):
+        class BusError(Exception):
+            pass
+
+        for remote in (None, "org.freedesktop.DBus.Error.NoReply"):
+            with self.subTest(remote=remote):
+                gio = SimpleNamespace(DBusError=SimpleNamespace(get_remote_error=lambda _: remote))
+                nm = hotspot_backend.GioNetworkManager(None, gio, SimpleNamespace(Error=BusError))
+                nm._call = mock.Mock(side_effect=BusError("private payload"))
+                nm.radio_changed = False
+                with self.assertRaisesRegex(hotspot_backend.HotspotError, "could not be confirmed"):
+                    nm.activate("/profile", WIFI_DEVICE)
+                self.assertFalse(nm.disable_wifi())
+                nm._call.assert_called_once()
+        nm.radio_changed = False
+        nm._radio_change(None, None, None, None, "NameOwnerChanged", None, None)
+        self.assertFalse(nm.disable_wifi())
+        nm._call.assert_called_once()
 
     def test_dbus_lookup_error_is_not_treated_as_missing_profile(self):
         class MockFailingGioManager:
@@ -753,6 +1031,294 @@ class HotspotBackendTests(unittest.TestCase):
         self.manager.handle({"op": "stop"})
         self.assertNotIn(foreign_active, self.nm.deactivate_calls)
 
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_qml_slow_worker_remains_owned_until_correlated_reply(self):
+        import os
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from qml_fixture import copy_component, isolated_qs_env
+
+        with TemporaryDirectory(prefix="rice-hotspot-slow-") as directory:
+            base = Path(directory)
+            copy_component(base, "services/Hotspot.qml")
+            source = base / "services/Hotspot.qml"
+            source.write_text(source.read_text().replace("interval: 20000", "interval: 50"))
+            (base / "services/qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\n")
+            (base / "services/hotspot_backend.py").write_text("""import json, sys, time
+print(json.dumps({'snapshot': {'available': True, 'canStart': True}}), flush=True)
+for line in sys.stdin:
+    request = json.loads(line)
+    time.sleep(.25)
+    print(json.dumps({'requestId': request['requestId'], 'ok': True,
+                      'snapshot': {'available': True, 'canStart': True, 'active': True}}), flush=True)
+""")
+            (base / "shell.qml").write_text("""import QtQuick
+import Quickshell
+import "services"
+ShellRoot {
+ property int completions: 0
+ Connections { target: Hotspot; function onOperationFinished(op, ok, message) { completions++; } }
+ Timer { interval: 120; running: true; onTriggered: Hotspot.toggle() }
+ Timer { interval: 230; running: true; onTriggered: {
+   if (!Hotspot.busy || Hotspot.pendingOperation !== 'start' || Hotspot._pendingRequest < 0) Qt.exit(31);
+   if (Hotspot.saveConfiguration('x', 'password')) Qt.exit(32);
+   if (completions !== 0) Qt.exit(33);
+ } }
+ Timer { interval: 550; running: true; onTriggered: {
+   if (Hotspot.busy || !Hotspot.active || completions !== 1) Qt.exit(34);
+   Qt.quit();
+ } }
+}
+""")
+            result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=isolated_qs_env(base), capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_hung_worker_requires_correlated_recovery_before_new_mutation(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from qml_fixture import copy_component, isolated_qs_env
+
+        with TemporaryDirectory(prefix="rice-hotspot-hung-") as directory:
+            base = Path(directory)
+            copy_component(base, "services/Hotspot.qml")
+            source = base / "services/Hotspot.qml"
+            source.write_text(source.read_text().replace("interval: 20000", "interval: 80")
+                              .replace("interval: 40000", "interval: 180")
+                              .replace("interval: 1200", "interval: 60"))
+            (base / "services/qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\n")
+            (base / "services/hotspot_backend.py").write_text("""import json, pathlib, signal, sys, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+trace = pathlib.Path(__file__).parent / "trace"
+def log(text):
+    with trace.open("a") as f:
+        print(text, file=f)
+log("worker")
+print(json.dumps({"ok": True, "snapshot": {"available": True, "canStart": True}}), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    log(req["op"])
+    if req["op"] == "start":
+        time.sleep(6)
+    if req["op"] == "status":
+        print(json.dumps({"requestId": 1, "ok": True, "snapshot": {"available": True}}), flush=True)
+        time.sleep(.16)
+    print(json.dumps({"requestId": req["requestId"], "ok": True,
+                      "snapshot": {"available": True, "active": req["op"] == "status"}}), flush=True)
+""")
+            (base / "shell.qml").write_text("""import QtQuick
+import Quickshell
+import "services"
+ShellRoot {
+    property int failures: 0
+    property bool checkedGuard: false
+    Connections {
+        target: Hotspot
+        function onOperationFinished(op, ok, message) {
+            if (op === "status") return Qt.exit(43);
+            if (op === "start" && !ok) failures++;
+            if (op === "stop" && ok && failures === 1 && checkedGuard) Qt.quit();
+        }
+    }
+    Timer { interval: 150; running: true; onTriggered: Hotspot.toggle() }
+    Timer { interval: 15; running: true; repeat: true; onTriggered: {
+        if (Hotspot.pendingOperation === "status") {
+            if (!Hotspot.busy || Hotspot.available || Hotspot.saveConfiguration("x", "password"))
+                return Qt.exit(41);
+            checkedGuard = true;
+        }
+        if (!Hotspot.busy && Hotspot.active) Hotspot.toggle();
+    } }
+    Timer { interval: 2000; running: true; onTriggered: Qt.exit(42) }
+}
+""")
+            environment = isolated_qs_env(base)
+            result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=environment, capture_output=True, text=True, timeout=5)
+            trace = (base / "services/trace").read_text().splitlines()
+            self.assertEqual(result.returncode, 0, str(trace) + result.stdout + result.stderr)
+            self.assertEqual(trace, ["worker", "start", "worker", "status", "stop"])
+
+            # Two failed replacement checks must leave mutations unavailable.
+            worker = base / "services/hotspot_backend.py"
+            worker.write_text(worker.read_text().replace("time.sleep(.16)", "time.sleep(6)"))
+            (base / "services/trace").unlink()
+            shell = base / "shell.qml"
+            shell.write_text(shell.read_text().replace("Qt.exit(42)", """
+            {
+                if (Hotspot.backendProcess.running || Hotspot.available || Hotspot.busy
+                        || Hotspot.saveConfiguration('x', 'password') || failures !== 1) return Qt.exit(44);
+                Qt.quit();
+            }"""))
+            result = subprocess.run(["quickshell", "-p", str(shell), "--no-color"],
+                                    env=environment, capture_output=True, text=True, timeout=5)
+            trace = (base / "services/trace").read_text().splitlines()
+            self.assertEqual(result.returncode, 0, str(trace) + result.stdout + result.stderr)
+            self.assertEqual(trace, ["worker", "start", "worker", "status", "worker", "status"])
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_radio_restore_consent_and_waiting_state(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from qml_fixture import copy_component, isolated_qs_env, offline_material
+
+        with TemporaryDirectory(prefix="rice-hotspot-consent-") as directory:
+            base = Path(directory)
+            offline_material(base)
+            copy_component(base, "services/Hotspot.qml")
+            copy_component(base, "dashboard/HotspotDrawer.qml")
+            drawer = base / "dashboard/HotspotDrawer.qml"
+            drawer.write_text(drawer.read_text().replace("import Quickshell.Networking", 'import "../theme"')
+                              .replace("Hotspot.refresh();", "")
+                              .replace("id: root", "id: root; property alias dialog: conflictDialog; property alias choice: restoreWifi"))
+            (base / "dashboard/material/qmldir").write_text("RoundedButton 1.0 RoundedButton.qml\n")
+            (base / "dashboard/material/RoundedButton.qml").write_text("import QtQuick.Controls\nButton {}")
+            (base / "services/qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\nsingleton Networking 1.0 Networking.qml\n")
+            (base / "services/Networking.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { property bool wifiEnabled: true }")
+            (base / "services/hotspot_backend.py").write_text("""import json, sys
+from pathlib import Path
+print(json.dumps({"snapshot": {"available": True}}), flush=True)
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["op"] == "status":
+        print(json.dumps({"requestId": req["requestId"], "ok": True,
+                          "snapshot": {"available": True, "wifiWaiting": True}}), flush=True)
+        continue
+    with Path(__file__).with_name("requests").open("a") as log:
+        log.write(line)
+    print(json.dumps({"requestId": req["requestId"], "ok": False, "error": "Start failed.", "wifiEnabledByAttempt": True,
+                      "snapshot": {"available": True, "wifiWaiting": True}}), flush=True)
+""")
+            (base / "shell.qml").write_text("""import QtQuick
+import Quickshell
+import "services"
+import "dashboard"
+ShellRoot {
+    Window {
+        id: win
+        width: 360; height: 500; visible: true
+        HotspotDrawer { id: drawer }
+        function prompt(reason) {
+            Hotspot.confirmationReason = reason;
+            Hotspot._confirmationToken = reason;
+            Hotspot.confirmationRequired = true;
+        }
+        Timer {
+            running: true; repeat: true; interval: 100
+            property int step: 0
+            onTriggered: {
+                if (!Hotspot.available || Hotspot.busy) return;
+                switch (step++) {
+                case 0:
+                    win.prompt("enable-radio");
+                    break;
+                case 1:
+                    if (!drawer.choice.visible || drawer.choice.checked) return Qt.exit(61);
+                    drawer.choice.checked = true;
+                    Hotspot.applySnapshot({available: true, wifiEnabled: true});
+                    break;
+                case 2:
+                    if (drawer.dialog.visible || Hotspot.confirmationRequired) return Qt.exit(62);
+                    win.prompt("enable-radio");
+                    break;
+                case 3:
+                    if (!drawer.choice.visible || drawer.choice.checked) return Qt.exit(63);
+                    drawer.dialog.accept();
+                    break;
+                case 4:
+                    if (!Hotspot.wifiEnabledByAttempt || drawer.canTurnOffWifi) return Qt.exit(64);
+                    if (!Hotspot.sendRequest("status", {})) return Qt.exit(68);
+                    break;
+                case 5:
+                    if (Hotspot.pendingOperation) { step--; return; }
+                    if (!Hotspot.errorMessage.includes("Start failed.")) return Qt.exit(69);
+                    Hotspot.applySnapshot({available: true, wifiIdle: true});
+                    if (!drawer.canTurnOffWifi) return Qt.exit(65);
+                    Hotspot.applySnapshot({available: true, wifiIdle: false});
+                    if (Hotspot.wifiEnabledByAttempt) return Qt.exit(66);
+                    win.prompt("enable-radio");
+                    break;
+                case 6:
+                    drawer.choice.checked = true;
+                    drawer.dialog.accept();
+                    break;
+                case 7:
+                    win.prompt("client-conflict");
+                    break;
+                case 8:
+                    if (drawer.choice.visible || drawer.choice.checked) return Qt.exit(67);
+                    drawer.choice.checked = true;
+                    drawer.dialog.accept();
+                    break;
+                case 9:
+                    Qt.quit();
+                }
+            }
+        }
+    }
+}
+""")
+            result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=isolated_qs_env(base), capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            requests = [json.loads(line) for line in (base / "services/requests").read_text().splitlines()]
+            self.assertEqual([r.get("restoreWifiOnFailure", False) for r in requests], [False, True, False])
+            self.assertEqual([r["confirmationToken"] for r in requests], ["enable-radio", "enable-radio", "client-conflict"])
+
+    @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
+    def test_manual_radio_off_requires_fresh_idle_snapshot(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        from qml_fixture import copy_component, isolated_qs_env, offline_material
+
+        with TemporaryDirectory(prefix="rice-hotspot-radio-") as directory:
+            base = Path(directory)
+            offline_material(base)
+            copy_component(base, "services/Hotspot.qml")
+            copy_component(base, "dashboard/HotspotDrawer.qml")
+            drawer = base / "dashboard/HotspotDrawer.qml"
+            drawer.write_text(drawer.read_text().replace("import Quickshell.Networking", 'import "../theme"')
+                              .replace("Hotspot.refresh();", ""))
+            (base / "dashboard/material/qmldir").write_text("RoundedButton 1.0 RoundedButton.qml\n")
+            (base / "dashboard/material/RoundedButton.qml").write_text("import QtQuick.Controls\nButton {}")
+            (base / "services/qmldir").write_text("singleton Hotspot 1.0 Hotspot.qml\nsingleton Networking 1.0 Networking.qml\n")
+            (base / "services/Networking.qml").write_text("pragma Singleton\nimport QtQuick\nQtObject { property bool wifiEnabled: true }")
+            (base / "services/hotspot_backend.py").write_text("""import json, sys
+print(json.dumps({"snapshot": {"available": True, "wifiIdle": True}}), flush=True)
+for i, line in enumerate(sys.stdin, 1):
+    req = json.loads(line)
+    assert req["op"] == "status"
+    print(json.dumps({"requestId": req["requestId"], "ok": True,
+                      "snapshot": {"available": True, "wifiIdle": i != 1}}), flush=True)
+""")
+            (base / "shell.qml").write_text("""import QtQuick
+import Quickshell
+import "services"
+import "dashboard"
+ShellRoot {
+    HotspotDrawer { id: drawer; width: 360; height: 500 }
+    Timer { interval: 200; running: true; onTriggered: {
+        if (!Hotspot.wifiIdle) return Qt.exit(51);
+        Hotspot.wifiEnabledByAttempt = true;
+        drawer.confirmRadioOff();
+    } }
+    Timer { interval: 400; running: true; onTriggered: {
+        if (!Networking.wifiEnabled || Hotspot.wifiEnabledByAttempt) return Qt.exit(52);
+        Hotspot.applySnapshot({available: true, wifiIdle: true});
+        Hotspot.wifiEnabledByAttempt = true;
+        drawer.confirmRadioOff();
+    } }
+    Timer { interval: 600; running: true; onTriggered: {
+        if (Networking.wifiEnabled || Hotspot.wifiEnabledByAttempt) return Qt.exit(53);
+        Qt.quit();
+    } }
+}
+""")
+            result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
+                                    env=isolated_qs_env(base), capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_qml_worker_retry_stops_after_error_snapshot_and_can_reopen(self):
         import os

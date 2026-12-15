@@ -51,25 +51,7 @@ class TestTier3CrossFeature(E2EBaseTestCase):
         palette_template = (REPO_ROOT / "config/rice/theme/matugen.json").read_text()
         (self.e2e.config / "rice/theme/matugen.json").write_text(palette_template)
 
-        matugen_conf = self.e2e.config / "matugen/config.toml"
-        matugen_conf.parent.mkdir(parents=True, exist_ok=True)
-        matugen_conf.write_text("""
-[config.wallpaper]
-set = false
-command = ""
-
-[templates.hypr]
-input_path = "colors.conf"
-output_path = "~/.config/hypr/colors.conf"
-
-[templates.rice]
-input_path = "matugen.json"
-output_path = "~/.config/rice/theme/matugen.json"
-
-[templates.micro]
-input_path = "adaptive.micro"
-output_path = "~/.config/micro/colorschemes/adaptive.micro"
-""")
+        self.e2e.write_matugen_config()
 
         proc_theme = self.e2e.run_generate_theme("--theme-mode-changed")
         self.assertEqual(proc_theme.returncode, 0, f"Theme generation failed: {proc_theme.stderr}")

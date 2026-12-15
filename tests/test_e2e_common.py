@@ -54,6 +54,27 @@ class E2EEnvironment:
 
         self._setup_stubs()
 
+    def write_matugen_config(self):
+        matugen_conf = self.config / "matugen/config.toml"
+        matugen_conf.parent.mkdir(parents=True, exist_ok=True)
+        matugen_conf.write_text("""
+[config.wallpaper]
+set = false
+command = ""
+
+[templates.hypr]
+input_path = "colors.conf"
+output_path = "~/.config/hypr/colors.conf"
+
+[templates.rice]
+input_path = "matugen.json"
+output_path = "~/.config/rice/theme/matugen.json"
+
+[templates.micro]
+input_path = "adaptive.micro"
+output_path = "~/.config/micro/colorschemes/adaptive.micro"
+""")
+
     def make_executable(self, name: str, content: str):
         path = self.bin / name
         path.write_text(content, encoding="utf-8")

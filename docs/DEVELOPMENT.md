@@ -33,6 +33,9 @@ Keep test builds separate from the live checkout’s `build/` directory.
   Preserve the transaction owner, cache keys, acknowledgments and rollback.
   Wallpaper/GPU are host-specific. Cache lives under XDG_CACHE_HOME; adaptive state
   and snapshots under XDG_STATE_HOME/desktop-wallpaper.
+- A successful cache write retains the newest 128 Matugen output records
+  and 256 wallpaper preview records in their respective cache directories.
+  Thumbnail generation clears interrupted temporary files under its cache lock.
 - For changes to shaders only, rebuild bundled shader with qsb and update its
   URL revision; do not rebuild otherwise. Keep MotionPreference and accessibility.
 - Run targeted tests, then full; inspect the exact task diff and report skipped
@@ -58,11 +61,18 @@ Keep test builds separate from the live checkout’s `build/` directory.
 - `= sqrt(4) km to m` uses `qalc` when available. Enter copies a result
   through `wl-copy` and saves it in calculator history. A bare `=` shows
   history. Enter on a history row restores the expression. The arithmetic
-  fallback runs without `qalc`. Favorites, recent
+  fallback copies only certified integer arithmetic when `qalc` is absent.
+  Favorites, recent
   apps and calculation history use `Quickshell.stateDir/launcher.json`.
   `:clear recents` and `:clear calculator history` clear the respective list.
   Set `RICE_LAUNCHER_MRU=0` or `RICE_LAUNCHER_CALC_HISTORY=0` before starting
   Quickshell to disable tracking. Use `RICE_LAUNCHER_REDUCED_MOTION=1` for instant transitions.
+
+Ordinary apps, terminal commands and desktop actions with a command array
+use `systemd-run --user --service-type=exec` with the supplied working directory.
+When service registration fails the fallback acknowledges local exec, but the
+child may remain in the shell cgroup. A timeout never retries the same command.
+D-Bus-only activation supplies no start acknowledgment and does not update recents.
 
 Run `python3 -m unittest discover -s tests -p 'test_launcher*.py' -q` for
 launcher checks. Use `qs -p config/quickshell/rice-shell` from an isolated
@@ -90,7 +100,7 @@ HOME; override with `RICE_TEST_QUICKSHELL=/absolute/path/to/quickshell`.
 Install Python 3.11+, Node.js, Qt 6 (qml6, qmllint, Qt Quick/Qml/Test development
 libraries), compatible Quickshell, Lua/luac, Matugen, ImageMagick, C++ and
 pkg-config, D-Bus tools and standard Linux utilities. Native clipboard checks
-also need cliphist and an actual Wayland session. Offscreen tests do not certify
+also need cliphist, wl-clipboard, setpriv (util-linux) and an actual Wayland session. Offscreen tests do not certify
 compositor frame pacing or GPU resource usage; those require separate controlled
 native benchmarks. The full suite retains all existing tests and prints any
 dependency skips. Do not treat a skipped native check as a pass.
@@ -115,6 +125,17 @@ wayland groups are disjoint and cover the full unittest discovery. The full
 runner uses the selected compatible native executable for both `qs` and
 `quickshell`; a generic Qt launcher cannot load Quickshell runtime modules.
 
+To run Wayland tests away from the current session, use
+`tests/run_headless.sh full` with Sway, dbus-run-session, wl-clipboard,
+cliphist, grim and wtype on PATH. Set `RICE_TEST_QUICKSHELL` to the absolute
+path of a compatible executable if necessary. The runner creates temporary
+HOME and XDG directories, a private session bus and a headless Sway output.
+It enables the isolated clipboard, glass and wallpaper picker fixtures. The
+picker test adds and disables a second virtual output. The runner clears
+WAYLAND_SOCKET before starting any clients. It does not provide a
+user systemd manager or a physical display. Report skipped tests separately.
+This isolates the desktop session but does not sandbox arbitrary code.
+
 For animation work, first run smoke, then the motion class
 (`python3 tests/run_tests.py performance`), then full twice. The motion test
 executes production QML springs, Dashboard layout, materials, banner stack
@@ -138,7 +159,7 @@ the native QTest snapshots and QML stderr for review.
 
 Hover the compact Island to open its menu. Scroll or use Tab and Shift+Tab to switch its contents while keeping the menu the size of the expanded media player. Focus, Stopwatch and Media can be selected before a timer or player starts, when enabled in Settings. Choose 15, 25, 45 or 60 minutes directly in Focus. Moving away or pressing Escape restores the normal priority order.
 
-Drag horizontally by more than 36 logical pixels to tuck a running activity into a single icon. Drag again to restore it, or click to expand. With two activities and enough room, click the smaller circle to open the secondary one. Start, pause, resume or end Stopwatch in the Island. Stopwatch uses the Focus visibility preference and survives a configuration reload. A full process restart clears the stopwatch.
+Drag horizontally by more than 36 logical pixels to tuck a running activity into a single icon. Drag again to restore it, or click to expand. With two activities and enough room, click the smaller circle to open the secondary one. Start, pause, resume or end Stopwatch in the Island. Stopwatch uses the Focus visibility preference and survives a configuration reload. Use + for a split, or label one with `qs ipc --pid PID call rice stopwatchSplit "Bài A"`. The latest 32 splits are kept. A full process restart clears the stopwatch by default. Set `RICE_PERSIST_STOPWATCH=1` in the shell service environment to restore it within the same boot from XDG_RUNTIME_DIR.
 
 Use Launcher’s `focus` or `timer` query for 15, 25, 45 and 60 minute presets. Enter `focus 25`, `:timer 45` or a whole number from 1 to 180 minutes. Pause, resume and end from the expanded capsule. A timer uses Linux boot time and survives Quickshell config reload. Restarting the process clears it. Desktop Shell → Dynamic Island preferences persist in the existing Settings store and participate in Settings backup and restore.
 
@@ -153,7 +174,7 @@ Target the intended instance with `qs ipc --pid PID call rice METHOD`. The four 
 | `activityEnd(payload: string)` | `id`, `generation`, `revision`, `status` and optional `subtitle` | End as `completed`, `failed` or `cancelled`. |
 | `activityList()` | None | Return `{"ok":true,"activities":[…]}`. |
 
-Writes return `ok`, `id`, `generation`, `revision`, `status` and `expiresAt` on success or `{"ok":false,"error":"…"}` on rejection. IDs use 1–64 ASCII letters, digits, dot, underscore or hyphen and start with a letter or digit. `media`, `focus`, `stopwatch` and `recording` are reserved. Use Unix milliseconds at start for the generation and strictly increasing positive integer revisions. A generation may start up to 60 seconds after its timestamp, or up to 5 seconds early for clock skew. Use a new generation for a new run. Complete or expire the previous run before reusing an ID.
+Writes return `ok`, `id`, `generation`, `revision`, `status` and `expiresAt` on success or `{"ok":false,"error":"…"}` on rejection. IDs use 1–64 ASCII letters, digits, dot, underscore or hyphen and start with a letter or digit. `media`, `focus`, `stopwatch` and `recording` are reserved. Use Unix milliseconds at start for the generation and strictly increasing positive integer revisions. A generation may start up to 60 seconds after its timestamp, or up to 5 seconds early for clock skew. Use a new generation for a new run. Complete or expire the previous run before reusing an ID. TTL and rate limits use elapsed boot time. Replay checks retain all closed generations for 65 seconds, then the most recent 256 identities to cover wall-clock corrections within a shell process.
 
 Allowed kinds are `build`, `download`, `upload`, `transfer` and `task`. Progress is a fraction from 0 to 1, or `null` when the producer has no reliable total. Omit a field on update to keep its value. TTL defaults to 60 seconds and accepts 5–300 seconds. Send a fresh revision before TTL expires to keep the activity alive for up to two hours. Terminal feedback remains for four seconds. The registry accepts up to 16 visible external records, 256 tracked start records/replay entries and 256 writes per second. The UI publishes external changes at most 10 times per second. Inputs are limited to 4,096 UTF-16 code units, titles to 120, subtitles to 240, and labels to 48. Specify an existing output or leave it unset to use the initially focused output. When it disappears, ownership falls back to the first available output by name.
 

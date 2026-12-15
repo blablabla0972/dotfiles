@@ -17,6 +17,7 @@ ColumnLayout {
     property int remaining: 0
     property string operation: ""
     property string feedback: ""
+    property bool needsRecovery: false
     property var payload
     property var supportedScales: []
     readonly property string helper: Quickshell.shellDir + "/settings/displays.py"
@@ -74,12 +75,14 @@ ColumnLayout {
             return;
         }
         if (reply?.status === "preview") {
+            needsRecovery = false;
             token = reply.token;
             previewName = reply.name;
             remaining = reply.seconds;
             if (!decision.visible) decision.open();
             if (last === "preview") changed();
         } else if (["idle", "kept", "reverted"].includes(reply?.status)) {
+            needsRecovery = false;
             const wasPreview = token.length > 0;
             token = "";
             decision.close();
@@ -92,13 +95,18 @@ ColumnLayout {
                 statusTimer.restart();
                 return;
             }
+            if (reason === "recovery_unconfirmed" || reason === "external_display_change") {
+                needsRecovery = true;
+                token = "";
+                decision.close();
+            }
             feedback = reason === "guard_unavailable" ? qsTr("The rollback timer could not start.")
                 : reason === "overrides_changed" ? qsTr("Display overrides changed outside Settings. The preview was cancelled.")
-                : reason === "recovery_unconfirmed" || reason === "external_display_change"
-                    ? qsTr("The previous display mode could not be confirmed. Use the recovery command.")
+                : needsRecovery
+                    ? qsTr("The display preview needs recovery before another mode can be tested.")
                 : qsTr("The display request could not be confirmed.");
         }
-        if (last !== "status" || token) statusTimer.restart();
+        if (!needsRecovery && (last !== "status" || token)) statusTimer.restart();
     }
 
     Timer {
@@ -164,7 +172,7 @@ ColumnLayout {
         SettingsActionButton {
             text: qsTr("Preview")
             primary: true
-            enabled: root.editable && !root.busy && !root.token && mode.currentIndex >= 0 && scalePicker.currentIndex >= 0
+            enabled: root.editable && !root.busy && !root.token && !root.needsRecovery && mode.currentIndex >= 0 && scalePicker.currentIndex >= 0
                 && (!Registry.activeDisplayMode(root.output, mode.displayText)
                     || Math.abs(root.scales[scalePicker.currentIndex] - root.output.scale) >= 0.006)
             onClicked: {
@@ -181,6 +189,22 @@ ColumnLayout {
         text: root.feedback
         wrapMode: Text.Wrap
         color: root.ink
+    }
+
+    SettingsActionButton {
+        visible: root.needsRecovery
+        enabled: !root.busy
+        text: qsTr("Recover previous display mode")
+        onClicked: root.request("recover", {})
+    }
+
+    TextField {
+        visible: root.needsRecovery
+        Layout.fillWidth: true
+        readOnly: true
+        selectByMouse: true
+        Accessible.name: qsTr("Display recovery command")
+        text: "python3 '" + root.helper.replace(/'/g, "'\\''") + "' recover"
     }
 
     property SettingsDialog confirmation: SettingsDialog {

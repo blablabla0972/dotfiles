@@ -34,9 +34,12 @@ class DashboardMotionTests(unittest.TestCase):
         copy_component(base, "services/ActivityState.js")
         offline_material(base)
         # Keep real shape, spring, material and banner animations. Adapt only the
-        # Wayland/window and filesystem boundaries to an offscreen Qt window.
+        # Wayland, filesystem and Quickshell timer boundaries for offline Qt.
+        # The native Island tests also exercise the real Quickshell ElapsedTimer.
         shape_path = base / 'island/IslandShape.qml'
-        shape_path.write_text(shape_path.read_text().replace('import Quickshell\n', '').replace('property ShellScreen wallpaperScreen', 'property var wallpaperScreen'))
+        shape_path.write_text(shape_path.read_text().replace('import Quickshell\n', '')
+                              .replace('property ShellScreen wallpaperScreen', 'property var wallpaperScreen')
+                              .replace('syncClock: ElapsedTimer {}', 'syncClock: QtObject { function elapsed() { return spring.driver.elapsedTime; } }'))
         glass_path = base / 'theme/GlassSurface.qml'
         copy_component(base, 'theme/GlassSurface.qml')
         for shader in ('glass-rim.vert.qsb', 'glass-rim.frag.qsb'):
@@ -402,6 +405,7 @@ QtObject {
     property real osdFillValue: osdFill
     property string osdType: osdKind
     function toggle(tab) { toggleDashboard(tab); }
+    function selectTab(tab) { dashboard.currentTab = tab; }
     function dismiss() { dismissDashboard(); }
     function notify(summary) { triggerNotification(summary, "Body", "Test", "", 1, []); }
     function notifyWithActions(summary) {
@@ -693,6 +697,16 @@ int main(int argc, char **argv) {
     snapshot("systemTabEntering");
     QTest::qWaitFor([&] { return !w->property("drawerVisible").toBool()
         && w->property("tabOpacity").toDouble() >= 1; }, 1000); snapshot("systemTabSettled");
+    QMetaObject::invokeMethod(w, "selectTab", Q_ARG(QVariant, QVariant("Power")));
+    QTest::qWait(50); snapshot("tabBeforeRepeat");
+    QMetaObject::invokeMethod(w, "selectTab", Q_ARG(QVariant, QVariant("Config")));
+    snapshot("tabAfterRepeat");
+    QTest::qWait(20); snapshot("tabRepeatNextFrame");
+    w->setProperty("reduceMotion", true); snapshot("tabReducedMidflight");
+    QTest::qWait(150); snapshot("tabReducedSettled");
+    w->setProperty("reduceMotion", false);
+    QMetaObject::invokeMethod(w, "selectTab", Q_ARG(QVariant, QVariant("System")));
+    QTest::qWait(150);
     QMetaObject::invokeMethod(w, "toggleSideDrawer", Q_ARG(QString, QString("unknown")));
     QTest::qWait(30); snapshot("unknownDrawerIgnored");
     QMetaObject::invokeMethod(w, "toggleSideDrawer", Q_ARG(QString, QString("wifi")));
@@ -986,6 +1000,15 @@ int main(int argc, char **argv) {
         || w->property("satelliteInteractive").toBool() || w->property("panelWidth").toReal() != 42) return 42;
     w->setProperty("tucked", false);
     QTest::mouseMove(w, capsulePoint());
+    QMetaObject::invokeMethod(w, "notify", Q_ARG(QVariant, QVariant("Still visible")));
+    QTest::keyClick(w, Qt::Key_Tab);
+    QTest::keyClick(w, Qt::Key_Tab, Qt::ShiftModifier);
+    if (w->property("hoverTabEnabled").toBool() || w->property("hoverPreview").toBool())
+        qFatal("A banner allowed hover keyboard focus");
+    QMetaObject::invokeMethod(w, "osdMicMuted");
+    QMetaObject::invokeMethod(w, "osdVolume125");
+    snapshot("bannerWithLatestOsd");
+    QMetaObject::invokeMethod(w, "clearAlert");
     QTest::keyClick(w, Qt::Key_Tab);
     snapshot("hoverTabSecondFocus");
     QTest::keyClick(w, Qt::Key_Tab);
@@ -1417,6 +1440,23 @@ int main(int argc, char **argv) {
         self.assertEqual(self.rows['homeTabRestored']['tabName'], 'Home')
         self.assertEqual(self.rows['homeTabRestored']['tabOpacity'], 1)
 
+    def test_repeated_tab_switch_preserves_motion_and_reduce_motion_settles(self):
+        before, after, next_frame = (self.rows[name] for name in
+                                     ('tabBeforeRepeat', 'tabAfterRepeat', 'tabRepeatNextFrame'))
+        self.assertGreater(before['tabOpacity'], 0.84, before)
+        self.assertLess(before['tabOpacity'], 1, before)
+        for key in ('tabOpacity', 'tabOffset'):
+            self.assertAlmostEqual(before[key], after[key], delta=0.001, msg=key)
+        self.assertGreaterEqual(next_frame['tabOpacity'], after['tabOpacity'])
+        self.assertLess(next_frame['tabOpacity'], 1, next_frame)
+        self.assertLessEqual(next_frame['tabOffset'], after['tabOffset'])
+        self.assertEqual(after['tabName'], 'Config')
+        for name in ('tabReducedMidflight', 'tabReducedSettled'):
+            row = self.rows[name]
+            self.assertEqual((row['tabOpacity'], row['tabOffset']), (1, 0), row)
+            self.assertTrue(row['tabInputEnabled'], row)
+            self.assertEqual(row['tabName'], 'Config')
+
     def test_tab_switch_dismisses_stale_drawer_and_releases_input(self):
         entering = self.rows['systemTabEntering']
         settled = self.rows['systemTabSettled']
@@ -1559,6 +1599,9 @@ int main(int argc, char **argv) {
         self.assertEqual(self.rows['notificationReplacesOsd']['alertType'], 'notification')
         self.assertEqual(self.rows['notificationReplacesOsd']['alertTimeout'], 4000)
         self.assertEqual(self.rows['notificationWinsOverOsd']['alertSummary'], 'Before dashboard')
+        concurrent = self.rows['bannerWithLatestOsd']
+        self.assertEqual(concurrent['alertSummary'], 'Still visible')
+        self.assertEqual((concurrent['mode'], concurrent['osdType'], concurrent['osdValue']), ('volume', 'volume', 1.25))
 
     def test_transient_timers_expire_and_new_notification_restarts_clock(self):
         self.assertEqual(self.rows['notificationRefreshed']['alertSummary'], 'Refreshed notification')

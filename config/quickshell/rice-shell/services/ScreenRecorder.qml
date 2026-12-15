@@ -13,9 +13,14 @@ QtObject {
     property string state: ""
     property bool starting: false
     property bool stopping: false
+    property string cancellingInvocation: ""
     property bool refreshQueued: false
     property bool statusKnown: false
     property int statusFailures: 0
+    property string currentInvocation: ""
+    readonly property bool canCancelStartup: statusKnown && !operation.running && !stopping
+        && (state === "activating" || (state === "active" && !activity?.output))
+        && currentInvocation.length === 32
     property var activity: null
     property int ticksPerSecond: 0
     readonly property bool recording: state === "active" || state === "deactivating"
@@ -28,6 +33,10 @@ QtObject {
         if (statusUnavailable) {
             statusFailures = 0;
             requestStatus();
+            return;
+        }
+        if (canCancelStartup) {
+            cancelStartup();
             return;
         }
         if (pending) return;
@@ -44,25 +53,46 @@ QtObject {
             feedback.stop();
             const startCommand = ["systemd-run", "--user", "--quiet", "--unit=" + unit, "--property=Type=exec",
                 "--property=KillSignal=SIGINT", "--property=TimeoutStopSec=15s",
+                // Transient ExecStopPost does not expand the %E unit-file specifier.
+                "--setenv=RICE_RECORD_SCRIPT=" + (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config")
+                    + "/hypr/scripts/screen-record.sh",
+                "--property=ExecStopPost=/bin/bash ${RICE_RECORD_SCRIPT} finished",
                 "--setenv=WAYLAND_DISPLAY=" + Quickshell.env("WAYLAND_DISPLAY"),
                 "--setenv=HYPRLAND_INSTANCE_SIGNATURE=" + Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"),
-                "/bin/bash", Quickshell.env("HOME") + "/.config/hypr/scripts/screen-record.sh"];
-            operation.command = state === "failed"
+                "/bin/bash", "${RICE_RECORD_SCRIPT}"];
+            const command = state === "failed"
                 ? ["/bin/bash", "-c", 'systemctl --user reset-failed "$1" && shift && exec "$@"', "rice", unit].concat(startCommand)
                 : startCommand;
-            operation.running = true;
+            runOperation("10s", command);
         }
+    }
+
+    // Keep another shell instance from reusing the unit between show and stop.
+    function runOperation(limit, command): void {
+        const lock = Quickshell.env("XDG_RUNTIME_DIR") + "/rice-recording.lock";
+        operation.command = ["/usr/bin/timeout", "--kill-after=2s", limit,
+            "flock", "--nonblock", "--conflict-exit-code", "73", lock].concat(command);
+        operation.running = true;
+    }
+
+    function cancelStartup(): void {
+        if (!canCancelStartup) return;
+        cancellingInvocation = currentInvocation;
+        stopInvocation(currentInvocation);
     }
 
     function stop(generation): void {
         if (pending || !recording || !activity?.canStop || activity.generation !== generation) return;
+        stopInvocation(generation);
+    }
+
+    function stopInvocation(generation): void {
         stopping = true;
-        activity = Object.assign({}, activity, { status: "stopping", canStop: false,
+        if (activity) activity = Object.assign({}, activity, { status: "stopping", canStop: false,
             revision: activity.revision + 1, updatedAt: Date.now() });
-        operation.command = ["/bin/bash", "-c",
+        runOperation("20s", ["/bin/bash", "-c",
             'current=$(systemctl --user show -p InvocationID --value "$1") && [ "$current" = "$2" ] || exit 75; exec systemctl --user stop "$1"',
-            "rice", unit, generation];
-        operation.running = true;
+            "rice", unit, generation]);
     }
 
     function requestStatus(): void {
@@ -71,11 +101,13 @@ QtObject {
     }
 
     function finish(failed: bool): void {
+        const cancelled = cancellingInvocation !== "";
+        cancellingInvocation = "";
         starting = false;
         stopping = false;
         if (!activity || State.terminal.includes(activity.status)) return;
         const now = Date.now();
-        activity = Object.assign({}, activity, { status: failed ? "failed" : "completed", canStop: false,
+        activity = Object.assign({}, activity, { status: failed ? "failed" : cancelled ? "cancelled" : "completed", canStop: false,
             revision: activity.revision + 1, updatedAt: now, expiresAt: now + State.terminalHold });
         feedback.restart();
         if (failed) errorOccurred(qsTr("Screen recording failed."));
@@ -84,6 +116,8 @@ QtObject {
     function applyStatus(result): void {
         if (!result.state) return;
         state = result.state;
+        currentInvocation = result.invocation || "";
+        if (currentInvocation && currentInvocation !== cancellingInvocation) cancellingInvocation = "";
         if (recording) {
             let details = activity?.generation === result.invocation && activity?.output ? activity : null;
             if (!details && result.pid > 0 && result.invocation && result.startedAt > 0) {
@@ -118,7 +152,7 @@ QtObject {
                 starting = false;
             } else if (activity?.output) activity = null;
         } else if (!operation.running && state !== "activating") {
-            finish(state === "failed" || starting || (!!result.result && result.result !== "success"));
+            finish(state === "failed" || (starting && !cancellingInvocation) || (!!result.result && result.result !== "success"));
         }
     }
 
@@ -183,6 +217,7 @@ QtObject {
                 root.applyStatus(snapshot);
             } else {
                 root.statusFailures += 1;
+                root.currentInvocation = "";
                 if (root.activity?.canStop)
                     root.activity = Object.assign({}, root.activity, { canStop: false,
                         revision: root.activity.revision + 1, updatedAt: Date.now() });
@@ -195,10 +230,20 @@ QtObject {
             root.statusKnown = false;
             root.statusFailures = 0;
             root.stopping = false;
-            if (code !== 0) {
-                if (root.starting) root.finish(true);
-                else root.errorOccurred(code === 75 ? qsTr("Recording changed before stop.")
-                    : qsTr("Screen recording could not be stopped."));
+            if (code === 73) {
+                if (root.starting && !root.cancellingInvocation) {
+                    root.starting = false;
+                    root.activity = null;
+                }
+                root.cancellingInvocation = "";
+                root.errorOccurred(qsTr("Another recording operation is in progress."));
+            } else if (code !== 0) {
+                if (root.starting && !root.cancellingInvocation) root.finish(true);
+                else {
+                    root.cancellingInvocation = "";
+                    root.errorOccurred(code === 75 ? qsTr("Recording changed before stop.")
+                        : qsTr("Screen recording could not be stopped."));
+                }
             }
             root.requestStatus();
         }

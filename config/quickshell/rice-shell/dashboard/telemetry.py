@@ -37,12 +37,12 @@ def gib(value):
     return f"{value / (1024**3):.1f} GiB" if value is not None else None
 
 
-def get_telemetry(include_processes=True):
+def get_telemetry(include_processes=True, *, wait=time.sleep):
     # Measure busy CPU time, not the number of runnable tasks.
     cpu_pct = None
     try:
         before = cpu_times()
-        time.sleep(0.2)
+        wait(0.2)
         cpu_pct = cpu_usage(before, cpu_times())
     except (OSError, ValueError, IndexError):
         pass
@@ -181,13 +181,96 @@ def top_processes():
         return []
 
 
+def power_sample(supply, display, modes):
+    def cached(obj, key, default=None):
+        value = obj.get_cached_property(key) if obj is not None else None
+        val = value.unpack() if value is not None else default
+        return default if isinstance(val, float) and not math.isfinite(val) else val
+
+    sample = {"battery": None, "profile": ""}
+    # Never join an old display device to a new supply.
+    owner = supply.get_name_owner() if supply is not None else None
+    on_battery = cached(supply, "OnBattery")
+    level = cached(display, "Percentage")
+    if (owner and display is not None and owner == display.get_name_owner() and isinstance(on_battery, bool)
+            and isinstance(level, (int, float))):
+        sample["onBattery"] = on_battery
+        sample["battery"] = {
+            "ready": True, "isPresent": cached(display, "IsPresent", False),
+            "isLaptopBattery": cached(display, "Type") == 2,
+            "percentage": max(0, min(level, 100)) / 100,
+            "state": cached(display, "State", 0),
+            "changeRate": cached(display, "EnergyRate", 0),
+            "energy": cached(display, "Energy", 0),
+            "energyCapacity": cached(display, "EnergyFull", 0),
+            "timeToFull": cached(display, "TimeToFull", 0),
+            "timeToEmpty": cached(display, "TimeToEmpty", 0),
+        }
+    if modes is not None and modes.get_name_owner():
+        sample["profile"] = cached(modes, "ActiveProfile", "")
+        sample["performance"] = any(p.get("Profile") == "performance"
+                                    for p in cached(modes, "Profiles", []))
+    return sample
+
+
+def watch_power():
+    """Keep the display battery and profiles current across D-Bus owner changes."""
+    try:
+        from gi.repository import Gio, GLib
+    except ImportError:
+        return None
+
+    upower = "org.freedesktop.UPower"
+    path = "/org/freedesktop/UPower"
+    profiles = upower + ".PowerProfiles"
+    flags = Gio.DBusProxyFlags.DO_NOT_AUTO_START | Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES
+    proxies = [None, None, None]
+    previous = None
+
+    def publish(*_):
+        nonlocal previous
+        sample = power_sample(*proxies)
+        if previous != sample:
+            print(json.dumps({"power": sample}, allow_nan=False), flush=True)
+            previous = sample
+
+    def ready(_source, result, index):
+        try:
+            obj = Gio.DBusProxy.new_for_bus_finish(result)
+        except GLib.Error:
+            return
+        proxies[index] = obj
+        obj.connect("notify::g-name-owner", publish)
+        obj.connect("g-properties-changed", publish)
+        publish()
+
+    # A slow GetAll must not block the other service or the 12 s sample watchdog.
+    for index, (name, obj_path, interface) in enumerate((
+        (upower, path, upower),
+        (upower, path + "/devices/DisplayDevice", upower + ".Device"),
+        (profiles, path + "/PowerProfiles", profiles),
+    )):
+        Gio.DBusProxy.new_for_bus(Gio.BusType.SYSTEM, flags, None, name, obj_path,
+                                  interface, None, ready, index)
+
+    loop = GLib.MainLoop()
+
+    def dispatch(seconds):
+        GLib.timeout_add(round(seconds * 1000), loop.quit)
+        loop.run()
+
+    return dispatch
+
+
 def watch_telemetry(period=5.0, *, include_processes=True):
     """Stream snapshots at the configured cadence."""
     period = max(0.25, period)
+    wait = time.sleep if include_processes else (watch_power() or time.sleep)
     while True:
         started = time.monotonic()
-        print(json.dumps(get_telemetry(include_processes), allow_nan=False), flush=True)
-        time.sleep(max(0, period - (time.monotonic() - started)))
+        print(json.dumps(get_telemetry(include_processes, wait=wait), allow_nan=False), flush=True)
+        remaining = max(0, period - (time.monotonic() - started))
+        wait(remaining)
 
 
 if __name__ == "__main__":

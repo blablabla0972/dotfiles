@@ -23,10 +23,14 @@ PanelWindow {
     property string confirm: ""
     property string filter: "all"
     property string database: ""
+    property string captureState: ""
+    property string captureError: ""
     property var entries: []
     property var preview: ({})
     readonly property var previews: new Map()
     readonly property var thumbs: new Map()
+    readonly property bool destructivePending: work.running && (work.action === "delete" || work.action === "wipe")
+    readonly property bool canPaste: !!target && !!selectedId && fresh && !busy && !pastePending
     readonly property bool busy: work.running && !["list", "version"].includes(work.action)
     readonly property string backend: Quickshell.shellDir + "/../clipboard-history/clipboard.py"
     readonly property var results: {
@@ -56,6 +60,7 @@ PanelWindow {
         resetSelection();
         presented = true;
         search.forceActiveFocus();
+        if (!captureRequest.running) captureRequest.start("capture-status");
         if (!fresh || !database || !entries.length) reload.restart();
     }
     function dismiss(): void {
@@ -72,9 +77,10 @@ PanelWindow {
     }
     function choose(action: string): void {
         if (action === "preview") { details = !details; search.forceActiveFocus(); return; }
-        if (action === "delete" && !confirm) { confirm = "delete"; return; }
         if (!presented || !fresh || work.running || pastePending || (action === "paste" && !target) || (action !== "wipe" && !selectedId)) return;
+        if (action === "delete" && !confirm) { confirm = "delete"; return; }
         error = "";
+        confirm = "";
         pastePending = action === "paste";
         pasteStarted = false;
         work.start(pastePending ? "copy" : action, action === "wipe" ? "" : selectedId);
@@ -111,7 +117,7 @@ PanelWindow {
     }
     Behavior on reveal {
         enabled: !root.reducedMotion
-        onEnabledChanged: if (!enabled && animation.running)
+        onEnabledChanged: if (!enabled && animation?.running)
             root.reveal = Qt.binding(() => root.presented ? 1 : 0)
         NumberAnimation {
             duration: root.presented ? Tokens.surfaceMotion : Tokens.popupExitMotion
@@ -161,6 +167,19 @@ PanelWindow {
         stderr: StdioCollector { id: err }
         onExited: code => returned(code, out.text, err.text)
         function start(operation: string, argument = ""): void { action = operation; entry = argument; running = true; }
+    }
+    Request {
+        id: captureRequest
+        onReturned: (code, text) => {
+            const data = root.parse(text);
+            if (code === 0 && ["active", "paused", "unavailable"].includes(data.capture)) {
+                root.captureState = data.capture;
+                root.captureError = "";
+            } else {
+                root.captureState = "unavailable";
+                root.captureError = qsTr("Không thể cập nhật trạng thái ghi clipboard.");
+            }
+        }
     }
     Request {
         id: work
@@ -359,11 +378,13 @@ PanelWindow {
                         onClicked: { search.clear(); search.forceActiveFocus(); }
                     }
                     onTextChanged: root.resetSelection()
-                    onAccepted: if (!root.confirm) root.choose("paste")
-                    Keys.onDownPressed: root.move(1)
-                    Keys.onUpPressed: root.move(-1)
+                    onAccepted: if (!inputMethodComposing && !root.confirm) root.choose("paste")
                     Keys.onPressed: event => {
-                        if (!event.modifiers && !search.text && [Qt.Key_Left, Qt.Key_Right].includes(event.key)) {
+                        if (search.inputMethodComposing) return;
+                        if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                            root.move(event.key === Qt.Key_Up ? -1 : 1);
+                            event.accepted = true;
+                        } else if (!event.modifiers && !search.text && [Qt.Key_Left, Qt.Key_Right].includes(event.key)) {
                             root.move(event.key === Qt.Key_Left ? -1 : 1);
                             event.accepted = true;
                         } else if (event.key === Qt.Key_Delete && event.modifiers === Qt.ShiftModifier) {
@@ -372,7 +393,8 @@ PanelWindow {
                         }
                     }
                 }
-                Row {
+                RowLayout {
+                    Layout.fillWidth: true
                     spacing: 3
                     Repeater {
                         model: ["all", "text", "image"]
@@ -384,6 +406,24 @@ PanelWindow {
                             Accessible.checkable: true; Accessible.checked: chosen
                             onClicked: { root.filter = modelData; root.resetSelection(); search.forceActiveFocus(); }
                         }
+                    }
+                    Item { Layout.fillWidth: true }
+                    ButtonFace {
+                        objectName: "clipboard-capture"
+                        visible: root.captureState !== ""
+                        enabled: !captureRequest.running
+                        text: captureRequest.running ? qsTr("Đang kiểm tra…")
+                            : root.captureState === "paused" ? qsTr("Đã dừng ghi")
+                            : root.captureState === "active" ? qsTr("Đang ghi") : qsTr("Kiểm tra lại")
+                        ToolTip.text: root.captureState === "paused" ? qsTr("Tiếp tục ghi clipboard")
+                            : root.captureState === "active" ? qsTr("Tạm dừng ghi clipboard")
+                            : qsTr("Chưa xác nhận được trạng thái ghi. Có thể cần đăng nhập lại để dùng chức năng tạm dừng.")
+                        Accessible.name: text
+                        Accessible.description: ToolTip.text
+                        implicitHeight: 27
+                        font.pixelSize: 12
+                        onClicked: captureRequest.start(root.captureState === "paused" ? "capture-resume"
+                            : root.captureState === "active" ? "capture-pause" : "capture-status")
                     }
                 }
 
@@ -509,7 +549,8 @@ PanelWindow {
                         }
                     }
                 }
-                TextLabel { id: warning; Layout.fillWidth: true; visible: !!root.error; color: Tokens.danger; wrapMode: Text.Wrap; text: root.error }
+                TextLabel { id: warning; objectName: "clipboard-action-status"; Layout.fillWidth: true; visible: !!text; color: root.error || root.captureError ? Tokens.danger : Tokens.text_secondary; wrapMode: Text.Wrap
+                    text: root.destructivePending ? "Đang xóa…" : root.error || root.captureError || (root.target === "" ? "Không có cửa sổ đích. Bạn vẫn có thể sao chép." : "") }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Tokens.panelLine }
                 RowLayout {
                     visible: !root.confirm; Layout.fillWidth: true
@@ -530,9 +571,11 @@ PanelWindow {
                                 leftPadding: 9; rightPadding: 9
                                 implicitHeight: 32; font.pixelSize: 12
                                 text: ({preview: root.details ? "Ẩn xem trước" : "Xem trước", delete: "Xóa mục", copy: "Sao chép", paste: card.compact ? "Dán" : "Dán   ↵"})[modelData]
+                                objectName: "clipboard-action-" + modelData
                                 primary: modelData === "paste"; danger: modelData === "delete"; chosen: modelData === "preview" && root.details
-                                enabled: chosen || (!!root.selectedId && root.fresh && !root.busy)
-                                ToolTip.text: primary ? "Dán · Enter" : ""
+                                enabled: primary ? root.canPaste : chosen || (!!root.selectedId && root.fresh && !root.busy)
+                                ToolTip.text: primary ? (root.target ? "Dán · Enter" : "Không có cửa sổ đích để dán") : ""
+                                Accessible.description: primary && !root.target ? "Không có cửa sổ đích để dán" : ""
                                 onClicked: root.choose(modelData)
                             }
                         }
@@ -541,15 +584,15 @@ PanelWindow {
                 RowLayout {
                     Layout.fillWidth: true; visible: !!root.confirm
                     TextLabel { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Tokens.danger; text: root.confirm === "wipe" ? "Xóa toàn bộ lịch sử clipboard?" : "Xóa mục này khỏi lịch sử?" }
-                    ButtonFace { text: "Hủy"; onClicked: root.confirm = "" }
-                    ButtonFace { text: root.confirm === "wipe" ? "Xóa tất cả" : "Xóa"; danger: true; enabled: root.fresh && !root.busy; onClicked: root.choose(root.confirm) }
+                    ButtonFace { objectName: "clipboard-confirm-cancel"; text: "Hủy"; onClicked: root.confirm = "" }
+                    ButtonFace { objectName: "clipboard-confirm-submit"; text: root.confirm === "wipe" ? "Xóa tất cả" : "Xóa"; danger: true; enabled: root.fresh && !root.busy; onClicked: root.choose(root.confirm) }
                 }
             }
         }
     }
 
     Shortcut {
-        sequence: "Escape"; enabled: root.presented
+        sequence: "Escape"; enabled: root.presented && !root.destructivePending && !search.inputMethodComposing
         onActivated: {
             if (root.confirm) root.confirm = "";
             else if (root.details) root.details = false;
@@ -560,7 +603,7 @@ PanelWindow {
     Shortcut { sequence: "Ctrl+F"; enabled: root.presented; onActivated: search.forceActiveFocus() }
     Shortcut {
         sequences: ["Delete", "Shift+Delete"]
-        enabled: root.presented && !!root.selectedId && !search.activeFocus && !root.confirm
+        enabled: root.presented && !root.busy && root.fresh && !!root.selectedId && !search.activeFocus && !root.confirm
         onActivated: root.confirm = "delete"
     }
 }

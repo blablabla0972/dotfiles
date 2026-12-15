@@ -17,21 +17,30 @@ LazyLoader {
     }
     property WindowLayoutStore layoutState: WindowLayoutStore {}
 
-    signal opening()
-    signal openWallpaper()
+    required property var claimFocus
+    required property bool canOpen
+    required property int ownerGeneration
+    property int requestedGeneration: -1
+    signal openWallpaper(var screen)
 
     function open(request: string, screen): bool {
         const next = request || route;
-        if (!Registry.validRoute(next)) return false;
+        if (!Registry.validRoute(next) || !claimFocus()) return false;
+        requestedGeneration = ownerGeneration;
         route = Registry.canonicalRoute(next);
         requestedScreen = screen;
-        opening();
         if (active) (item as SettingsWindow).open(route, screen);
         else activeAsync = true;
         return true;
     }
 
-    onActiveChanged: if (active) (item as SettingsWindow).open(route, requestedScreen)
+    onActiveChanged: {
+        if (!active) return;
+        // The loader may finish after another surface took the keyboard.
+        if (!canOpen || requestedGeneration !== ownerGeneration) { active = false; return; }
+        const screen = Quickshell.screens.includes(requestedScreen) ? requestedScreen : null;
+        (item as SettingsWindow).open(route, screen);
+    }
 
     SettingsWindow {
         id: window
@@ -43,6 +52,6 @@ LazyLoader {
         onDismissed: Qt.callLater(() => {
             if (window && !window.visible) host.active = false;
         })
-        onOpenWallpaper: host.openWallpaper()
+        onOpenWallpaper: host.openWallpaper(window.screen)
     }
 }

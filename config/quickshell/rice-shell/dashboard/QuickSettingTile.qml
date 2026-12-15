@@ -9,6 +9,7 @@ FocusScope {
     property string icon: ""
     property string label: ""
     property string sublabel: ""
+    property string accessibleSublabel: sublabel
     property bool active: false
     property bool available: true
     property bool pending: false
@@ -63,7 +64,7 @@ FocusScope {
         Accessible.checkable: true
         Accessible.checked: root.active
         Accessible.description: {
-            const status = root.sublabel || (root.available ? "" : qsTr("Unavailable"));
+            const status = root.accessibleSublabel || (root.available ? "" : qsTr("Unavailable"));
             if (!root.hasDetails) return status;
             const hint = qsTr("Open details with right-click or Shift+F10");
             return status ? status + ". " + hint : hint;

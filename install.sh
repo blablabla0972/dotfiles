@@ -15,8 +15,10 @@ ROOT_SRC="$REPO/root"
 STATE_SRC="$REPO/state"
 BIN_SRC="$REPO/bin"
 
-TARGET="$HOME/.config"
-STATE_TARGET="$HOME/.local/state"
+TARGET="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_TARGET="${XDG_STATE_HOME:-$HOME/.local/state}"
+[[ "$TARGET" == /* ]] || TARGET="$HOME/.config"
+[[ "$STATE_TARGET" == /* ]] || STATE_TARGET="$HOME/.local/state"
 BIN_TARGET="$HOME/.local/bin"
 
 # Core live desktop targets (mặc định chỉ cài những mục này để đảm bảo tính an toàn & khả chuyển)
@@ -71,6 +73,28 @@ ensure_backup_dir() {
     fi
 }
 
+# Undo only links created by this run. Never overwrite a concurrent replacement.
+declare -a linked=() sources=() backups=()
+rollback_links() {
+    local i dst saved
+    for (( i=${#linked[@]}-1; i>=0; i-- )); do
+        dst=${linked[i]}
+        saved=${backups[i]}
+        if [[ -L "$dst" && $(readlink -- "$dst") == "${sources[i]}" ]]; then
+            rm -- "$dst" || err "Không gỡ được liên kết: $dst"
+        fi
+        if [[ -n "$saved" && ( -e "$saved" || -L "$saved" ) ]]; then
+            if ! mv -nT -- "$saved" "$dst" || [[ -e "$saved" || -L "$saved" ]]; then
+                err "Không khôi phục được $dst; giữ backup: $saved"
+            fi
+        fi
+    done
+}
+trap 'if (( $? != 0 && ! DRY_RUN )); then rollback_links; fi' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+trap 'exit 129' HUP
+
 # --- symlink một mục -------------------------------------------------------
 link() {
     local src="$1" dst="$2"
@@ -107,22 +131,16 @@ link() {
         if [ -e "$bdst" ] || [ -L "$bdst" ]; then
             bdst="$(mktemp -u "${bdst}-XXXXXX")"
         fi
-        run mv -T "$dst" "$bdst"
         saved="$bdst"
     fi
 
+    linked+=("$dst")
+    backups+=("$saved")
+    sources+=("")
+    if [[ -n "$saved" ]]; then run mv -T "$dst" "$saved"; fi
     run mkdir -p "${dst%/*}"
-    if run ln -sT "$src" "$dst"; then
-        :
-    else
-        local result=$?
-        if [ -n "$saved" ]; then
-            if ! mv -nT -- "$saved" "$dst" || [ -e "$saved" ] || [ -L "$saved" ]; then
-                err "Không khôi phục được $dst; giữ backup: $saved"
-            fi
-        fi
-        return "$result"
-    fi
+    run ln -sT "$src" "$dst"
+    sources[-1]="$src"
     if [ "$DRY_RUN" -eq 1 ]; then
         info "DRY: link dự kiến: $dst → $src"
     else
@@ -208,6 +226,15 @@ fi
 [ "$DRY_RUN" -eq 1 ] && info "(dry-run — chưa thay đổi gì)"
 echo
 
+# Do not traverse a previous checkout installed with --all when linking child units.
+if should_install config hypr && ! should_install config systemd; then
+    for parent in systemd systemd/user systemd/user/{graphical-session.target.wants,hypridle.service.d,wayland-wm@hyprland.desktop.service.d,xdg-document-portal.service.d}; do
+        if [[ -L "$TARGET/$parent" && ! "$TARGET/$parent" -ef "$CONFIG_SRC/$parent" ]]; then
+            err "Từ chối ghi qua liên kết ngoài checkout: $TARGET/$parent"
+            exit 1
+        fi
+    done
+fi
 run mkdir -p "$TARGET"
 
 # 1) Các mục trong config/ → ~/.config/<tên>
@@ -253,7 +280,24 @@ if [ -d "$BIN_SRC" ]; then
         should_install "bin" "$name" || continue
         link "$src" "$BIN_TARGET/$name"
     done
+fi
 
+# 5) Cài riêng các dịch vụ Rice cùng Hyprland.
+reload_user_units=0
+rice_units="$CONFIG_SRC/systemd/user"
+if should_install "config" "hypr"; then
+    for unit in rice-shell.service rice-shell-safe.service swww-daemon.service \
+        graphical-session.target.wants/{rice-shell,swww-daemon,hyprpolkitagent,hypridle}.service \
+        hypridle.service.d/rice-session.conf \
+        wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf \
+        xdg-document-portal.service.d/90-restart-on-failure.conf; do
+        [ -e "$rice_units/$unit" ] || continue
+        link "$rice_units/$unit" "$TARGET/systemd/user/$unit"
+        reload_user_units=1
+    done
+fi
+trap - EXIT
+if [ -d "$BIN_SRC" ]; then
     # Dọn các symlink mồ côi trong ~/.local/bin từng trỏ vào repo bin/ nhưng file nguồn đã bị xóa
     if [ -d "$BIN_TARGET" ]; then
         for dst in "$BIN_TARGET"/*; do
@@ -277,23 +321,13 @@ if [ -d "$BIN_SRC" ]; then
     fi
 fi
 
-# 5) Cài riêng các dịch vụ Rice cùng Hyprland.
-reload_user_units=0
-rice_units="$CONFIG_SRC/systemd/user"
-if should_install "config" "hypr"; then
-    for unit in rice-shell.service rice-shell-safe.service swww-daemon.service \
-        graphical-session.target.wants/{rice-shell,swww-daemon,hyprpolkitagent}.service \
-        wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf \
-        xdg-document-portal.service.d/90-restart-on-failure.conf; do
-        [ -e "$rice_units/$unit" ] || continue
-        link "$rice_units/$unit" "$TARGET/systemd/user/$unit"
-        reload_user_units=1
-    done
-fi
 if [ "$DRY_RUN" -eq 0 ] && { [ "$reload_user_units" -eq 1 ] || should_install "config" "systemd"; }; then
-    if [ -d "/run/user/$UID/systemd" ] && command -v systemctl >/dev/null 2>&1; then
-        systemctl --user daemon-reload >/dev/null 2>&1 || true
-        info "Đã reload systemd user daemon."
+    if [ -d "${XDG_RUNTIME_DIR:-/run/user/$UID}/systemd" ] && command -v systemctl >/dev/null 2>&1; then
+        if systemctl --user daemon-reload; then
+            info "Đã reload systemd user daemon."
+        else
+            warn "Không nạp được các unit mới. Thử lại: systemctl --user daemon-reload"
+        fi
     fi
 fi
 
@@ -313,5 +347,5 @@ else
 fi
 echo
 info "Các symlink KHÔNG hoạt động trên máy khác cần tạo lại thủ công:"
-info "  ~/.config/hypr/current_wallpaper → ảnh trong ~/Ảnh/Wallpaper"
-info "  ~/.config/hypr/gpu/{intel,nvidia} → /dev/dri/by-path/..."
+info "  $TARGET/hypr/current_wallpaper → ảnh trong ~/Ảnh/Wallpaper"
+info "  $TARGET/hypr/gpu/{intel,nvidia} → /dev/dri/by-path/..."

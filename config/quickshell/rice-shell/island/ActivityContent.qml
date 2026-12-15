@@ -170,7 +170,7 @@ Item {
         ActivityText {
             visible: root.choosingDuration
             Layout.fillWidth: true
-            text: root.inlineFeedback || qsTr("Choose a duration")
+            text: root.inlineFeedback || root.activity?.subtitle || qsTr("Choose a duration")
             color: Tokens.text_secondary
         }
 
@@ -258,6 +258,12 @@ Item {
                 controlAction: paused ? "resume" : "pause"
             }
             ActivityAction {
+                visible: root.activity?.capabilities?.includes("split") || false
+                text: qsTr("Mark split")
+                glyph: "+"
+                controlAction: "split"
+            }
+            ActivityAction {
                 objectName: "islandActivityEnd"
                 visible: root.activity?.capabilities?.includes("end") || false
                 text: root.stopwatch ? qsTr("End stopwatch") : qsTr("End timer")
@@ -271,7 +277,7 @@ Item {
             Layout.fillWidth: true
             ActivityText {
                 Layout.fillWidth: true
-                text: root.inlineFeedback || root.status
+                text: root.inlineFeedback || (root.stopwatch && root.activity?.subtitle) || root.status
                 color: root.accent
             }
             ActivityText {

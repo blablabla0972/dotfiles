@@ -526,6 +526,61 @@ ShellRoot {
         self.assertLess(frames["first"], frames["second"])
         self.assertLess(frames["second"], 390)
 
+    def test_monotonic_samples_retarget_and_reduce_midflight(self):
+        qml = """
+import QtQuick
+import Quickshell
+import "@@ISLAND_DIR@@" as Island
+ShellRoot {
+    Island.IslandSpring { id: a; target: Qt.vector3d(138, 32, 16) }
+    Island.IslandSpring { id: b; target: Qt.vector3d(138, 32, 16) }
+    Island.IslandShape { id: pill; targetGeometry: a.target }
+    Island.IslandContentMotion {
+        id: content; shape: pill; target: "idle"
+        dimensions: ({ width: a.target.x, height: a.target.y })
+    }
+    Timer {
+        interval: 10; running: true
+        onTriggered: {
+            const original = Date.now;
+            let equal = true;
+            let continuous = true;
+            let tick = 0;
+            for (const target of [Qt.vector3d(390,88,20), Qt.vector3d(210,48,16), Qt.vector3d(820,540,32)]) {
+                const position = a.position, velocity = a.velocity;
+                a.target = target;
+                b.target = target;
+                continuous = continuous && a.position.fuzzyEquals(position) && a.velocity.fuzzyEquals(velocity);
+                for (let j=0; j<5; ++j) {
+                    tick++;
+                    a.sample(tick / 144);
+                    Date.now = () => original() + (j % 2 ? 15000 : -8000);
+                    b.sample(tick / 144);
+                    b.sample(tick / 144);
+                    Date.now = original;
+                    equal = equal && a.position.fuzzyEquals(b.position) && a.velocity.fuzzyEquals(b.velocity);
+                }
+            }
+            content.target = "media";
+            content.target = "dashboard";
+            content.targetIdentity = "latest";
+            const moving = a.running && a.velocity.length() > 0;
+            a.reduceMotion = content.reduceMotion = true;
+            a.reduceMotion = content.reduceMotion = false;
+            Qt.callLater(() => {
+                console.log("NATIVE_MASK:" + JSON.stringify({
+                    moving, equal, continuous, settled: !a.running && a.velocity.length() === 0
+                        && a.position.fuzzyEquals(a.target), latest: content.shownIdentity === "latest"
+                        && content.shown === "dashboard"
+                }));
+                Qt.quit();
+            });
+        }
+    }
+}
+""".replace("@@ISLAND_DIR@@", SHAPE.parent.as_uri())
+        self.assertEqual(self.run_native(qml), dict(moving=True, equal=True, continuous=True, settled=True, latest=True))
+
     def test_content_motion_loads_in_native_quickshell(self):
         qml = """
 import QtQuick

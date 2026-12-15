@@ -46,11 +46,20 @@ QtObject {
         const old = previous;
         previous = connected;
         if (!old || !connected) return;
-        const added = connected.find(d => !old.some(before => before.id === d.id));
-        const device = added || old.find(d => !connected.some(after => after.id === d.id));
+        const added = connected.filter(d => !old.some(before => before.id === d.id));
+        const removed = old.filter(d => !connected.some(after => after.id === d.id));
+        if (added.length + removed.length > 1) {
+            const changes = [];
+            if (added.length) changes.push(qsTr("Connected · %1").arg(added.map(d => d.title).join(", ")));
+            if (removed.length) changes.push(qsTr("Disconnected · %1").arg(removed.map(d => d.title).join(", ")));
+            announce("changed", qsTr("Bluetooth · +%1 / −%2").arg(added.length).arg(removed.length),
+                "󰂯", changes.join(" · "));
+            return;
+        }
+        const device = added[0] ?? removed[0];
         if (!device) return;
-        const battery = added && device.level >= 0 ? qsTr(" · %1%").arg(device.level) : "";
-        announce(added ? "connected" : "disconnected", device.title + battery,
+        const battery = added.length && device.level >= 0 ? qsTr(" · %1%").arg(device.level) : "";
+        announce(added.length ? "connected" : "disconnected", device.title + battery,
             device.audio ? "󰋋" : "󰂯", qsTr("Bluetooth"));
     }
 }

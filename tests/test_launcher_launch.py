@@ -51,10 +51,46 @@ class LauncherLaunchTests(unittest.TestCase):
                                     env=env, capture_output=True, text=True, check=True)
             self.assertEqual(result.stdout, 'fallback once')
 
+    def test_service_timeout_never_retries_an_already_started_application(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fake = base / 'systemd-run'
+            fake.write_text('#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != -- ]; do shift; done\n'
+                            'shift\n"$@"\nexit "$TIMEOUT_STATUS"\n')
+            fake.chmod(0o755)
+            ctx = self.context({'command': ['/bin/echo', 'started']}, base)
+            for status in (124, 137):
+                with self.subTest(status=status):
+                    env = dict(os.environ, PATH=str(base) + ':' + os.environ['PATH'],
+                               TIMEOUT_STATUS=str(status))
+                    result = subprocess.run(ctx['command'], cwd=base, env=env,
+                                            capture_output=True, text=True, timeout=3)
+                    self.assertEqual(result.returncode, status)
+                    self.assertEqual(result.stdout, 'started\n')
+
     def test_terminal_entries_are_wrapped_and_default_to_home(self):
         ctx = self.context({'command': ['btop', '--utf-force'], 'runInTerminal': True}, '/tmp')
         self.assertEqual(ctx['command'][-4:], ['kitty', '-e', 'btop', '--utf-force'])
         self.assertEqual(ctx['workingDirectory'], '/tmp')
+
+    def test_missing_program_or_terminal_fails_without_a_service(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            fake = base / 'systemd-run'
+            fake.write_text('#!/bin/sh\nexit 1\n')
+            fake.chmod(0o755)
+            env = dict(os.environ, PATH=str(base) + ':' + os.environ['PATH'])
+            for entry in ({"command":["rice-missing-program"]}, {"command":["echo"], "runInTerminal":True}):
+                context = self.context(entry, base, "rice-absent-terminal")
+                result = subprocess.run(context["command"], cwd=base, env=env, capture_output=True, timeout=4)
+                self.assertEqual(result.returncode, 127)
+
+    def test_missing_terminal_child_is_not_recorded_as_a_successful_launch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            context = self.context({"command": ["rice-missing-terminal-program"], "runInTerminal": True},
+                                   tmp, "/bin/true")
+            result = subprocess.run(context["command"], cwd=tmp, capture_output=True, timeout=4)
+            self.assertEqual(result.returncode, 127)
 
     def test_empty_command_cannot_launch(self):
         self.assertIsNone(self.context({'command': []}, '/tmp'))
@@ -87,6 +123,7 @@ class LauncherLaunchTests(unittest.TestCase):
             functions.append(body.replace('): void', ')', 1))
         script = SOURCE.read_text().replace('.pragma library', '') + '''
 const LaunchCommand = {launchContext};
+const universalActions = {startApplication() { count++; dismiss(); }};
 let visible = true, closing = false, closingSnapshot = null, count = 0, timerStarts = 0;
 const mode = "", store = null;
 const selectedKey = "";

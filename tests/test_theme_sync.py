@@ -65,7 +65,7 @@ class ThemeSyncTest(unittest.TestCase):
         raise AssertionError(f'Unexpected external command: {argv}')
 
     def palette_for(self, wallpaper, config, **kwargs):
-        for p in self.outputs: p.write_text(self.mode)
+        for p in self.outputs: theme.atomic_write(p, self.mode.encode())
         if self.fail_templates: raise RuntimeError("injected render failure")
         return {}, {'theme': {'source': 'wallpaper', 'matugen_palette': 'matugen'}}, [], True, self.mode
 
@@ -167,6 +167,13 @@ class ThemeSyncTest(unittest.TestCase):
                 restart.assert_not_called()
                 if recovery_error:
                     self.assertIn(f'recovery {recovery_error} failed', diagnostics.getvalue())
+                    pending = self.state / 'desktop-wallpaper/pending.json'
+                    self.assertTrue(pending.exists())
+                    # Finish this failed reload with the healthy mock before the
+                    # next independent failure injection.
+                    theme.Snapshot.recover_pending(self.config, self.state)
+                    self.assertFalse(pending.exists())
+                    self.assertEqual([p.read_text() for p in self.outputs], ['dark'] * len(self.outputs))
 
     def test_event_rollback_without_compositor_session_does_not_reload(self):
         self.fail_templates = True

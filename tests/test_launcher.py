@@ -10,6 +10,12 @@ BINDS_LUA = ROOT / "config/hypr/config/binds.lua"
 
 
 class QuickshellAppLauncherTest(unittest.TestCase):
+    def visibility_handler(self, content):
+        # SearchInput below the window handler processes explicit key events.
+        block, end, _ = content.split("\n    onVisibleChanged: {", 1)[1].partition("\n    }")
+        self.assertTrue(end)
+        return block
+
     def test_launcher_desktop_entries_native_api(self):
         self.assertTrue(LAUNCHER_QML.exists(), "Launcher.qml must exist")
         content = LAUNCHER_QML.read_text()
@@ -41,7 +47,7 @@ class QuickshellAppLauncherTest(unittest.TestCase):
     def test_launcher_reset_is_owned_by_visible_transition(self):
         content = LAUNCHER_QML.read_text()
         toggle = content.split("function toggle(): void {", 1)[1].split("function cycleCategory", 1)[0]
-        visible_changed = content.split("onVisibleChanged: {", 1)[1].split("// Backdrop Scrim", 1)[0]
+        visible_changed = self.visibility_handler(content)
 
         self.assertNotIn("searchText =", toggle)
         self.assertTrue("if (visible)" in visible_changed, "visible transition must guard opening resets")
@@ -56,22 +62,14 @@ class QuickshellAppLauncherTest(unittest.TestCase):
         self.assertIn("selectedIndex = filteredApps.length ? 0 : -1;", reset_selection)
         self.assertIn("appList.positionViewAtBeginning()", reset_selection)
 
-    def test_launcher_uses_one_detached_execution_path_with_failure_handling(self):
+    def test_launcher_commands_share_the_acknowledged_execution_path(self):
         content = LAUNCHER_QML.read_text()
-        execute_command = content.split("function executeCommand(cmd: string): void {", 1)[1].split("function launchSelected()", 1)[0]
+        execute_command = content.split("function executeCommand(cmd: string): void {", 1)[1].split("function isFavorite(", 1)[0]
 
-        self.assertTrue("Quickshell.execDetached(args)" in execute_command, "use the documented detached API")
-        self.assertFalse("Quickshell.execute" in execute_command, "remove the undocumented execute branch")
-        self.assertFalse("cmdProcess" in execute_command, "remove the alternate process fallback")
-        self.assertRegex(
-            execute_command,
-            r'Quickshell\.env\("TERMINAL"\) \|\| ""\)\.trim\(\) \|\| "[^"]+"',
-            "use a non-empty terminal executable",
-        )
-        self.assertTrue("catch (e)" in execute_command, "execution errors must be handled")
-        self.assertTrue("console.warn" in execute_command, "execution failures must be reported")
-        catch_block = execute_command.split("} catch (e) {", 1)[1]
-        self.assertFalse("launcherWindow.visible = false" in catch_block, "keep launcher open after execution failure")
+        self.assertIn("universalActions.startApplication(", execute_command)
+        self.assertIn('terminal, "-e", "bash", "-c", cmd', execute_command)
+        self.assertNotIn("execDetached", execute_command)
+        self.assertNotIn("dismiss();", execute_command)
 
     def test_launcher_shell_execution_requires_explicit_command_mode(self):
         content = LAUNCHER_QML.read_text()
@@ -88,7 +86,7 @@ class QuickshellAppLauncherTest(unittest.TestCase):
 
     def test_launcher_does_not_execute_commands_when_opened(self):
         content = LAUNCHER_QML.read_text()
-        visible_changed = content.split("onVisibleChanged: {", 1)[1].split("// Backdrop Scrim", 1)[0]
+        visible_changed = self.visibility_handler(content)
 
         self.assertFalse("launchSelected()" in visible_changed, "opening the launcher must not activate a result")
         self.assertFalse("executeCommand(" in visible_changed, "opening the launcher must not run a command")

@@ -47,7 +47,7 @@ def _make_config(directory):
     )
     record_call = '''DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-            notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);'''
+            restored, root.actionMetadata(notif), notif.desktopEntry);'''
     if source.count(record_call) != 1:
         raise AssertionError("Notification history call changed; update D-Bus probe")
     source = source.replace(
@@ -59,6 +59,7 @@ def _make_config(directory):
     (directory / "services/qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n")
     shutil.copyfile(DESKTOP_CONTROLS, directory / "services/DesktopControls.qml")
     shutil.copyfile(DESKTOP_CONTROLS.with_name("DesktopControlTiming.js"), directory / "services/DesktopControlTiming.js")
+    shutil.copyfile(DESKTOP_CONTROLS.with_name("ActivityState.js"), directory / "services/ActivityState.js")
     shutil.copyfile(SOURCE.parent.parent / "launcher/LaunchCommand.js", directory / "launcher/LaunchCommand.js")
     (directory / "theme/Stub.qml").write_text("import QtQuick\nQtObject {}\n")
     shell_source = SHELL_SOURCE.read_text()
@@ -85,6 +86,7 @@ ShellRoot {
         id: retainedNotificationHistory
         reloadableId: "riceNotificationHistory"
         property string entriesJson: "[]"
+        property string deadlinesJson: "{}"
     }
     Connections {
         target: retainedNotificationHistory
@@ -110,6 +112,10 @@ ShellRoot {
         id: riceIpc
         target: "notification_regression"
         function reloadShell(): void { Quickshell.reload(false); }
+        function clearHistory(): void {
+            DesktopControls.clearNotificationHistory();
+            console.log("DBUS_PROBE_CLEARED", DesktopControls.notificationHistory.length);
+        }
         function setDnd(enabled: bool): void { DesktopControls.setDndEnabled(enabled); }
         function setAutomaticDnd(reasons: int): void { DesktopControls.setAutomaticDnd(reasons); }
         function invokeAction(notificationId: int, actionId: string): void {
@@ -341,6 +347,41 @@ def _integration_child():
             if len(replacement_history) != 1 or replacement_history[0].get("summary") != "replacement-after":
                 raise AssertionError("Same-ID replacement must update one history item, not append a duplicate")
 
+            resident = "{'resident': <true>}"
+            resident_id = _notify(env, "resident-action", 0, actions="['retry', 'Try']", hints=resident)
+            resident_call = ["quickshell", "ipc", "--pid", str(shell.pid), "call",
+                             "notification_regression", "invokeAction", str(resident_id), "retry"]
+
+            def resident_invocations(lines):
+                return sum("ActionInvoked" in line and f"uint32 {resident_id}," in line and "'retry'" in line
+                           for line in lines)
+
+            capture.until(lambda lines: any(item.get("id") == resident_id for item in _history(lines)),
+                          3, "resident notification enters history", shell)
+            _call(env, *resident_call)
+            capture.until(lambda lines: resident_invocations(lines) == 1,
+                          3, "resident action invokes once", shell, monitor)
+            _notify(env, "resident-action", 0, replaces_id=resident_id,
+                    actions="['retry', 'Try again']", hints=resident)
+            capture.until(lambda lines: any(item.get("id") == resident_id and
+                          item.get("actions") == [{"id": "retry", "text": "Try again", "isDefault": False}]
+                          for item in _history(lines)), 3, "action-only replacement updates history", shell)
+            _call(env, *resident_call)
+            _call(env, *resident_call)
+            capture.until(lambda lines: resident_invocations(lines) == 2,
+                          3, "resident replacement action invokes once again", shell, monitor)
+
+            prototype_id = _notify(env, "prototype-action", 0, actions="['constructor', 'Open']")
+            capture.until(lambda lines: any(item.get("id") == prototype_id for item in _history(lines)),
+                          3, "action identifier matching an object property enters history", shell)
+            prototype_call = ["quickshell", "ipc", "--pid", str(shell.pid), "call",
+                              "notification_regression", "invokeAction", str(prototype_id), "constructor"]
+            _call(env, *prototype_call)
+            _call(env, *prototype_call)
+            capture.until(lambda lines: sum(
+                "ActionInvoked" in line and f"uint32 {prototype_id}," in line and "'constructor'" in line
+                for line in lines) == 1, 3, "prototype-like action ID invokes once", shell, monitor)
+
             identical_ids = [
                 _notify(env, "identical-text", 8000),
                 _notify(env, "identical-text", 8000),
@@ -376,10 +417,13 @@ def _integration_child():
                 1.2, "replacement timeout expires from update time", shell, monitor,
             )
 
+            deadline_started = time.monotonic()
+            deadline_id = _notify(env, "retained-deadline", 1700)
             reload_id = _notify(env, "reload-probe", 8000)
             capture.until(lambda lines: any("DBUS_PROBE_TRACKED reload-probe true" in line for line in lines),
                           3, "notification tracked before reload", shell)
             history_before_reload = _history(capture.lines)
+            capture.drain(.75)
             _call(env, "quickshell", "--path", str(shell_path), "ipc", "--pid", str(shell.pid),
                   "call", "notification_regression", "reloadShell")
             capture.until(lambda lines: sum("DBUS_PROBE_READY" in line for line in lines) >= 2,
@@ -404,6 +448,10 @@ def _integration_child():
                 raise AssertionError("Shell reload lost previously retained notification history")
             if sum(item.get("id") == reload_id for item in history_after_reload) != 1:
                 raise AssertionError("Reload re-emission duplicated notification history")
+            capture.until(lambda lines: any("NotificationClosed" in line and
+                          f"uint32 {deadline_id}, uint32 1" in line for line in lines),
+                          max(.05, deadline_started + 2.15 - time.monotonic()),
+                          "retained notification expires by its original deadline", shell, monitor)
 
             _notify(env, "post-reload-probe", 3000)
             capture.until(lambda lines: any("DBUS_PROBE_TRACKED post-reload-probe true" in line for line in lines),
@@ -447,6 +495,26 @@ def _integration_child():
             capture.drain(.15)
             if any("DBUS_PROBE_FORWARD auto-normal" in line for line in capture.lines):
                 raise AssertionError("Suppressed notification replayed after override")
+
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "setDnd", "true")
+            overflow = [_notify(env, f"overflow-{index}", 0) for index in range(51)]
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "clearHistory")
+            capture.until(lambda lines: any("DBUS_PROBE_CLEARED 0" in line for line in lines),
+                          2, "clear removes capped history", shell)
+            capture.until(lambda lines: all(any("NotificationClosed" in line and
+                          f"uint32 {entry}, uint32 2" in line for line in lines) for entry in overflow),
+                          3, "clear and overflow dismiss every live notification", shell, monitor)
+            reload_count = sum("DBUS_PROBE_READY" in line for line in capture.lines)
+            _call(env, "quickshell", "ipc", "--pid", str(shell.pid),
+                  "call", "notification_regression", "reloadShell")
+            idx = len(capture.lines)
+            capture.until(lambda lines: sum("DBUS_PROBE_READY" in line for line in lines) > reload_count,
+                          3, "reload after clearing notification history", shell)
+            capture.drain(.1)
+            if any("DBUS_PROBE_TRACKED overflow-" in line for line in capture.lines[idx:]):
+                raise AssertionError("An overflow notification was replayed after clear and reload")
         except Exception as error:
             print(f"INTEGRATION_ERROR: {error}; trace:\n{capture.tail()}", file=sys.stderr)
             return 1

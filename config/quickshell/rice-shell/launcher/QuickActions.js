@@ -15,6 +15,8 @@ function calculate(expression, certify = false) {
     }
     function checked(value) {
         if (!Number.isFinite(value)) throw new Error("Number out of range");
+        if (Number.isInteger(value) && !Number.isSafeInteger(value))
+            throw new Error("Exact calculation requires qalc");
         // ponytail: certify small integer intermediates; qalc handles exact fractions and large numbers.
         exact = exact && Number.isInteger(value) && Math.abs(value) <= 999999999;
         return value;
@@ -30,7 +32,7 @@ function calculate(expression, certify = false) {
             }
             const number = take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
             if (!number) throw new Error("Expected a number or parenthesis");
-            exact = exact && /^\d+$/.test(number);
+            exact = exact && /^\d+(?:\.0*)?(?:e[+-]?0+)?$/i.test(number);
             return checked(Number(number));
         }
         let value = parse(level + 1);
@@ -51,6 +53,7 @@ function calculate(expression, certify = false) {
         if (!rest.trim()) return {error: "Enter an expression"};
         const value = parse(0);
         if (rest.trim()) throw new Error("Unexpected input");
+        if (certify && !exact && !divideByZero) return {error: "Exact calculation requires qalc"};
         const rounded = Number(value.toPrecision(15));
         const result = divideByZero ? {error: "Cannot divide by zero"}
             : {value: String(Number.isSafeInteger(value) || !Number.isFinite(rounded) ? value : rounded)};

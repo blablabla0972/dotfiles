@@ -20,24 +20,31 @@ Row {
     property color ink: Tokens.accent
     property color inverseInk: Tokens.on_accent
     // Hyprland's workspace model includes persistent 1–5 and active additions; named workspaces have negative IDs.
+    function ordinary(workspace: var): bool {
+        if (!workspace) return false;
+        const name = workspace.name ?? "";
+        return workspace.id > 0 || (workspace.id < 0 && !!name
+            && name !== "special" && !name.startsWith("special:"));
+    }
+
     readonly property var workspaceItems: {
         if (!targetMonitor) return [];
         var items = [];
         var all = workspaceList || [];
         for (var i = 0; i < all.length; i++) {
             var workspace = all[i];
-            if (workspace && workspace.id > 0 && workspace.monitor
+            if (ordinary(workspace) && workspace.monitor
                     && workspace.monitor.name === targetMonitor.name)
                 items.push(workspace);
         }
-        if (activeWorkspace && activeWorkspace.id > 0
+        if (ordinary(activeWorkspace)
                 && items.every(workspace => workspace.id !== activeWorkspace.id))
             items.push(activeWorkspace);
-        return items.sort((a, b) => a.id - b.id);
+        return items.sort((a, b) => (a.id < 0) - (b.id < 0) || a.id - b.id);
     }
 
     function activateWorkspace(workspace: var): void {
-        if (!targetMonitor || !workspace || workspace.id <= 0 || !workspace.monitor
+        if (!targetMonitor || !ordinary(workspace) || !workspace.monitor
                 || workspace.monitor.name !== targetMonitor.name)
             return;
         if (typeof workspace.activate === "function") workspace.activate();
@@ -126,7 +133,7 @@ Row {
             width: 23
             height: 28
             Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Workspace %1").arg(wsId)
+            Accessible.name: qsTr("Workspace %1").arg(modelData.name || wsId)
             Accessible.description: isCurrent ? qsTr("Current workspace")
                 : isOccupied ? qsTr("Contains windows") : qsTr("Empty workspace")
             Accessible.onPressAction: root.activateWorkspace(wsBadge.modelData)
@@ -163,7 +170,7 @@ Row {
                 visible: wsBadge.isCurrent || wsBadge.isDropTarget
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: root.viewport && root.viewport.width < root.implicitWidth
+                text: wsBadge.wsId > 0 && root.viewport && root.viewport.width < root.implicitWidth
                     ? wsBadge.wsId : wsBadge.modelData.name || wsBadge.wsId
                 color: wsBadge.isDropTarget ? root.inverseInk : root.ink
                 font.family: Tokens.fontFamily
@@ -179,10 +186,28 @@ Row {
         }
     }
 
-    // Scroll wheel on workspaces to cycle
-    WheelHandler {
-        onWheel: (event) => {
-            if (event.angleDelta.y !== 0) root.cycleWorkspace(event.angleDelta.y > 0 ? 1 : -1);
+    // Horizontal gestures belong to the overflow rail. One badge height or one detent moves once.
+    property real wheelSteps: 0
+    property bool wheelLocked: false
+    function scroll(angle: real, pixels: real): void {
+        wheelSteps += pixels ? pixels / Math.max(1, height) : angle / 120;
+        if (Math.abs(wheelSteps) >= 1) {
+            cycleWorkspace(Math.sign(wheelSteps));
+            wheelSteps %= 1;
         }
     }
+    WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        // Blocking a phase can suppress subsequent pixel-only updates in Qt Quick.
+        blocking: false
+        onActiveChanged: if (!active) { root.wheelSteps = 0; root.wheelLocked = false; }
+        onWheel: event => {
+            const pixels = event.pixelDelta;
+            const delta = pixels.x || pixels.y ? pixels : event.angleDelta;
+            root.wheelLocked = Math.abs(delta.y) > Math.abs(delta.x);
+            if (!root.wheelLocked) return;
+            root.scroll(event.angleDelta.y, pixels.y);
+        }
+    }
+    HoverHandler { onHoveredChanged: if (!hovered) root.wheelSteps = 0 }
 }

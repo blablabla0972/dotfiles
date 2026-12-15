@@ -7,11 +7,12 @@ import Quickshell.Services.Pipewire
 QtObject {
     id: root
 
+    readonly property bool monitoringAvailable: Pipewire.ready
     readonly property var sources: Pipewire.nodes.values.filter(node =>
         node.type === PwNodeType.AudioSource || node.type === PwNodeType.VideoSource)
     readonly property var captureLinks: Pipewire.linkGroups.values.filter(link =>
         link.source && sources.includes(link.source))
-    readonly property var active: activeKinds(captureLinks)
+    readonly property var active: monitoringAvailable ? activeKinds(captureLinks) : []
 
     property PwObjectTracker captureTracker: PwObjectTracker {
         objects: root.sources.concat(root.captureLinks)

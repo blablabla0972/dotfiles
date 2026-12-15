@@ -14,10 +14,12 @@ function scheduled(now, start, end) {
 }
 
 function nextBoundary(now, start, end) {
-    return Math.min(...[start, end].map(minutes => {
-        const date = new Date(now.getTime());
-        date.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
-        if (date <= now) date.setDate(date.getDate() + 1);
-        return date.getTime();
-    }));
+    // Walk elapsed minutes so a skipped or repeated civil hour agrees with scheduled().
+    const state = scheduled(now, start, end);
+    const minuteMs = 60000;
+    const first = Math.floor(now.getTime() / minuteMs) * minuteMs + minuteMs;
+    for (let candidate = first; candidate < first + 2880 * minuteMs; candidate += minuteMs) {
+        if (scheduled(new Date(candidate), start, end) !== state) return candidate;
+    }
+    return 0;
 }

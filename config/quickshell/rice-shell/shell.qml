@@ -35,10 +35,10 @@ ShellRoot {
         captures: CaptureActivity.active
         quiet: DesktopControls.doNotDisturb || !presentationState.liveActivities
         modalOpen: root.interactiveModal
-        readonly property var battery: UPower.displayDevice
-        percentage: Math.round(battery.percentage * 100)
+        readonly property var battery: SystemTelemetry.battery
+        percentage: SystemTelemetry.charge
         powerState: !battery.ready || !battery.isPresent || !battery.isLaptopBattery ? ""
-            : UPower.onBattery ? "unplugged" : battery.state === UPowerDeviceState.FullyCharged ? "charged"
+            : SystemTelemetry.usingBattery ? "unplugged" : battery.state === UPowerDeviceState.FullyCharged ? "charged"
             : battery.state === UPowerDeviceState.Charging ? "charging" : "connected"
         connected: !Bluetooth.defaultAdapter ? null : Bluetooth.defaultAdapter.devices.values
             .filter(device => device.connected).map(device => ({
@@ -50,6 +50,7 @@ ShellRoot {
     LauncherStore { id: launcherStore }
     ShellPresentation {
         id: presentationState
+        powerMonitor: SystemTelemetry
         preferences: settingsHost.preferences
         focusRunning: liveActivityRegistry.focus?.status === "running"
     }
@@ -81,6 +82,8 @@ ShellRoot {
         reloadableId: "riceLiveActivities"
         property string focusJson: ""
         property string stopwatchJson: ""
+        property int completedMinutes: 0
+        property string lastWatch: ""
         property string externalJson: ""
         property string recordingKey: ""
         property string recordingMonitor: ""
@@ -110,6 +113,7 @@ ShellRoot {
         id: retainedNotificationHistory
         reloadableId: "riceNotificationHistory"
         property string entriesJson: "[]"
+        property string deadlinesJson: "{}"
     }
 
     Connections {
@@ -138,6 +142,7 @@ ShellRoot {
             && root.islandInstances.some(island => island?.waveformActive)
     }
     property list<ConnectivityMenu> connectivityMenuInstances: []
+    property list<Bar> barInstances: []
     property list<Launcher> launcherInstances: []
     property list<PowerMenu> powerMenuInstances: []
     property list<WindowSwitcher> switcherInstances: []
@@ -165,15 +170,8 @@ ShellRoot {
     function instanceOnScreen(instances: var, requestedScreen: var): var {
         var screenName = requestedScreen ? requestedScreen.name
             : (Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "");
-        for (var i = 0; i < instances.length; i++) {
-            var inst = instances[i];
-            if (inst && inst.targetScreen && inst.targetScreen.name === screenName)
-                return inst;
-        }
-        for (var j = 0; j < instances.length; j++) {
-            if (instances[j]) return instances[j];
-        }
-        return null;
+        return instances.find(inst => inst?.targetScreen?.name === screenName)
+            ?? instances.find(inst => !!inst) ?? null;
     }
 
     function dispatchOsd(icon: string, progress: real, kind: string): void {
@@ -184,18 +182,14 @@ ShellRoot {
 
     function openConnectivityMenu(type: string, anchorItem: Item, screen: var): void {
         var screenName = screen ? screen.name : "";
-        for (var i = 0; i < connectivityMenuInstances.length; i++) {
-            var menu = connectivityMenuInstances[i];
-            if (menu && menu.targetScreen && menu.targetScreen.name === screenName) {
-                if (!dismissOtherModals(menu)) return;
-                menu.open(type, anchorItem);
-                return;
-            }
-        }
+        const menu = connectivityMenuInstances.find(inst => inst?.targetScreen?.name === screenName);
+        if (menu && dismissOtherModals(menu)) menu.open(type, anchorItem);
     }
 
     readonly property bool interactiveModal: hasInteractiveModal()
+    property int modalGeneration: 0
     function hasInteractiveModal(): bool {
+        if (barInstances.some(bar => bar?.trayFocused)) return true;
         for (var i = 0; i < islandInstances.length; i++) {
             const island = islandInstances[i];
             if (island && (island.dashboardExpanded || island.isPinned || island.activityExpanded)) return true;
@@ -214,6 +208,8 @@ ShellRoot {
     function dismissOtherModals(target: var): bool {
         // A clipboard operation owns the foreground until its transaction settles.
         if (clipboard !== target && (clipboard.busy || clipboard.pastePending)) return false;
+        modalGeneration++;
+        for (const bar of barInstances) if (bar && bar !== target && bar.trayFocused) bar.releaseTray();
         if (clipboard !== target && clipboard.presented) clipboard.dismiss();
         for (var menu of connectivityMenuInstances) {
             if (menu && menu !== target) menu.close();
@@ -289,6 +285,11 @@ ShellRoot {
         clipboard.showOn(screen || Quickshell.screens.find(screen => screen.name === Hyprland.focusedMonitor?.name) || Quickshell.screens[0]);
     }
 
+    function focusTray(): void {
+        const bar = instanceOnScreen(barInstances, null);
+        if (bar && dismissOtherModals(bar)) bar.focusTray();
+    }
+    GlobalShortcut { appid: "rice"; name: "tray"; onPressed: root.focusTray() }
     GlobalShortcut { appid: "rice"; name: "clipboard"; onPressed: root.toggleClipboard(null) }
     GlobalShortcut { appid: "rice"; name: "control-center"; onPressed: root.toggleDashboard("Home", null) }
 
@@ -302,6 +303,22 @@ ShellRoot {
         }
         if (!dismissOtherModals(inst)) return;
         inst.toggle();
+    }
+
+    property Launcher audioRequester: null
+    property int audioSession: -1
+
+    function trackAudio(launcher: Launcher): void {
+        if (!Audio.changeBusy) return;
+        audioRequester = launcher;
+        audioSession = launcher.session;
+        launcher.feedback = qsTr("Adjusting audio…");
+    }
+
+    function finishLauncherAudio(): void {
+        if (!audioRequester || Audio.changeBusy) return;
+        launcherFeedback(audioRequester, audioSession, Audio.error || qsTr("Audio updated"));
+        audioRequester = null;
     }
 
     property Launcher brightnessRequester: null
@@ -373,6 +390,7 @@ ShellRoot {
         property Launcher requester: null
         property int session: -1
         property string expression: ""
+        property int historyRevision: -1
         property string value: ""
 
         function request(launcher: Launcher, result: string, input: string): void {
@@ -382,6 +400,7 @@ ShellRoot {
             }
             requester = launcher;
             session = launcher.session;
+            historyRevision = launcherStore.calculationRevision;
             expression = input;
             value = result;
             launcher.feedback = "Copying…";
@@ -396,7 +415,8 @@ ShellRoot {
 
         function finish(success: bool): void {
             if (!value) return;
-            if (success) launcherStore.recordCalculation(expression, value);
+            if (success && historyRevision === launcherStore.calculationRevision)
+                launcherStore.recordCalculation(expression, value);
             root.launcherFeedback(requester, session, success ? "Copied to clipboard" : "Could not copy result");
             requester = null;
             value = "";
@@ -443,9 +463,9 @@ ShellRoot {
             "media-prev": Media.hasPlayer ? Media.trackTitle : "No active player",
             "theme-dark": Tokens.mode === "dark" ? "Current" : "",
             "theme-light": Tokens.mode === "light" ? "Current" : "",
-            "profile-saver": PowerProfiles.profile === PowerProfile.PowerSaver ? "Current" : "",
-            "profile-balanced": PowerProfiles.profile === PowerProfile.Balanced ? "Current" : "",
-            "profile-performance": PowerProfiles.profile === PowerProfile.Performance ? "Current" : ""
+            "profile-saver": SystemTelemetry.profile === PowerProfile.PowerSaver ? "Current" : "",
+            "profile-balanced": SystemTelemetry.profile === PowerProfile.Balanced ? "Current" : "",
+            "profile-performance": SystemTelemetry.profile === PowerProfile.Performance ? "Current" : ""
         };
     }
 
@@ -491,7 +511,10 @@ ShellRoot {
         case "volume-mute-on":
         case "volume-mute-off":
             if (!Audio.available || Audio.changeBusy) { launcher.feedback = "Audio unavailable or busy"; break; }
-            if (Audio.muted !== (action === "volume-mute-on")) Audio.requestOutputMute();
+            if (Audio.muted !== (action === "volume-mute-on")) {
+                Audio.requestOutputMute();
+                trackAudio(launcher);
+            }
             break;
         case "mic-mute":
         case "mic-mute-on":
@@ -505,6 +528,7 @@ ShellRoot {
             } else if (action === "mic-set") {
                 if (Number.isFinite(argument) && argument >= 0 && argument <= 100) Audio.setMicVolume(argument / 100);
             } else Audio.setMicVolume(Audio.micVolume + (action === "mic-up" ? 0.05 : -0.05));
+            trackAudio(launcher);
             break;
         case "media-toggle":
         case "media-play":
@@ -544,11 +568,14 @@ ShellRoot {
         case "profile-saver":
         case "profile-balanced":
         case "profile-performance":
-            if (action === "profile-performance" && !PowerProfiles.hasPerformanceProfile) {
+            if (SystemTelemetry.profile < 0) {
+                launcher.feedback = "Power profile service is unavailable"; break;
+            }
+            if (action === "profile-performance" && !SystemTelemetry.hasPerformanceProfile) {
                 launcher.feedback = "Performance profile unavailable"; break;
             }
-            PowerProfiles.profile = action === "profile-saver" ? PowerProfile.PowerSaver
-                : action === "profile-balanced" ? PowerProfile.Balanced : PowerProfile.Performance;
+            SystemTelemetry.setProfile(action === "profile-saver" ? PowerProfile.PowerSaver
+                : action === "profile-balanced" ? PowerProfile.Balanced : PowerProfile.Performance);
             launcher.feedback = "Power profile requested";
             break;
         case "session":
@@ -557,7 +584,8 @@ ShellRoot {
             break;
         case "lock":
             launcher.dismiss();
-            utilityDelay.command = ["sh", "-c", "pidof hyprlock >/dev/null || exec hyprlock"];
+            utilityDelay.command = [(Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config")
+                                    + "/hypr/scripts/start-rice-shell.sh", "lock"];
             utilityDelay.restart();
             break;
         case "workspace-next":
@@ -646,8 +674,8 @@ ShellRoot {
         case "wallpaper": {
             const home = Quickshell.env("HOME");
             const command = action === "screenshot" ? [home + "/.config/hypr/scripts/screenshot-region.sh"]
-                : action === "screenshot-full" ? ["sh", "-c", "grim - | wl-copy --type image/png"]
-                : root.wallpaperPickerCommand();
+                : action === "screenshot-full" ? [home + "/.config/hypr/scripts/screenshot-region.sh", "full"]
+                : root.wallpaperPickerCommand(launcher.targetScreen);
             launcher.dismiss();
             utilityDelay.command = command;
             utilityDelay.restart();
@@ -691,17 +719,20 @@ ShellRoot {
             candidate.name === (Hyprland.focusedMonitor ? Hyprland.focusedMonitor.name : "")));
     }
 
-    function wallpaperPickerCommand(): var {
-        return ["bash", ThemeCommandQueue.configHome + "/hypr/scripts/start-rice-shell.sh", "wallpaper"];
+    function wallpaperPickerCommand(screen): var {
+        const output = screen?.name || Hyprland.focusedMonitor?.name || "";
+        return ["bash", ThemeCommandQueue.configHome + "/hypr/scripts/start-rice-shell.sh", "wallpaper", output];
     }
 
     SettingsHost {
         id: settingsHost
         launcherState: launcherStore
         shellPresentation: presentationState
-        onOpening: root.dismissOtherModals(null)
-        onOpenWallpaper: {
-            utilityDelay.command = root.wallpaperPickerCommand();
+        claimFocus: () => root.dismissOtherModals(null)
+        canOpen: !clipboard.busy && !clipboard.pastePending && !root.interactiveModal
+        ownerGeneration: root.modalGeneration
+        onOpenWallpaper: screen => {
+            utilityDelay.command = root.wallpaperPickerCommand(screen);
             utilityDelay.restart();
         }
     }
@@ -744,8 +775,6 @@ ShellRoot {
             return;
         }
         if (!dismissOtherModals(inst)) return;
-        if (!inst.dashboardExpanded || inst.dashboardCurrentTab !== "Home")
-            inst.toggleDashboard("Home");
         inst.toggleSideDrawer(drawer);
     }
 
@@ -762,6 +791,8 @@ ShellRoot {
         readonly property string themeMode: Tokens.mode
         readonly property int screenCount: Quickshell.screens.length
 
+        function focusTray(): void { root.focusTray(); }
+        function stopwatchSplit(label: string): bool { return liveActivityRegistry.split(label); }
         function activityStart(payload: string): string { return liveActivityRegistry.external("start", payload); }
         function activityUpdate(payload: string): string { return liveActivityRegistry.external("update", payload); }
         function activityEnd(payload: string): string { return liveActivityRegistry.external("end", payload); }
@@ -803,20 +834,27 @@ ShellRoot {
             root.dispatchOsd(icon, progress, "volume");
         }
 
-        function islandNotify(summary: string, body: string): void {
+        function islandNotify(summary: string, body: string): bool {
+            if (summary.length > 512 || body.length > 4096) return false;
             var island = root.instanceOnScreen(islandInstances, null);
             if (island) island.triggerNotification(summary, body, "", "");
+            return !!island;
         }
 
         function islandNotification(notificationId: int, summary: string, body: string,
-                                     appName: string, appIcon: string, actionsJson: string): void {
+                                     appName: string, appIcon: string, actionsJson: string): bool {
             var island = islandInstances.find(instance => instance?.hasNotification(notificationId))
                 ?? root.instanceOnScreen(islandInstances, null);
-            var actions = [];
-            try { actions = JSON.parse(actionsJson || "[]"); }
-            catch (error) { console.warn("Discarding invalid notification actions"); }
+            if (actionsJson.length > 16384 || summary.length > 512 || body.length > 4096
+                    || appName.length > 256 || appIcon.length > 1024) return false;
+            let actions;
+            try { actions = JSON.parse(actionsJson); } catch (_) { return false; }
+            if (!Array.isArray(actions) || actions.length > 16 || actions.some(a =>
+                typeof a?.id !== "string" || a.id.length > 256
+                || typeof a?.text !== "string" || a.text.length > 256)) return false;
             if (island) island.triggerNotification(summary, body, appName, appIcon,
                 notificationId, actions);
+            return !!island;
         }
 
         function toggleLauncher(): void {
@@ -888,7 +926,13 @@ ShellRoot {
 
         delegate: Component {
             Bar {
+                id: screenBar
                 required property var modelData
+                Component.onCompleted: root.barInstances.push(screenBar)
+                Component.onDestruction: {
+                    const index = root.barInstances.indexOf(screenBar);
+                    if (index >= 0) root.barInstances.splice(index, 1);
+                }
                 targetScreen: modelData
                 presentation: presentationState
                 reduceMotion: settingsHost.preferences.reduceMotion
@@ -951,6 +995,8 @@ ShellRoot {
                 efficiencyPresentation: presentationState.efficiencyPresentation
                 audioPeak: islandAudioPeak.enabled ? islandAudioPeak.peak : 0
                 showMediaPreview: presentationState.showMediaPreview
+                completedMinutes: liveActivityRegistry.completedMinutes
+                lastWatch: liveActivityRegistry.storageError || liveActivityRegistry.lastWatch
                 activities: liveActivityRegistry.activities.concat(
                     devices.privacy.map(row => Object.assign({}, row, { monitor: modelData.name })),
                     devices.notice || [])
@@ -1053,7 +1099,9 @@ ShellRoot {
                     "wifi-on": root.launcherWifiAvailable, "wifi-off": root.launcherWifiAvailable,
                     "bluetooth-on": root.launcherBluetoothAvailable, "bluetooth-off": root.launcherBluetoothAvailable,
                     "theme-dark": Tokens.isValid, "theme-light": Tokens.isValid,
-                    "profile-performance": PowerProfiles.hasPerformanceProfile,
+                    "profile-saver": SystemTelemetry.profile >= 0,
+                    "profile-balanced": SystemTelemetry.profile >= 0,
+                    "profile-performance": SystemTelemetry.profile >= 0 && SystemTelemetry.hasPerformanceProfile,
                     "clear-recents": launcherStore.ready && launcherStore.writable && launcherStore.savedRecents.length > 0,
                     "clear-calculations": launcherStore.ready && launcherStore.writable && launcherStore.savedCalculations.length > 0,
                     "clear-notifications": DesktopControls.notificationHistory.length > 0
@@ -1097,6 +1145,9 @@ ShellRoot {
 
     Connections {
         target: Audio
+        function onChangeBusyChanged(): void {
+            if (!Audio.changeBusy) Qt.callLater(root.finishLauncherAudio);
+        }
         function onVolumeChanged(): void { launcherVolume.acknowledge(); }
         function onMicMuteChangedByBackend(muted: bool): void {
             root.dispatchOsd(muted ? "󰍭" : "󰍬", muted ? 0 : 1, "microphone");
@@ -1126,6 +1177,7 @@ ShellRoot {
         active: Quickshell.env("ENABLE_NOTIFICATIONS") !== "0"
         source: "overlays/Notifications.qml"
         onLoaded: {
+            item.expiryState = retainedNotificationHistory;
             item.notificationReceived.connect(riceIpc.islandNotification);
             item.notificationRetired.connect(notificationId => {
                 for (const island of root.islandInstances) island?.retireNotification(notificationId);

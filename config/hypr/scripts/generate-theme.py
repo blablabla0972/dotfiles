@@ -3,7 +3,10 @@
 import argparse
 import configparser
 import contextlib
+from contextvars import ContextVar
+import ctypes
 import fcntl
+from functools import cache
 import hashlib
 import importlib.util
 import io
@@ -27,6 +30,7 @@ MATUGEN_QUICKSHELL_OUTPUTS = ('alacritty/themes/rice.toml',
     'gtk-3.0/gtk.css', 'gtk-4.0/gtk.css', 'qt5ct/colors/rice.conf',
     'qt6ct/colors/rice.conf', 'btop/themes/rice.theme')
 MATUGEN_FLAGS = ('--prefer', 'less-saturation', '--source-color-index', '0', '--quiet')
+ACTIVE_SNAPSHOT = ContextVar('active_snapshot', default=None)
 
 
 class TransactionError(RuntimeError):
@@ -37,23 +41,35 @@ class TransactionError(RuntimeError):
         self.palette_revision = palette_revision if rolled_back else None
 
 
+class Interrupted(BaseException):
+    pass
+
+
+class PreserveStaged(RuntimeError):
+    pass
+
+
 def adaptive_path(state_dir):
     return state_dir / 'desktop-wallpaper/adaptive-theme.json'
 
 
-_DERIVE_TOKENS_MODULE = None
-
-
+@cache
 def token_module():
-    global _DERIVE_TOKENS_MODULE
-    if _DERIVE_TOKENS_MODULE is None:
-        # Resolve source beside this script, including when ~/.config/hypr is a symlink.
-        source = Path(__file__).resolve().parents[2] / 'rice/theme/derive_tokens.py'
-        spec = importlib.util.spec_from_file_location('rice_derive_tokens', source)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _DERIVE_TOKENS_MODULE = module
-    return _DERIVE_TOKENS_MODULE
+    # Resolve source beside this script, including when ~/.config/hypr is a symlink.
+    source = Path(__file__).resolve().parents[2] / 'rice/theme/derive_tokens.py'
+    spec = importlib.util.spec_from_file_location('rice_derive_tokens', source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@cache
+def cache_retention():
+    source = Path(__file__).resolve().parents[2] / 'rice/theme/cache_retention.py'
+    spec = importlib.util.spec_from_file_location('rice_cache_retention', source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def stage_adaptive_theme(wallpaper, config_dir, mode):
@@ -118,37 +134,139 @@ def acquire_request_lock(lock, timeout=15):
             time.sleep(min(0.05, remaining))
 
 
-def atomic_write(path, data):
+def atomic_write(path, data, *, mode=None, expected=None, track=True):
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
     try:
         with os.fdopen(fd, 'wb') as stream:
             stream.write(data)
-        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else 0o600)
-        os.replace(name, path)
+        if mode is None:
+            mode = path.stat().st_mode & 0o777 if path.exists() else 0o600
+        os.chmod(name, mode)
+        if not track:
+            os.replace(name, path)
+        elif expected is None:
+            publish_file(name, path)
+        else:
+            replace_known(Path(name), path, expected)
+    except PreserveStaged:
+        name = None
+        raise
     finally:
-        if os.path.lexists(name): os.unlink(name)
+        if name is not None and os.path.lexists(name): os.unlink(name)
+
+
+def file_revision(path):
+    if path.is_symlink():
+        return 'link', os.readlink(path)
+    if path.is_file():
+        with path.open('rb') as stream:
+            mode = os.fstat(stream.fileno()).st_mode & 0o777
+            return 'file', mode, hashlib.file_digest(stream, 'sha256').hexdigest()
+    if path.exists():
+        raise RuntimeError(f'Expected file: {path}')
+    return None
+
+
+@cache
+def rename_exchange():
+    rename = ctypes.CDLL(None, use_errno=True).renameat2
+    rename.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+    rename.restype = ctypes.c_int
+    return rename
+
+
+def exchange(first, second):
+    if rename_exchange()(-100, os.fsencode(first), -100, os.fsencode(second), 2):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(second))
+
+
+def replace_known(staged, path, expected):
+    if expected is None:
+        os.link(staged, path, follow_symlinks=False)
+        return
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    try:
+        installed = file_revision(staged)
+        exchange(staged, path)
+        try:
+            if file_revision(staged) == expected:
+                return
+        except (OSError, RuntimeError):
+            pass
+        # The overwritten path is still available even when an outside writer won the race.
+        reverted = False
+        try:
+            if file_revision(path) == installed:
+                exchange(staged, path)
+                reverted = file_revision(staged) == installed
+        except (OSError, RuntimeError):
+            pass
+        if reverted:
+            raise RuntimeError(f'Changed by another process during theme update: {path}')
+        preserved = path.with_name(f'.{path.name}.rice-conflict-{uuid.uuid4().hex}')
+        try:
+            staged.rename(preserved)
+        except OSError as error:
+            raise PreserveStaged(f'Changed by another process; preserved at {staged}') from error
+        raise RuntimeError(f'Changed by another process during theme update: {path}. Preserved at {preserved}')
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
+def publish_file(staged, path):
+    snapshot = ACTIVE_SNAPSHOT.get()
+    key = str(path.parent.resolve() / path.name)
+    if snapshot is None:
+        os.replace(staged, path)
+        return
+    if key not in snapshot.revisions:
+        raise RuntimeError(f'Theme output was not snapshotted: {path}')
+    expected = snapshot.writes.get(key, snapshot.revisions[key])
+    if file_revision(path) != expected:
+        raise RuntimeError(f'File changed during theme update: {path}')
+    written_before = key in snapshot.writes
+    snapshot.writes[key] = file_revision(Path(staged))
+    try:
+        snapshot.save_intent({key: expected} if written_before else {})
+        replace_known(Path(staged), path, expected)
+    except (OSError, PreserveStaged):
+        if written_before:
+            snapshot.writes[key] = expected
+        else:
+            del snapshot.writes[key]
+        raise
 
 
 class Snapshot:
-    def __init__(self, paths, state_dir, link_only=()):
+    def __init__(self, paths, state_dir, link_only=(), *, track_writes=False):
         root = state_dir / 'desktop-wallpaper/backups'
         root.mkdir(parents=True, exist_ok=True)
         self.directory = Path(tempfile.mkdtemp(prefix=time.strftime('%Y%m%d-%H%M%S-'), dir=root))
+        self.intent = None
         self.entries = {}
+        self.revisions = {}
+        self.writes = {} if track_writes else None
+        self.pending = state_dir / 'desktop-wallpaper/pending.json' if track_writes else None
+        self.appearance_writes = {} if track_writes else None
         paths = list(paths)
         paths.extend(path.resolve() for path in tuple(paths) if path.is_symlink() and path not in link_only)
         for index, path in enumerate(dict.fromkeys(paths)):
+            name = str(path.parent.resolve() / path.name)
             if path.is_symlink():
-                self.entries[str(path)] = {'link': os.readlink(path)}
+                self.entries[name] = {'link': os.readlink(path)}
+                self.revisions[name] = 'link', self.entries[name]['link']
             elif path.is_file():
                 copy = self.directory / str(index)
                 shutil.copy2(path, copy)
-                self.entries[str(path)] = {'copy': str(copy), 'mode': path.stat().st_mode & 0o777}
+                self.revisions[name] = file_revision(copy)
+                self.entries[name] = {'copy': str(copy), 'mode': self.revisions[name][1]}
             elif path.exists():
                 raise RuntimeError(f'Expected file, found directory: {path}')
             else:
-                self.entries[str(path)] = {'new': True}
+                self.entries[name] = {'new': True}
+                self.revisions[name] = None
         (self.directory / 'manifest.json').write_text(json.dumps(self.entries, indent=2))
         self.appearance = {}
         if shutil.which('gsettings'):
@@ -169,31 +287,172 @@ class Snapshot:
         except OSError:
             pass
 
+    @contextlib.contextmanager
+    def publishing(self):
+        token = ACTIVE_SNAPSHOT.set(self)
+        try:
+            yield
+        finally:
+            ACTIVE_SNAPSHOT.reset(token)
+
+    def mark_pending(self, *, reload_config=True, wallpaper=None):
+        if os.path.lexists(self.pending):
+            raise RuntimeError(f'Unresolved theme transaction: {self.pending}')
+        self.intent = dict(snapshot=str(self.directory), version=1, reload=reload_config,
+                           wallpaper=wallpaper, revisions=self.revisions, writes=self.writes,
+                           appearance=self.appearance_writes)
+        self.save_intent()
+
+    def save_intent(self, prior=None):
+        # Record the expected revision BEFORE publication. A crash on either
+        # side of rename leaves an identifiable old or new value on disk.
+        if self.intent is not None:
+            # Two configured outputs can resolve to the same file.
+            record = dict(self.intent, prior=prior or {})
+            atomic_write(self.pending, json.dumps(record).encode(), track=False)
+
+    @classmethod
+    def recover_pending(cls, config_dir, state_dir, *, replacement=None):
+        pending = state_dir / 'desktop-wallpaper/pending.json'
+        if not os.path.lexists(pending):
+            return
+        try:
+            if pending.is_symlink() or not pending.is_file():
+                raise ValueError('Invalid transaction marker')
+            record = json.loads(pending.read_bytes())
+            directory = Path(record['snapshot'])
+            if (record.get('version') != 1 or directory.is_symlink()
+                    or directory.resolve().parent != (pending.parent / 'backups').resolve()):
+                raise ValueError('Unrecognized theme snapshot')
+            # Never create a new snapshot (or run retention) until recovery succeeds.
+            previous = cls.__new__(cls)
+            previous.directory = directory
+            previous.entries = json.loads((directory / 'manifest.json').read_bytes())
+            previous.appearance = json.loads((directory / 'appearance.json').read_bytes())
+            previous.appearance_writes = record['appearance']
+            if not previous.appearance_writes.keys() <= {'gtk-theme', 'color-scheme', 'icon-theme'}:
+                raise ValueError('Invalid appearance setting')
+            previous.revisions, previous.writes = {}, {}
+            link = config_dir / 'hypr/current_wallpaper'
+            paths = theme_snapshot_paths(config_dir, state_dir)
+            allowed = {str(p.parent.resolve() / p.name) for p in paths}
+            allowed.update(str(p.resolve()) for p in paths if p != link and p.is_symlink())
+            for name, written in record['writes'].items():
+                if name not in allowed:
+                    raise ValueError(f'Unmanaged theme path: {name}')
+                entry = previous.entries[name]
+                revision = record['revisions'][name]
+                original = tuple(revision) if revision is not None else None
+                if original and original[0] == 'file':
+                    copy = Path(entry['copy'])
+                    if (entry.keys() != {'copy', 'mode'} or copy.parent != directory or not copy.name.isdigit() or copy.is_symlink()
+                            or not copy.is_file() or file_revision(copy) != original
+                            or entry['mode'] != original[1]):
+                        raise ValueError(f'Invalid backup: {name}')
+                elif entry != ({'new': True} if original is None else {'link': original[1]}):
+                    raise ValueError(f'Invalid backup entry: {name}')
+                previous.revisions[name] = original
+                prior = record['prior'].get(name)
+                previous.writes[name] = (tuple(prior) if prior and file_revision(Path(name)) == tuple(prior)
+                                         else tuple(written))
+            previous.restore()
+            if record['wallpaper'] is not None:
+                old = link.resolve() if os.path.lexists(link) else None
+                if (str(old) if old else '') != record['wallpaper']:
+                    raise ValueError('Previous wallpaper link changed')
+                if old and old.is_file():
+                    command(['swww', 'img', str(old), '--transition-type', 'none'])
+                elif replacement is None or not replacement.is_file():
+                    raise ValueError('Previous wallpaper missing. Apply an existing image to continue.')
+                else:
+                    print('Previous wallpaper missing. Continuing with requested image.', file=sys.stderr)
+            if record['reload']:
+                reload_compositor()
+            pending.replace(directory / 'previous-pending.json')
+        except Exception as error:
+            raise TransactionError(f'Cannot recover {pending}: {error}', False) from error
+
+    def finish(self):
+        if self.pending:
+            self.pending.unlink(missing_ok=True)
+
     def restore(self):
-        for name, entry in self.entries.items():
+        failures = []
+        for name in self.entries if self.writes is None else self.writes:
+            entry = self.entries[name]
             path = Path(name)
-            if 'link' in entry:
-                atomic_link(path, entry['link'])
-            elif 'copy' in entry:
-                if path.is_symlink(): path.unlink()
-                atomic_write(path, Path(entry['copy']).read_bytes())
-                os.chmod(path, entry['mode'])
-            elif path.is_file() or path.is_symlink():
-                # Remove only a generated leaf which did not exist before this transaction.
-                path.unlink()
-        for key, value in self.appearance.items():
-            command(['gsettings', 'set', 'org.gnome.desktop.interface', key, value])
+            try:
+                if self.writes is not None:
+                    current = file_revision(path)
+                    if current == self.revisions[name]:
+                        continue
+                    if current != self.writes[name]:
+                        raise RuntimeError('Changed by another process during theme update')
+                if 'link' in entry:
+                    if self.writes is None: atomic_link(path, entry['link'])
+                    else: atomic_link(path, entry['link'], expected=current)
+                elif 'copy' in entry:
+                    data = Path(entry['copy']).read_bytes()
+                    if self.writes is None:
+                        atomic_write(path, data, mode=entry['mode'])
+                    else:
+                        atomic_write(path, data, mode=entry['mode'], expected=current)
+                elif path.is_file() or path.is_symlink():
+                    # Remove only a generated leaf which did not exist before this transaction.
+                    if self.writes is None: path.unlink()
+                    else: remove_known(path, current)
+                elif path.exists():
+                    raise RuntimeError('Expected a generated file')
+            except (OSError, RuntimeError) as error:
+                failures.append(f'{path}: {error}')
+        for key in self.appearance if self.appearance_writes is None else self.appearance_writes:
+            try:
+                value = self.appearance[key]
+                if self.appearance_writes is not None:
+                    current = command(['gsettings', 'get', 'org.gnome.desktop.interface', key])
+                    if current == value:
+                        continue
+                    if current.strip("'") != self.appearance_writes[key]:
+                        raise RuntimeError('Changed by another process during theme update')
+                command(['gsettings', 'set', 'org.gnome.desktop.interface', key, value])
+            except Exception as error:
+                failures.append(f'{key}: {error}')
+        if failures:
+            raise RuntimeError('\n'.join(failures))
 
 
-def atomic_link(path, target):
+def remove_known(path, expected):
+    fd, temp = tempfile.mkstemp(prefix=f'.{path.name}.rice-conflict-', dir=path.parent)
+    os.close(fd)
+    staged = Path(temp)
+    try:
+        path.rename(staged)
+    except OSError:
+        staged.unlink()
+        raise
+    if file_revision(staged) == expected:
+        staged.unlink()
+        return
+    try:
+        os.link(staged, path, follow_symlinks=False)
+        staged.unlink()
+    except OSError as error:
+        raise RuntimeError(f'Changed by another process; preserved at {staged}') from error
+    raise RuntimeError(f'Changed by another process during theme update: {path}')
+
+
+def atomic_link(path, target, *, expected=None):
     fd, temp = tempfile.mkstemp(prefix='.' + path.name + '-', dir=path.parent)
     os.close(fd)
     os.unlink(temp)
     try:
         os.symlink(target, temp)
-        os.replace(temp, path)
+        publish_file(temp, path) if expected is None else replace_known(Path(temp), path, expected)
+    except PreserveStaged:
+        temp = None
+        raise
     finally:
-        if os.path.lexists(temp): os.unlink(temp)
+        if temp is not None and os.path.lexists(temp): os.unlink(temp)
 
 
 def inline_toml(value):
@@ -327,7 +586,8 @@ def render_matugen(wallpaper, config_dir, mode, backend=None):
             if cache is not None and matugen_cache_path(wallpaper, source, settings, mode, rice) == cache:
                 record = dict(schema_version=1, outputs=rendered,
                               sha256=hashlib.sha256(json.dumps(rendered, sort_keys=True).encode()).hexdigest())
-                atomic_write(cache, json.dumps(record, ensure_ascii=False).encode())
+                atomic_write(cache, json.dumps(record, ensure_ascii=False).encode(), track=False)
+                cache_retention().prune(cache.parent, 128)
         except (OSError, ValueError):
             pass
     for name, value in rendered.items():
@@ -424,13 +684,13 @@ return {{
 
 def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
     mode = target_mode or _CURRENT_MODE
-    if mode not in {'dark', 'light'}:
+    if mode not in ('dark', 'light'):
         state_dir = Path(os.environ.get('XDG_STATE_HOME', str(Path.home() / '.local/state')))
         try:
             mode = json.loads(adaptive_path(state_dir).read_text()).get('mode')
         except (OSError, ValueError, AttributeError):
             pass
-    if mode not in {'dark', 'light'}:
+    if mode not in ('dark', 'light'):
         if shutil.which('gsettings'):
             try:
                 scheme = command(['gsettings', 'get', 'org.gnome.desktop.interface', 'color-scheme'])
@@ -440,7 +700,7 @@ def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
                     mode = 'dark'
             except Exception:
                 pass
-    if mode not in {'dark', 'light'}:
+    if mode not in ('dark', 'light'):
         mode = 'dark'
 
     palette_path = config_dir / 'rice/theme/matugen.json'
@@ -452,11 +712,15 @@ def palette_for(wallpaper, config_dir, backend=None, target_mode=None):
     except (OSError, ValueError):
         palette_json = {}
 
-    if isinstance(palette_json, dict) and all(isinstance(palette_json.get(k), dict) for k in ('dark', 'light')):
-        lua_code = generate_hyprland_lua(palette_json, mode)
-        target = (config_dir / 'hypr/rice-theme.lua').resolve()
-        if not target.is_file() or target.read_bytes() != lua_code.encode():
-            atomic_write(target, lua_code.encode())
+    for scheme in ('dark', 'light'):
+        colors = palette_json.get(scheme) if isinstance(palette_json, dict) else None
+        if not isinstance(colors, dict) or not isinstance(colors.get('mDynamicAccent'), str) \
+                or re.fullmatch(r'#[0-9a-fA-F]{6}', colors['mDynamicAccent']) is None:
+            raise ValueError(f'Matugen palette is missing a valid {scheme} accent')
+    lua_code = generate_hyprland_lua(palette_json, mode).encode()
+    target = (config_dir / 'hypr/rice-theme.lua').resolve()
+    if not target.is_file() or target.read_bytes() != lua_code:
+        atomic_write(target, lua_code)
 
     changed = previous_palette != (palette_path.read_bytes() if palette_path.is_file() else None)
     config = {'theme': {'source': 'wallpaper', 'matugen_palette': 'matugen', 'mode': mode}}
@@ -509,16 +773,21 @@ def sync_toolkit_settings(config_dir, mode):
 
 
 def publish_appearance(settings, previous):
+    snapshot = ACTIVE_SNAPSHOT.get()
     for key, value in settings.items():
         if key in previous and previous[key].strip("'") != value:
+            if snapshot is not None:
+                current = command(['gsettings', 'get', 'org.gnome.desktop.interface', key])
+                if current != previous[key]:
+                    raise RuntimeError(f'Appearance setting changed during theme update: {key}')
+                snapshot.appearance_writes[key] = value
+                snapshot.save_intent()
             command(['gsettings', 'set', 'org.gnome.desktop.interface', key, value])
 
 
 def theme_snapshot_paths(config_dir, state_dir):
-    names = ['hypr/current_wallpaper', 'hypr/rice-theme.lua', 'hypr/hyprland.lua',
-             'alacritty/alacritty.toml', 'btop/btop.conf',
-             'gtk-3.0/settings.ini', 'gtk-4.0/settings.ini', 'gtk-4.0/gtk-dark.css',
-             'qt5ct/qt5ct.conf', 'qt6ct/qt6ct.conf', 'kdeglobals']
+    names = ['hypr/current_wallpaper', 'hypr/rice-theme.lua', 'gtk-3.0/settings.ini',
+             'gtk-4.0/settings.ini', 'qt5ct/qt5ct.conf', 'qt6ct/qt6ct.conf']
     outputs = configured_matugen_outputs(config_dir)
     return [config_dir / p for p in (*names, *outputs)] + [adaptive_path(state_dir)]
 
@@ -531,12 +800,32 @@ def reload_compositor():
             raise RuntimeError(errors)
 
 
+def rollback(snapshot, *, reload_config=False, restore_wallpaper=None):
+    failures = []
+    try:
+        snapshot.restore()
+    except Exception as error:
+        failures.append(str(error))
+    steps = [restore_wallpaper] if restore_wallpaper is not None else []
+    if reload_config and not failures:
+        steps.append(reload_compositor)
+    for step in steps:
+        try:
+            step()
+        except Exception as error:
+            failures.append(str(error))
+    if failures:
+        print(f'Rollback incomplete; snapshot retained at {snapshot.directory}:', *failures, sep='\n', file=sys.stderr)
+    return not failures
+
+
 def apply(wallpaper, config_dir, state_dir, runtime, backend='quickshell', target_mode=None):
     global _CURRENT_MODE
     _CURRENT_MODE = target_mode
     link = config_dir / 'hypr/current_wallpaper'
-    old_wallpaper = link.resolve() if link.exists() else None
-    snapshot = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir, link_only=(link,))
+    old_wallpaper = link.resolve() if os.path.lexists(link) else None
+    snapshot = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir, link_only=(link,), track_writes=True)
+    snapshot.mark_pending(wallpaper=str(old_wallpaper) if old_wallpaper else '')
     palette_path = config_dir / 'rice/theme/matugen.json'
     previous_revision = hashlib.sha256(palette_path.read_bytes()).hexdigest() if palette_path.is_file() else None
     changed_backend = False
@@ -552,31 +841,30 @@ def apply(wallpaper, config_dir, state_dir, runtime, backend='quickshell', targe
             command([*image, 'grow', '--transition-pos', 'center', '--transition-fps', str(transition_fps()),
                      '--transition-duration', str(duration_sec), '--transition-bezier', '.54,0,.34,.99'])
             deadline = time.monotonic() + duration_sec + 0.05
-        _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
-        adaptive, revision = stage_adaptive_theme(wallpaper, config_dir, mode)
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining > 0:
-                time.sleep(remaining)
-        appearance = sync_toolkit_settings(config_dir, mode)
-        reload_compositor()
-        publish_appearance(appearance, snapshot.appearance)
-        atomic_link(link, str(wallpaper))
-        atomic_write(adaptive_path(state_dir), adaptive)
+        with snapshot.publishing():
+            _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
+            adaptive, revision = stage_adaptive_theme(wallpaper, config_dir, mode)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
+            appearance = sync_toolkit_settings(config_dir, mode)
+            reload_compositor()
+            publish_appearance(appearance, snapshot.appearance)
+            atomic_link(link, str(wallpaper))
+            atomic_write(adaptive_path(state_dir), adaptive)
+        snapshot.finish()
         print('WALLPAPER_AND_THEME_OK', wallpaper, '\nBACKUP', snapshot.directory)
         return revision
-    except Exception as cause:
-        restored = False
-        try:
-            snapshot.restore()
-            if changed_backend:
-                if not old_wallpaper or not old_wallpaper.is_file():
-                    raise RuntimeError('Previous wallpaper is unknown; backend recovery cannot be verified')
-                command(['swww', 'img', str(old_wallpaper), '--transition-type', 'none'])
-            reload_compositor()
-            restored = True
-        except Exception as error:
-            print(f'Rollback incomplete; snapshot retained at {snapshot.directory}: {error}', file=sys.stderr)
+    except (Exception, Interrupted) as cause:
+        def restore_wallpaper():
+            if not old_wallpaper or not old_wallpaper.is_file():
+                raise RuntimeError('Previous wallpaper is unknown; backend recovery cannot be verified')
+            command(['swww', 'img', str(old_wallpaper), '--transition-type', 'none'])
+
+        restored = rollback(snapshot, reload_config=True,
+                            restore_wallpaper=restore_wallpaper if changed_backend else None)
+        if restored: snapshot.finish()
         if restored:
             print('RESTORED_SNAPSHOT', snapshot.directory, file=sys.stderr)
         raise TransactionError(str(cause), restored, previous_revision) from cause
@@ -586,27 +874,27 @@ def wallpaper_changed(config_dir, state_dir, runtime, mode_changed=False, backen
     global _CURRENT_MODE
     _CURRENT_MODE = target_mode
     link = config_dir / 'hypr/current_wallpaper'
-    wallpaper = link.resolve(strict=True)
-    if not wallpaper.is_file():
-        raise ValueError('Wallpaper path is invalid')
     runtime.mkdir(parents=True, exist_ok=True)
     with (runtime / 'rice-wallpaper-apply.lock').open('a') as lock:
         acquire_request_lock(lock)
-        snapshot = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir, link_only=(link,))
+        Snapshot.recover_pending(config_dir, state_dir)
+        wallpaper = link.resolve(strict=True)
+        if not wallpaper.is_file():
+            raise ValueError('Wallpaper path is invalid')
+        snapshot = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir, link_only=(link,), track_writes=True)
+        snapshot.mark_pending()
         try:
-            _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
-            adaptive, _ = stage_adaptive_theme(wallpaper, config_dir, mode)
-            appearance = sync_toolkit_settings(config_dir, mode)
-            reload_compositor()
-            publish_appearance(appearance, snapshot.appearance)
-            atomic_write(adaptive_path(state_dir), adaptive)
-        except Exception:
-            try:
-                snapshot.restore()
+            with snapshot.publishing():
+                _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=target_mode)
+                adaptive, _ = stage_adaptive_theme(wallpaper, config_dir, mode)
+                appearance = sync_toolkit_settings(config_dir, mode)
                 reload_compositor()
-            except Exception as error:
-                print(f'Rollback incomplete; snapshot retained at {snapshot.directory}: {error}', file=sys.stderr)
+                publish_appearance(appearance, snapshot.appearance)
+                atomic_write(adaptive_path(state_dir), adaptive)
+        except (Exception, Interrupted):
+            if rollback(snapshot, reload_config=True): snapshot.finish()
             raise
+        snapshot.finish()
 
 
 def main():
@@ -644,31 +932,40 @@ def main():
         if args.wallpaper_changed or args.theme_mode_changed:
             wallpaper_changed(config_dir, state_dir, runtime, mode_changed=args.theme_mode_changed, backend=backend, target_mode=args.mode)
             return 0
-        wallpaper = Path(args.wallpaper) if args.wallpaper else config_dir / 'hypr/current_wallpaper'
-        wallpaper = wallpaper.expanduser().resolve(strict=True)
-        if not wallpaper.is_file() or '\n' in str(wallpaper) or '\r' in str(wallpaper):
-            raise ValueError('Wallpaper must be a regular image file with a single-line path')
-        runtime.mkdir(parents=True, exist_ok=True)
         with (runtime / 'rice-wallpaper-apply.lock').open('a') as lock:
             if args.apply_wallpaper:
                 record['error_code'] = 'transaction_busy'
             acquire_request_lock(lock)
+            record['error_code'] = 'invalid_wallpaper'
+            def checked_image(path):
+                image = path.expanduser().resolve(strict=True)
+                if not image.is_file() or '\n' in str(image) or '\r' in str(image):
+                    raise ValueError('Wallpaper must be a regular image file with a single-line path')
+                return image
+            # An invalid explicit request cannot finish a pending transaction.
+            requested = checked_image(Path(args.wallpaper)) if args.wallpaper else None
+            Snapshot.recover_pending(config_dir, state_dir, replacement=requested if args.apply_wallpaper else None)
+            wallpaper = requested or checked_image(config_dir / 'hypr/current_wallpaper')
             record['error_code'] = 'apply_failed'
             if args.apply_wallpaper:
                 with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
                     record['palette_revision'] = apply(wallpaper, config_dir, state_dir, runtime, backend=backend, target_mode=args.mode)
                 record.update(status='applied', error_code=None)
             else:
-                snap = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir, link_only=(config_dir / 'hypr/current_wallpaper',))
+                snap = Snapshot(theme_snapshot_paths(config_dir, state_dir), state_dir,
+                                link_only=(config_dir / 'hypr/current_wallpaper',), track_writes=True)
+                snap.mark_pending(reload_config=False)
                 try:
-                    _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=args.mode)
-                    adaptive, _ = stage_adaptive_theme(wallpaper, config_dir, mode)
-                    atomic_write(adaptive_path(state_dir), adaptive)
-                except Exception:
-                    snap.restore()
+                    with snap.publishing():
+                        _, _, _, _, mode = palette_for(wallpaper, config_dir, target_mode=args.mode)
+                        adaptive, _ = stage_adaptive_theme(wallpaper, config_dir, mode)
+                        atomic_write(adaptive_path(state_dir), adaptive)
+                except (Exception, Interrupted):
+                    if rollback(snap): snap.finish()
                     raise
+                snap.finish()
         return 0
-    except Exception as error:
+    except (Exception, Interrupted) as error:
         if isinstance(error, TransactionError):
             record.update(status='rolled_back' if error.rolled_back else 'failed',
                           palette_revision=error.palette_revision,
@@ -680,5 +977,12 @@ def main():
             print(json.dumps(record, ensure_ascii=False, sort_keys=True))
 
 
-if __name__ == '__main__': sys.exit(main())
+def terminate(signum, _frame):
+    raise Interrupted(f'Theme update interrupted by {signal.Signals(signum).name}')
+
+
+if __name__ == '__main__':
+    signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGINT, terminate)
+    sys.exit(main())
 

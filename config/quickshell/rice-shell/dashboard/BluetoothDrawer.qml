@@ -87,7 +87,7 @@ Item {
 
     onBtAdapterChanged: {
         root.stopScan();
-        if (root.actionStage === "pair") {
+        if (root.actionStage === "pair" || root.actionStage === "waiting-agent") {
             root.cancelDeviceAction("Bluetooth adapter changed");
         } else if (root.isConnecting) {
             root.finishDeviceAction("");
@@ -106,7 +106,7 @@ Item {
         root.observeAdapterPower();
         if (!root.isPowered) {
             root.stopScan();
-            if (root.actionStage === "pair") {
+            if (root.actionStage === "pair" || root.actionStage === "waiting-agent") {
                 root.cancelDeviceAction("Bluetooth was turned off");
             } else if (root.isConnecting) {
                 root.finishDeviceAction("Bluetooth was turned off");
@@ -604,11 +604,15 @@ Item {
             root.pairingPromptType = "confirm";
             root.pairingPromptText = "Does " + root.activeDeviceName + " display code " + passkey[1] + "? Confirm only if the codes match.";
         } else {
+            var displayCode = root.freshMatch(/(?:Passkey|PIN code):\s*([0-9]{1,16})(?![0-9])/i, output, previousLength);
             var pairing = root.freshMatch(/Accept pairing\s*\(yes\/no\):/i, output, previousLength);
             var service = root.freshMatch(/Authorize service.*\(yes\/no\):/i, output, previousLength);
             var pin = root.freshMatch(/Enter PIN code/i, output, previousLength);
             var passkeyInput = root.freshMatch(/Enter passkey/i, output, previousLength);
-            if (pairing && root.isEventForActiveDevice(pairing, output)) {
+            if (displayCode && root.isEventForActiveDevice(displayCode, output)) {
+                root.pairingPromptType = "display";
+                root.pairingPromptText = "Type " + displayCode[1] + " on " + root.activeDeviceName + " to finish pairing.";
+            } else if (pairing && root.isEventForActiveDevice(pairing, output)) {
                 root.pairingPromptType = "confirm";
                 root.pairingPromptText = "Allow " + root.activeDeviceName + " to pair with this computer?";
             } else if (service && root.isEventForActiveDevice(service, output)) {
@@ -1757,13 +1761,14 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     ActionButton {
-                        text: root.forgetDialogOpen ? "Cancel" : "Reject"
+                        text: root.forgetDialogOpen || root.pairingPromptType === "display" ? "Cancel" : "Reject"
                         accessibleLabel: root.forgetDialogOpen ? "Cancel forgetting device" : "Reject Bluetooth pairing"
                         danger: !root.forgetDialogOpen
                         onActivated: root.forgetDialogOpen ? root.cancelForget() : root.answerPairing(false)
                     }
 
                     ActionButton {
+                        visible: root.forgetDialogOpen || root.pairingPromptType !== "display"
                         text: root.forgetDialogOpen
                             ? "Forget"
                             : (root.pairingPromptType === "pin" || root.pairingPromptType === "passkey" ? "Submit" : "Confirm")

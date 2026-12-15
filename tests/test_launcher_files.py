@@ -83,6 +83,44 @@ class LauncherFilesTests(unittest.TestCase):
                                     text=True, check=True, capture_output=True, timeout=5)
             self.assertEqual([row["path"] for row in json.loads(result.stdout)["rows"]], [str(target)])
 
+    @unittest.skipUnless(shutil.which("updatedb") and shutil.which("plocate"), "requires index tools")
+    def test_live_match_survives_full_index_and_excluded_subtree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            docs = home / "Documents"
+            blocked = docs / "a-excluded"
+            blocked.mkdir(parents=True)
+            for i in range(180):
+                (blocked / f"newprobe-{i}.txt").touch()
+            for i in range(12):
+                (docs / f"older-newprobe-{i}.txt").touch()
+            database = home / "index.db"
+            subprocess.run(["updatedb", "--config-file", "/dev/null", "-l", "no", "-U", directory,
+                            "-o", str(database)], check=True, capture_output=True, timeout=5)
+            new = docs / "z-newprobe.txt"
+            new.touch()
+            env = dict(os.environ, HOME=directory, LOCATE_PATH=str(database), XDG_CONFIG_HOME=str(home / "config"))
+            request = {"sources": ["files"], "query": "newprobe", "explicit": True, "exclusions": [str(blocked)]}
+            reply = subprocess.run([sys.executable, "-B", str(BACKEND)], env=env, text=True, timeout=5,
+                                   input=json.dumps(request) + "\n", check=True, capture_output=True)
+            paths = {row["path"] for row in json.loads(reply.stdout)["rows"]}
+            self.assertEqual(len(paths), 13)
+            self.assertIn(str(new), paths)
+            self.assertFalse(any(str(blocked) in item for item in paths))
+
+    def test_bad_pdf_reports_conversion_error_with_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            pdf = home / "invalid.pdf"
+            pdf.write_bytes(b"%PDF-Invalid")
+            request = {"preview": True, "kind": "files", "path": str(pdf)}
+            result = subprocess.run([sys.executable, "-B", str(BACKEND)], env=dict(os.environ, HOME=directory),
+                                    input=json.dumps(request) + "\n", text=True, capture_output=True, timeout=5, check=True)
+            data = json.loads(result.stdout)
+            self.assertIn("error", data)
+            self.assertIn("application/pdf", data["detail"])
+            self.assertNotIn("image", data)
+
     def test_worker_keeps_search_current_and_applies_exclusions(self):
         with tempfile.TemporaryDirectory(prefix="launcher-files-") as directory:
             home = Path(directory)

@@ -31,6 +31,9 @@
 #include <hyprland/src/debug/log/Logger.hpp>
 #include <hyprutils/utils/ScopeGuard.hpp>
 
+#include <cstdint>
+#include <optional>
+
 #include "cod29/top_edge_drag_logic.hpp"
 #include "cod29/compositor_delegate.hpp"
 #include "cod29/ipc_server.hpp"
@@ -650,7 +653,7 @@ static void schedulePreview(SP<CEventLoopTimer> timer, void*) {
     const auto pointer = g_pInputManager->getMouseCoordsInternal();
     const auto target = g_layoutManager->dragController()->target();
     const auto dragged = g_overviewWindow ? g_overviewWindow : (target ? target->window() : nullptr);
-    const auto source = dragged && dragged->m_workspace ? dragged->m_workspace->numberedID().value_or(-1) : -1;
+    const std::optional<int64_t> source = dragged && dragged->m_workspace ? dragged->m_workspace->numberedID() : std::nullopt;
     const auto queue = [&](const WorkspaceCard& card, size_t slot) {
         const auto box = previewBox(card);
         if (box.empty() || !output.containsPoint(box.middle()))
@@ -1108,7 +1111,7 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     // Initialize State Machine with Config (default disabled per constraint)
     Cod29::Config cfg{};
     cfg.enabled = true; // Enabled when plugin is explicitly loaded
-    cfg.stripHeight = 264; // Matches the Rice Shell workspace strip.
+    cfg.stripHeight = 0; // Use the logical height of the current output.
     cfg.dropFollow = true;
     Cod29::g_pStateMachine = std::make_unique<Cod29::StateMachine>(cfg);
 

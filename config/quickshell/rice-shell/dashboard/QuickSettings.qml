@@ -194,7 +194,8 @@ Rectangle {
                 compact: true
                 icon: "󰀃"
                 label: qsTr("Hotspot")
-                sublabel: Hotspot.tileStatus
+                sublabel: Hotspot.tileStatus === "Service unavailable" ? qsTr("Unavailable") : Hotspot.tileStatus
+                accessibleSublabel: Hotspot.tileStatus
                 active: Hotspot.active
                 available: Hotspot.available && (Hotspot.active || (Hotspot.canStart && !Hotspot.clientConflict))
                 pending: Hotspot.busy
@@ -250,7 +251,9 @@ Rectangle {
                 compact: true
                 icon: "󰅶"
                 label: qsTr("Awake")
-                sublabel: DesktopControls.caffeineActive ? qsTr("Preventing idle") : qsTr("Off")
+                sublabel: DesktopControls.caffeineActive ? qsTr("Auto-lock off") : qsTr("Off")
+                accessibleSublabel: DesktopControls.caffeineActive
+                    ? qsTr("Idle dimming, automatic locking and sleep are paused.") : sublabel
                 active: DesktopControls.caffeineActive
                 onActivated: DesktopControls.toggleCaffeine()
             }
@@ -260,12 +263,14 @@ Rectangle {
                 Layout.preferredHeight: implicitHeight
                 compact: true
                 icon: "󰻃"
-                label: ScreenRecorder.statusUnavailable ? qsTr("Check recording status")
+                label: ScreenRecorder.statusUnavailable ? qsTr("Check recording")
+                    : ScreenRecorder.canCancelStartup ? qsTr("Cancel recording")
                     : ScreenRecorder.recording ? qsTr("Stop recording") : qsTr("Record screen")
-                sublabel: ScreenRecorder.statusUnavailable ? qsTr("Status unavailable")
+                accessibleSublabel: ScreenRecorder.statusUnavailable ? qsTr("Status unavailable") : sublabel
+                sublabel: ScreenRecorder.statusUnavailable ? qsTr("Unavailable")
                     : ScreenRecorder.pending ? qsTr("Please wait") : ScreenRecorder.recording ? qsTr("Recording") : qsTr("Focused monitor")
                 active: ScreenRecorder.recording
-                pending: ScreenRecorder.pending && !ScreenRecorder.statusUnavailable
+                pending: ScreenRecorder.pending && !ScreenRecorder.statusUnavailable && !ScreenRecorder.canCancelStartup
                 onActivated: ScreenRecorder.toggle()
             }
         }

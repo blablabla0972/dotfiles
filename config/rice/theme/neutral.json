@@ -33,6 +33,24 @@
       "bar": 0.86,
       "panel": 0.88,
       "notification": 0.92
+    },
+    "shell": {
+      "colors": {
+        "background": "#000000",
+        "surface_low": "#080808",
+        "surface": "#0C0C0C",
+        "surface_high": "#141414"
+      },
+      "materials": {"panel": 0.94, "notification": 0.94}
+    },
+    "dashboard": {
+      "colors": {
+        "cardLine": "#1AFFFFFF",
+        "trackFill": "#0B0B0B",
+        "segmentFill": "#202020",
+        "segmentTop": "#2C2C2C",
+        "glassTint": "#030303"
+      }
     }
   },
   "light": {
@@ -68,6 +86,22 @@
       "bar": 0.88,
       "panel": 0.88,
       "notification": 0.86
+    },
+    "dashboard": {
+      "colors": {
+        "surface": "#F2F3F5",
+        "surface_high": "#FBFCFD",
+        "text_primary": "#22252B",
+        "outline": "#AEB4BE",
+        "accent": "#395877",
+        "focus_ring": "#315D87",
+        "cardLine": "#170B203C",
+        "trackFill": "#DFE3E8",
+        "segmentFill": "#FCFDFE",
+        "segmentTop": "#FFFFFF",
+        "glassTint": "#EEF1F6"
+      },
+      "materials": {"panel": 0.88}
     }
   }
 }

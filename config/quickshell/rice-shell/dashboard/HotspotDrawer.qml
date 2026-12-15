@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell.Networking
 import "../services"
 import "material"
 
@@ -21,6 +22,19 @@ Item {
 
     property string networkName: Hotspot.ssid || "Rice-Hotspot"
     property string passwordText: ""
+    readonly property bool canTurnOffWifi: Hotspot.wifiEnabledByAttempt && Hotspot.wifiIdle
+                                            && Networking.wifiEnabled && !Hotspot.active
+    // A delayed status reply must never apply an old decision.
+    Timer { id: radioCheck; interval: 3000 }
+    function confirmRadioOff(): void {
+        if (visible && canTurnOffWifi && Hotspot.sendRequest("status", {})) radioCheck.start();
+    }
+    onCanTurnOffWifiChanged: {
+        if (!canTurnOffWifi) {
+            radioCheck.stop();
+            if (conflictDialog.visible && conflictDialog.radioOff) conflictDialog.reject();
+        }
+    }
     property bool revealPassword: false
     property string savedPassword: ""
     property int passwordRequest: -1
@@ -29,6 +43,7 @@ Item {
 
     onVisibleChanged: {
         if (!visible) {
+            radioCheck.stop();
             root.passwordText = "";
             root.hidePassword();
             if (conflictDialog.visible) conflictDialog.reject();
@@ -91,6 +106,13 @@ Item {
             root.formMessage = error;
         }
         function onOperationFinished(operation, ok, message) {
+            if (operation === "status" && radioCheck.running) {
+                radioCheck.stop();
+                if (ok && root.visible && root.canTurnOffWifi) {
+                    Networking.wifiEnabled = false;
+                    Hotspot.wifiEnabledByAttempt = false;
+                }
+            }
             if (operation === "read-password" && root.passwordRequest >= 0) {
                 root.hidePassword();
                 root.formMessage = message;
@@ -106,6 +128,7 @@ Item {
         }
         function onConfirmationRequiredChanged() {
             if (Hotspot.confirmationRequired) conflictDialog.open();
+            else if (!conflictDialog.radioOff && conflictDialog.visible) conflictDialog.close();
         }
     }
 
@@ -244,6 +267,15 @@ Item {
                         font.pixelSize: root.settingsPage ? 13 : 11
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
+                    }
+                    RoundedButton {
+                        visible: root.canTurnOffWifi
+                        enabled: !Hotspot.busy && !Hotspot.pendingOperation
+                        text: qsTr("Turn Wi-Fi off…")
+                        onClicked: {
+                            conflictDialog.radioOff = true;
+                            conflictDialog.open();
+                        }
                     }
 
                     Text {
@@ -480,7 +512,10 @@ Item {
         anchors.centerIn: parent
         width: Math.min(312, parent.width - 16)
         modal: true
-        title: qsTr("Wi-Fi connection may be interrupted")
+        property bool radioOff: false
+        readonly property bool enableRadio: !radioOff && Hotspot.confirmationReason === "enable-radio"
+        onAboutToShow: restoreWifi.checked = false
+        title: radioOff ? qsTr("Turn Wi-Fi off?") : enableRadio ? qsTr("Turn Wi-Fi on?") : qsTr("Wi-Fi connection may be interrupted")
         standardButtons: Dialog.NoButton
         padding: 16
 
@@ -504,15 +539,38 @@ Item {
             }
         }
 
-        contentItem: Text {
-            width: conflictDialog.availableWidth
-            text: qsTr("Starting the hotspot on %1 may disconnect its active Wi-Fi client. If that client is the upstream, shared internet will be unavailable until another IPv4 default route is active. The saved client profile remains in NetworkManager.")
-                .arg(Hotspot.deviceName || qsTr("this adapter"))
-            color: Tokens.text_secondary
-            font.pixelSize: 11
-            lineHeight: 1.25
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: conflictDialog.radioOff
+                    ? qsTr("Wi-Fi is on. Turn it off for all adapters? This stops automatic connections until you turn Wi-Fi back on.")
+                    : conflictDialog.enableRadio
+                    ? qsTr("Starting the hotspot turns on Wi-Fi for all adapters. If startup fails, Wi-Fi stays on by default.")
+                    : qsTr("Starting the hotspot on %1 may disconnect its active Wi-Fi client. If that client is the upstream, shared internet will be unavailable until another IPv4 default route is active. The saved client profile remains in NetworkManager.")
+                        .arg(Hotspot.deviceName || qsTr("this adapter"))
+                color: Tokens.text_secondary
+                font.pixelSize: 11
+                lineHeight: 1.25
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+
+            CheckBox {
+                id: restoreWifi
+                Layout.fillWidth: true
+                visible: conflictDialog.enableRadio
+                text: qsTr("Turn Wi-Fi back off if startup fails and every Wi-Fi adapter is idle.")
+                contentItem: Text {
+                    text: restoreWifi.text
+                    leftPadding: restoreWifi.indicator.width + restoreWifi.spacing
+                    verticalAlignment: Text.AlignVCenter
+                    color: Tokens.text_primary
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
+            }
         }
 
         footer: Item {
@@ -528,7 +586,7 @@ Item {
                     implicitHeight: 30
                     implicitWidth: 68
                     text: qsTr("Cancel")
-                    Accessible.name: qsTr("Cancel starting hotspot")
+                    Accessible.name: conflictDialog.radioOff ? qsTr("Keep Wi-Fi on") : qsTr("Cancel starting hotspot")
                     onClicked: conflictDialog.reject()
                     contentItem: Text {
                         text: cancelConflictBtn.text
@@ -552,8 +610,8 @@ Item {
                     id: confirmConflictBtn
                     implicitHeight: 30
                     implicitWidth: 96
-                    text: qsTr("Start Hotspot")
-                    Accessible.name: qsTr("Confirm and start hotspot")
+                    text: conflictDialog.radioOff ? qsTr("Turn off") : qsTr("Start Hotspot")
+                    Accessible.name: conflictDialog.radioOff ? qsTr("Confirm turning Wi-Fi off") : qsTr("Confirm and start hotspot")
                     onClicked: conflictDialog.accept()
                     contentItem: Text {
                         text: confirmConflictBtn.text
@@ -573,7 +631,17 @@ Item {
             }
         }
 
-        onAccepted: Hotspot.confirmStart()
-        onRejected: Hotspot.cancelConfirmation()
+        onAccepted: {
+            if (radioOff) {
+                // Only a new, explicit decision may change the global radio.
+                // Recheck every adapter before using the normal Wi-Fi control.
+                root.confirmRadioOff();
+            } else Hotspot.confirmStart(enableRadio && restoreWifi.checked);
+            radioOff = false;
+        }
+        onRejected: {
+            if (!radioOff && Hotspot.confirmationRequired) Hotspot.cancelConfirmation();
+            radioOff = false;
+        }
     }
 }

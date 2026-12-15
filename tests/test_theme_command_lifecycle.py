@@ -1,13 +1,11 @@
 """Ensure a queued theme command outlives its Dashboard presentation loader."""
 import json
-import os
 from pathlib import Path
-import select
 import shutil
-import subprocess
 import tempfile
-import time
 import unittest
+
+from qml_fixture import run_until_markers
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL_DIR = ROOT / "config/quickshell/rice-shell"
@@ -26,40 +24,6 @@ class ThemeCommandLifecycleTest(unittest.TestCase):
         )
         shutil.copyfile(SHELL_DIR / "services/ThemeCommandQueue.qml",
                         base / "services/ThemeCommandQueue.qml")
-
-    def run_until_marker(self, base, main, marker, timeout=5):
-        runtime_dir = base / "runtime"
-        runtime_dir.mkdir(mode=0o700, exist_ok=True)
-        config_home = base / "config"
-        config_home.mkdir(exist_ok=True)
-        state_home = base / "state"
-        (state_home / "desktop-wallpaper").mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(config_home),
-                   XDG_STATE_HOME=str(state_home), XDG_RUNTIME_DIR=str(runtime_dir),
-                   QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
-        for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
-            env.pop(name, None)
-        process = subprocess.Popen(["quickshell", "--path", str(main), "--no-color"],
-                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, bufsize=1)
-        output = ""
-        deadline = time.monotonic() + timeout
-        try:
-            while time.monotonic() < deadline:
-                ready, _, _ = select.select([process.stdout], [], [], 0.1)
-                if not ready:
-                    if process.poll() is not None:
-                        break
-                    continue
-                line = process.stdout.readline()
-                output += line
-                if marker in line:
-                    break
-        finally:
-            process.terminate()
-            process.wait(timeout=2)
-            process.stdout.close()
-        return output
 
     def test_running_command_finishes_after_config_loader_closes(self):
         with tempfile.TemporaryDirectory(prefix="rice-theme-lifecycle-") as directory:
@@ -123,37 +87,7 @@ ShellRoot {
 '''.replace("__PYTHON__", json.dumps(shutil.which("python3")))
             .replace("__SLOW__", json.dumps(str(slow_command)))
             .replace("__MARKER__", json.dumps(str(marker))))
-            runtime_dir = base / "runtime"
-            runtime_dir.mkdir(mode=0o700)
-            config_home = base / "config"
-            config_home.mkdir()
-            state_home = base / "state"
-            (state_home / "desktop-wallpaper").mkdir(parents=True)
-            env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(config_home),
-                       XDG_STATE_HOME=str(state_home), XDG_RUNTIME_DIR=str(runtime_dir),
-                       QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
-            for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
-                env.pop(name, None)
-            process = subprocess.Popen(["quickshell", "--path", str(main), "--no-color"],
-                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       text=True, bufsize=1)
-            output = ""
-            deadline = time.monotonic() + 4
-            try:
-                while time.monotonic() < deadline:
-                    ready, _, _ = select.select([process.stdout], [], [], 0.1)
-                    if not ready:
-                        if process.poll() is not None:
-                            break
-                        continue
-                    line = process.stdout.readline()
-                    output += line
-                    if "THEME_LIFECYCLE_CHECK" in line or "THEME_LIFECYCLE_FAIL" in line:
-                        break
-            finally:
-                process.terminate()
-                process.wait(timeout=2)
-                process.stdout.close()
+            output = run_until_markers(base, main, "THEME_LIFECYCLE_CHECK", "THEME_LIFECYCLE_FAIL", timeout=4)
             self.assertIn("THEME_LIFECYCLE_CHECK", output, output)
             self.assertTrue(marker.exists(), output)
             self.assertEqual(marker.read_text(), "completed")
@@ -196,7 +130,7 @@ ShellRoot {
             main.write_text(qml.replace("__PYTHON__", json.dumps(shutil.which("python3")))
                              .replace("__SCRIPT__", json.dumps(str(theme_script)))
                              .replace("__MARKERS__", json.dumps(str(marker_dir))))
-            output = self.run_until_marker(base, main, "THEME_COALESCE_CHECK", timeout=5)
+            output = run_until_markers(base, main, "THEME_COALESCE_CHECK", timeout=5)
             self.assertIn("THEME_COALESCE_CHECK", output, output)
             self.assertTrue((marker_dir / "running.done").exists(), output)
             self.assertTrue((marker_dir / "latest.done").exists(), output)
@@ -227,7 +161,7 @@ ShellRoot {
 '''
             main.write_text(qml.replace("__PYTHON__", json.dumps(shutil.which("python3")))
                              .replace("__FAIL__", json.dumps(str(failing_command))))
-            output = self.run_until_marker(base, main, "THEME_ERROR_STATUS:", timeout=4)
+            output = run_until_markers(base, main, "THEME_ERROR_STATUS:", timeout=4)
             self.assertIn("THEME_ERROR_STATUS:Command failed (exit 7)", output, output)
 
     def test_shell_reload_waits_for_running_command_after_config_closes(self):
@@ -273,9 +207,111 @@ ShellRoot {
             main.write_text(qml.replace("__PYTHON__", json.dumps(shutil.which("python3")))
                              .replace("__SLOW__", json.dumps(str(slow_command)))
                              .replace("__MARKER__", json.dumps(str(marker))))
-            output = self.run_until_marker(base, main, "THEME_RELOAD_COUNT:", timeout=4)
+            output = run_until_markers(base, main, "THEME_RELOAD_COUNT:", timeout=4)
             self.assertIn("THEME_RELOAD_COUNT:1", output, output)
             self.assertTrue(marker.exists(), output)
+
+    def test_hung_theme_worker_blocks_writes_and_releases_queued_reload(self):
+        with tempfile.TemporaryDirectory(prefix="rice-hung-theme-") as directory:
+            base = Path(directory)
+            self.prepare_shell_tree(base)
+            (base / "theme/Tokens.qml").write_text('''pragma Singleton
+import QtQml
+QtObject {
+    property bool isValid: true
+    property string mode: "dark"
+    property var parsedData: ({})
+    function reloadTheme() {}
+}
+''')
+            # Shorten the watchdog only in the disposable queue copy.
+            queue = base / "services/ThemeCommandQueue.qml"
+            source = queue.read_text()
+            self.assertIn('"150s"', source)
+            queue.write_text(source.replace('"150s"', '"0.4s"').replace('"--kill-after=30s"', '"--kill-after=0.2s"'))
+            worker = base / "config/hypr/scripts/generate-theme.py"
+            worker.parent.mkdir(parents=True)
+            worker.write_text('''from pathlib import Path
+import time
+with Path(__file__).with_suffix(".log").open("a") as log:
+    log.write("started\\n")
+time.sleep(2)
+Path(__file__).with_suffix(".done").touch()
+''')
+            main = base / "main.qml"
+            main.write_text('''import QtQuick
+import Quickshell
+import "./services"
+ShellRoot {
+    id: root
+    property int reloads: 0
+    property var results: []
+    Connections {
+        target: ThemeCommandQueue
+        function onThemeModeFinished(requestId, outcome, actualMode) {
+            root.results.push(requestId + "=" + outcome);
+        }
+        function onReloadRequested() {
+            ++root.reloads;
+            if (!ThemeCommandQueue.recoveryRequired || ThemeCommandQueue.running)
+                console.error("EARLY_RELOAD");
+            check.restart();
+        }
+    }
+    Component.onCompleted: {
+        for (let i = 0; i < 3; ++i)
+            ThemeCommandQueue.requestThemeMode("light", "dark");
+        ThemeCommandQueue.requestShellReload();
+        console.log("PENDING:" + ThemeCommandQueue.pendingCount + ":" + ThemeCommandQueue.reloadPending);
+    }
+    Timer {
+        id: check
+        interval: 100
+        onTriggered: {
+            const retry = ThemeCommandQueue.requestThemeMode("light", "dark");
+            console.log("HUNG_RESULT:" + root.results.join(",") + ":" + root.reloads
+                + ":" + retry + ":" + ThemeCommandQueue.result);
+        }
+    }
+}
+''')
+            output = run_until_markers(base, main, "HUNG_RESULT:", timeout=3)
+            self.assertIn("PENDING:1:true", output, output)
+            self.assertNotIn("EARLY_RELOAD", output, output)
+            self.assertIn("HUNG_RESULT:2=superseded,1=unconfirmed:1:0:Command timed out", output, output)
+            self.assertEqual(worker.with_suffix(".log").read_text().splitlines(), ["started"])
+            self.assertFalse(worker.with_suffix(".done").exists(), output)
+
+    def test_unconfirmed_timeout_does_not_start_queued_mutation_and_allows_reload(self):
+        with tempfile.TemporaryDirectory(prefix="rice-theme-timeout-") as directory:
+            base = Path(directory)
+            self.prepare_shell_tree(base)
+            main = base / "main.qml"
+            marker = base / "mutation.marker"
+            main.write_text('''import QtQuick
+import Quickshell
+import "./services"
+ShellRoot {
+    id: root
+    property int reloads: 0
+    Connections {
+        target: ThemeCommandQueue
+        function onReloadRequested() { ++root.reloads; }
+    }
+    Component.onCompleted: {
+        ThemeCommandQueue.queueCommand(["sh", "-c", "sleep 0.15; exit 124"]);
+        ThemeCommandQueue.queueCommand(["touch", @MARKER@]);
+        ThemeCommandQueue.requestShellReload();
+    }
+    Timer {
+        interval: 700; running: true
+        onTriggered: console.log("THEME_TIMEOUT:" + root.reloads + ":" + ThemeCommandQueue.recoveryRequired)
+    }
+}
+'''.replace('@MARKER@', json.dumps(str(marker))))
+            output = run_until_markers(base, main, "THEME_TIMEOUT:", timeout=4)
+            self.assertIn("THEME_TIMEOUT:1:true", output, output)
+            self.assertFalse(marker.exists(), output)
 
 
 if __name__ == "__main__":

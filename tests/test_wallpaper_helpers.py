@@ -8,9 +8,11 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from urllib.parse import unquote, urlparse
 
@@ -193,7 +195,7 @@ class ThumbnailTests(IsolatedHome):
         return path
 
     def thumb(self, image):
-        return self.cache / (hashlib.md5(image.name.encode()).hexdigest() + ".jpg")
+        return self.cache / (hashlib.md5(os.fsencode(image)).hexdigest() + ".jpg")
 
     def test_notifications_include_valid_cold_and_cached_thumbnails(self):
         image = self.image('Ảnh\nready.png')
@@ -226,6 +228,20 @@ class ThumbnailTests(IsolatedHome):
                     process.kill()
                 process.communicate()
 
+    def test_next_thumbnail_run_reclaims_interrupted_owned_temporary_files(self):
+        image = self.image("recover.png")
+        self.cache.mkdir(parents=True)
+        stale = [self.cache / f".thumbnail-a2B4e8.jpg{suffix}" for suffix in ("", ".stat")]
+        unrelated = self.cache / ".thumbnail-user-notes.txt"
+        for path in [*stale, unrelated]:
+            path.write_bytes(b"retained data")
+        result = self.run_helper(SWITCHER / "generate-thumbs.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.thumb(image).is_file())
+        self.assertTrue((self.cache / "generate.lock").is_file())
+        self.assertEqual(unrelated.read_bytes(), b"retained data")
+        self.assertFalse(any(path.exists() for path in stale))
+
     def test_spaces_unicode_long_names_and_qml_keys(self):
         images = [self.image(name) for name in
                   ["spaces here.png", "Ảnh 🌄.png", "a" * 251 + ".png", "ảnh" * 35 + ".png"]]
@@ -247,6 +263,7 @@ const ApplyState = vm.createContext({});
 vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), ApplyState);
 const names = JSON.parse(process.argv[1]);
 let applyState = ApplyState.create("thumbnail-fixture");
+const libraryRoot = names[0].slice(0, names[0].lastIndexOf("/"));
 let initialWallpaperLoaded = true, initialWallpaper = "", rebuildingModel = false;
 applyState = ApplyState.reduce(applyState, {type: "select", wallpaper: names[1]});
 const transition = event => { applyState = ApplyState.reduce(applyState, event); };
@@ -265,7 +282,7 @@ assert.equal(carousel.currentIndex, 1);
 assert.equal(applyState.selection, names[1]);
 console.log(JSON.stringify(items.map(item => item.thumbUrl)));
 '''
-        result = subprocess.run(["node", "-e", javascript, json.dumps([p.name for p in images]),
+        result = subprocess.run(["node", "-e", javascript, json.dumps([str(p) for p in images]),
                                  str(SWITCHER / "ApplyState.js")],
                                 env=self.env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -452,6 +469,68 @@ console.log(JSON.stringify(items.map(item => item.thumbUrl)));
             result = self.run_helper(SWITCHER / "generate-thumbs.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.thumb(image).exists())
+
+
+class WallpaperOutputTests(IsolatedHome):
+    @unittest.skipUnless(os.environ.get("RICE_PRIVATE_OUTPUT_TEST") == "1",
+                         "requires tests/run_headless.sh with private Sway")
+    def test_picker_remaps_and_accepts_escape_when_output_disappears(self):
+        runtime = Path(os.environ["XDG_RUNTIME_DIR"])
+        self.assertEqual(runtime.parent, Path("/tmp"))
+        self.assertTrue(runtime.name.startswith("rice-lab."))
+        self.assertEqual(Path.home(), runtime / "home")
+        self.assertEqual(Path(os.environ["SWAYSOCK"]).resolve().parent, runtime)
+        self.assertNotIn("WAYLAND_SOCKET", os.environ)
+        self.assertEqual(os.environ["WAYLAND_DISPLAY"], "wayland-1")
+        self.assertTrue((runtime / "wayland-1").is_socket())
+        config = Path(self.env["XDG_CONFIG_HOME"])
+        config.mkdir()
+        (config / "quickshell").symlink_to(SWITCHER.parent)
+        (self.home / "Pictures/Wallpaper").mkdir(parents=True)
+        self.env.update(XDG_RUNTIME_DIR=str(runtime), XDG_PICTURES_DIR=str(self.home / "Pictures"),
+                        HYPRLAND_INSTANCE_SIGNATURE="", QT_QUICK_BACKEND="software")
+
+        def sway(*args):
+            return json.loads(subprocess.check_output(["swaymsg", "-r", *args], timeout=4))
+
+        def pixels(output):
+            data = subprocess.check_output(["grim", "-o", output, "-t", "ppm", "-"], timeout=4)
+            return hashlib.sha256(data).digest()
+
+        def wait_for_picture(output, background):
+            deadline = time.monotonic() + 5
+            while pixels(output) == background:
+                if time.monotonic() >= deadline:
+                    self.fail(f"Picker not visible on {output}")
+                time.sleep(0.05)
+
+        a, b = "HEADLESS-1", "HEADLESS-2"
+        # Provide a keyboard before the layer surface requests exclusive focus.
+        keyboard = subprocess.Popen(["wtype", "-s", "20000"])
+        self.addCleanup(keyboard.wait, timeout=3)
+        self.addCleanup(keyboard.terminate)
+        sway("create_output")
+        self.addCleanup(sway, "output", b, "disable")
+        sway("focus", "output", a)
+        self.assertEqual([o["name"] for o in sway("-t", "get_outputs") if o.get("focused")], [a])
+        first, second = pixels(a), pixels(b)
+        command = ["bash", str(ROOT / "config/hypr/scripts/start-rice-shell.sh"), "wallpaper", b]
+        process = subprocess.Popen(command, env=self.env, start_new_session=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            wait_for_picture(b, second)
+            self.assertEqual(pixels(a), first)
+            sway("output", b, "disable")
+            wait_for_picture(a, first)
+            sway("output", b, "enable")
+            wait_for_picture(b, second)
+            self.assertIsNone(process.poll())
+            subprocess.run(["wtype", "-s", "150", "-k", "Escape"], check=True, timeout=3)
+            self.assertEqual(process.wait(timeout=5), 0)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=3)
 
 
 if __name__ == "__main__":

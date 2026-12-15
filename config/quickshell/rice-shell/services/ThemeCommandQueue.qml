@@ -15,6 +15,7 @@ QtObject {
     property var pendingCommands: []
     property string result: ""
     property bool reloadPending: false
+    property bool recoveryRequired: false
     readonly property bool running: process.running || confirmation.running
     readonly property int pendingCount: pendingCommands.length
 
@@ -34,7 +35,7 @@ QtObject {
     }
 
     function requestThemeMode(mode: string, expectedMode: string): int {
-        if ((mode !== "dark" && mode !== "light") || mode === expectedMode
+        if (recoveryRequired || (mode !== "dark" && mode !== "light") || mode === expectedMode
                 || !Tokens.isValid || Tokens.mode !== expectedMode) return 0;
         const id = ++nextThemeRequest;
         enqueue(["python3", themeScript, "--theme-mode-changed", "--mode", mode],
@@ -61,6 +62,13 @@ QtObject {
             if (!running) Qt.callLater(root.commandStopped);
         }
         onExited: (exitCode) => {
+            if (exitCode === 124 || exitCode === 137) {
+                root.recoveryRequired = true;
+                if (root.current?.ticket) root.finishMode("unconfirmed");
+                else root.current = null;
+                root.result = qsTr("Command timed out. Verify the current appearance before retrying. Restart Rice Shell to resume commands.");
+                return;
+            }
             if (root.current && root.current.ticket) {
                 if (exitCode !== 0) root.finishMode("failed");
                 else {
@@ -105,6 +113,7 @@ QtObject {
     }
 
     function enqueue(command, ticket): void {
+        if (recoveryRequired) return;
         if (isThemeCommand(command)) {
             var retained = [];
             for (var i = 0; i < pendingCommands.length; i++) {
@@ -118,11 +127,18 @@ QtObject {
             pendingCommands = retained;
         }
         pendingCommands = pendingCommands.concat([{ command: command.slice(), ticket: ticket }]);
-        if (!running) startNextCommand();
+        if (!running && !recoveryRequired) startNextCommand();
     }
 
     function startNextCommand(): void {
         if (running || current || confirmation.running) return;
+        if (recoveryRequired) {
+            if (reloadPending) {
+                reloadPending = false;
+                Qt.callLater(() => root.reloadRequested());
+            }
+            return;
+        }
         if (pendingCommands.length > 0) {
             var next = pendingCommands[0];
             pendingCommands = pendingCommands.slice(1);
@@ -136,7 +152,7 @@ QtObject {
                 });
                 return;
             }
-            process.command = next.command;
+            process.command = ["timeout", "--kill-after=30s", isThemeCommand(next.command) ? "150s" : "15s", ...next.command];
             result = "";
             process.running = true;
             return;
@@ -165,7 +181,7 @@ QtObject {
     }
 
     function requestShellReload(): void {
-        if (!running && !current && pendingCommands.length === 0) {
+        if (!running && !current && (pendingCommands.length === 0 || recoveryRequired)) {
             reloadRequested();
             return;
         }

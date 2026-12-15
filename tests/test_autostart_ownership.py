@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 START_SCRIPT = ROOT / "config/hypr/scripts/start-rice-shell.sh"
@@ -22,6 +23,20 @@ class AutostartOwnershipTest(unittest.TestCase):
             stub_bin.mkdir()
             trace = base / "trace"
             commands = {
+                "hyprctl": """#!/bin/bash
+printf 'hyprctl %s\\n' "$*" >> "$TRACE"
+case "$*" in
+  '-j locked') printf '{"locked":%s}\\n' "${LOCKED:-false}" ;;
+  '-j version') printf '{"commit":"%s","buildHyprgraphics":"0.8.0","systemHyprgraphics":"0.9.0"}\\n' "${COMMIT:-}" ;;
+  '-j plugin list') printf '%s\\n' "${PLUGINS:-[]}" ;;
+  'plugin load '*) [[ ${PLUGIN_STATUS:-0} == 0 ]] && touch "$HOME/loaded"; exit "${PLUGIN_STATUS:-0}" ;;
+  'plugin list') [[ ! -e "$HOME/loaded" ]] || echo 'Plugin cod29_top_edge_drag test' ;;
+esac
+""",
+                "hyprlock": """#!/bin/bash
+echo 'hyprlock' >> "$TRACE"
+exit "${LOCK_STATUS:-0}"
+""",
                 "quickshell": """#!/bin/bash
 printf 'quickshell %s\n' "$*" >> "$TRACE"
 case "$1" in
@@ -33,6 +48,9 @@ esac
 """,
                 "systemctl": """#!/bin/bash
 printf 'systemctl %s\n' "$*" >> "$TRACE"
+if [[ "$*" == "--user start hypridle.service" ]]; then
+    exit "${IDLE_STATUS:-0}"
+fi
 if [[ "$*" == *" is-active "* ]]; then
     exit "${SAFE_STATUS:-1}"
 fi
@@ -43,9 +61,13 @@ fi
                 path.write_text(contents)
                 path.chmod(0o755)
             env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(base / "config"),
-                       TRACE=str(trace), PATH=str(stub_bin) + os.pathsep + os.environ["PATH"])
+                       XDG_RUNTIME_DIR=str(base), TRACE=str(trace), PATH=str(stub_bin) + os.pathsep + os.environ["PATH"])
             env.pop("MALLOC_CONF", None)
             env.pop("QS_DISABLE_CRASH_HANDLER", None)
+            if settings.pop("idle_link", False):
+                link = base / "config/systemd/user/graphical-session.target.wants/hypridle.service"
+                link.parent.mkdir(parents=True)
+                link.symlink_to(stub_bin / "systemctl")
             env.update(settings)
             result = subprocess.run([shutil.which("bash"), str(START_SCRIPT), *args],
                                     env=env, capture_output=True, text=True, timeout=5)
@@ -88,6 +110,107 @@ fi
             "systemctl --user reset-failed rice-shell.service",
             "systemctl --user restart rice-shell.service",
         ])
+
+    def test_safe_mode_help_replays_without_starting_rice(self):
+        result, trace = self.run_control("safe", SAFE_STATUS="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hyprctl notify", trace)
+        self.assertIn("Super+Enter", trace)
+        self.assertNotIn("restart rice-shell", trace)
+        self.assertNotIn("start rice-shell", trace)
+
+    def test_lock_failure_notifies_and_existing_lock_is_left_alone(self):
+        result, trace = self.run_control("lock", LOCK_STATUS="3")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hyprctl notify", trace)
+        self.assertIn("hypridle.service", result.stderr)
+        result, trace = self.run_control("lock", LOCKED="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("hyprlock", trace)
+        self.assertNotIn("notify", trace)
+
+    def test_sleep_delay_requires_compositor_lock_confirmation(self):
+        # hypridle's automatic detection cannot see hyprlock inside the wrapper.
+        source = (ROOT / "config/hypr/hypridle.conf").read_text()
+        general = source.split("general {", 1)[1].split("\n}", 1)[0]
+        settings = dict(re.findall(r"^\s*(\w+)\s*=\s*(.+)$", general, re.M))
+        # Do not wait for a round trip through login1 before starting the locker.
+        self.assertEqual(settings["before_sleep_cmd"], settings["lock_cmd"])
+        self.assertIn("on-timeout = loginctl lock-session", source)
+        self.assertIn("start-rice-shell.sh", settings["lock_cmd"])
+        self.assertTrue(settings["lock_cmd"].endswith(" lock"))
+        self.assertEqual(settings.get("inhibit_sleep"), "3")
+        self.assertEqual(settings.get("ignore_systemd_inhibit"), "false")
+
+    def test_status_reports_optional_plugin_and_unit_readiness(self):
+        result, trace = self.run_control("status", COMPAT_STATUS="1")
+        self.assertEqual(result.returncode, 0)
+        for name in ("hymission", "cod29_top_edge_drag"):
+            self.assertIn(f"{name}: unavailable", result.stdout)
+        self.assertIn("rice-shell.service rice-shell-safe.service hypridle.service", trace)
+        self.assertIn("docs/RESTORE.md", result.stdout)
+
+    def test_status_reports_native_abi_and_legacy_mission_control_conflict(self):
+        commit = "e" * 40
+        result, _ = self.run_control("status", COMMIT=commit, XDG_DATA_HOME="/data root",
+                                     PLUGINS='[{"name":"cod29_top_edge_drag","version":"0.1.5"}]')
+        self.assertEqual(result.returncode, 0)
+        self.assertIn(f"/data root/hymission/{commit}/libhymission-rice26-hg0.8.so", result.stdout)
+        self.assertIn("Hyprgraphics (build): 0.8.0", result.stdout)
+        self.assertIn("Mission Control", result.stdout)
+        self.assertIn("0.1.5", result.stdout)
+        result, _ = self.run_control("status", COMMIT=commit,
+                                     PLUGINS='[{"name":"hymission","version":"0.13.0-rice26"}]')
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("build/libcod29_top_edge_drag.so", result.stdout)
+        self.assertIn("hymission: 0.13.0-rice26", result.stdout)
+        self.assertNotIn("0.1.5", result.stdout)
+
+    def test_session_uses_distro_idle_unit_until_target_link_is_installed(self):
+        for installed in (False, True):
+            with self.subTest(installed=installed):
+                result, trace = self.run_control("session", idle_link=installed)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(trace.splitlines().count("systemctl --user start hypridle.service"),
+                                 0 if installed else 1)
+                if not installed:
+                    self.assertLess(trace.index("import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE"),
+                                    trace.index("start hypridle.service"))
+                self.assertNotIn("start rice-shell.service", trace)
+        result, trace = self.run_control("session", IDLE_STATUS="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("hypridle.service", result.stderr)
+        self.assertIn("hyprctl plugin list", trace)
+
+    def test_native_candidate_matches_running_commit_before_load(self):
+        commit = "d" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            checkout = Path(directory)
+            script = checkout / "config/hypr/scripts/start-rice-shell.sh"
+            script.parent.mkdir(parents=True)
+            shutil.copy2(START_SCRIPT, script)
+            build = checkout / "build"
+            build.mkdir()
+            stale = build / "libcod29_top_edge_drag-hg0.8.so"
+            stale.write_text("a" * 40)
+            generic = build / "libcod29_top_edge_drag.so"
+            generic.write_text(commit)
+            with patch.dict(globals(), START_SCRIPT=script):
+                result, trace = self.run_control("session", COMMIT=commit)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("plugin load " + str(generic), trace)
+                self.assertNotIn(stale.name, trace)
+                result, trace = self.run_control("session", COMMIT=commit, PLUGIN_STATUS="1")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("plugin load " + str(generic), trace)
+                self.assertNotIn(stale.name, trace)
+                self.assertIn("COD-29 unavailable", result.stderr)
+                self.assertIn("docs/RESTORE.md", result.stderr)
+                generic.unlink()
+                result, trace = self.run_control("session", COMMIT=commit)
+                self.assertEqual(result.returncode, 0)
+                self.assertNotIn("plugin load ", trace)
+                self.assertIn("unavailable", result.stderr)
 
     @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
     def test_notification_loader_defaults_on_and_can_be_disabled(self):

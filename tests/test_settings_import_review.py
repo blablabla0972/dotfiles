@@ -27,7 +27,7 @@ def prepare_review(base):
 
 class SettingsImportReviewTest(unittest.TestCase):
     @unittest.skipUnless(QML_TEST, "Qt Quick Test runner required")
-    def test_all_nine_preferences_fit_or_scroll_and_apply_once(self):
+    def test_all_preferences_fit_or_scroll_and_apply_once(self):
         with tempfile.TemporaryDirectory(prefix="rice-settings-review-") as directory:
             base = Path(directory)
             review = prepare_review(base)
@@ -48,9 +48,9 @@ TestCase {
     width: 280
     height: 240
     property QtObject preferences: QtObject {
-        property var values: ({ liveActivities: true, showFocusActivity: true })
+        property var values: ({ liveActivities: true, showFocusActivity: true, dashboardTab: "Home" })
         property var importPreview: ({ values: { automaticSessionRestore: true,
-            liveActivities: false, showFocusActivity: false, showExternalActivities: true } })
+            liveActivities: false, showFocusActivity: false, showExternalActivities: true, dashboardTab: "Notifications" } })
         property int applies: 0
         function confirmImport() { applies++; }
     }
@@ -73,7 +73,9 @@ TestCase {
         verify(scroll.contentHeight > scroll.availableHeight);
         verify(scroll.ScrollBar.vertical.size < 1);
         scroll.contentItem.contentY = scroll.contentHeight - scroll.availableHeight;
-        verify(rows[9].mapToItem(scroll, 0, rows[9].height).y <= scroll.availableHeight + 1);
+        const last = rows[rows.length - 1];
+        compare(last.text, "Control Center opening tab changes from Home to Alerts");
+        verify(last.mapToItem(scroll, 0, last.height).y <= scroll.availableHeight + 1);
         mouseClick(importReview.standardButton(Dialog.Apply));
         compare(preferences.applies, 1);
         verify(!importReview.visible);

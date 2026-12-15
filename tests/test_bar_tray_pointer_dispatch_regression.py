@@ -16,7 +16,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(process.argv[1], 'utf8');
 assert.match(source, /acceptedButtons:\s*Qt\.LeftButton\s*\|\s*Qt\.MiddleButton\s*\|\s*Qt\.RightButton/);
-const marker = 'onTapped: (eventPoint, button) => {';
+const marker = 'function dispatch(button: int, point: point): void {';
 const start = source.indexOf(marker);
 assert.ok(start !== -1, 'tray TapHandler missing');
 const open = source.indexOf('{', start);
@@ -44,15 +44,15 @@ const item = {
 };
 const context = {
     Qt: { LeftButton: 1, RightButton: 2, MiddleButton: 4 },
-    trayItemDelegate: { modelData: item },
+    trayItemDelegate: { modelData: item }, modelData: item, root: {},
     trayContextMenu: { openMenu: (menu, x, y) => calls.push(['menu', menu, x, y]) },
     Math,
 };
-const tapped = vm.runInNewContext(`(eventPoint, button) => ${source.slice(open, close + 1)}`, context);
+const tapped = vm.runInNewContext(`(point, button) => ${source.slice(open, close + 1)}`, context);
 const point = { scenePosition: { x: 30.6, y: 7.2 } };
 function check(button, expected) {
     calls.length = 0;
-    tapped(point, button);
+    tapped(point.scenePosition, button);
     assert.equal(JSON.stringify(calls), JSON.stringify(expected));
 }
 check(context.Qt.LeftButton, ['primary']);

@@ -218,8 +218,23 @@ bool testL06() {
     Cod29::Config cfg;
     cfg.enabled = true;
     cfg.dwellTimeMs = 80;
-    cfg.stripHeight = 140.0;
+    cfg.stripHeight = 0;
     cfg.exitHysteresis = 28.0;
+    for (const double height : {600., 800., 1080.}) {
+        Cod29::StateMachine adaptive(cfg);
+        Cod29::OutputRect output{0, 0, 1920, height, 40};
+        const double bottom = 40 + (height == 600 ? 152 : height == 800 ? 200 : 250);
+        adaptive.onNativeDragBegin(106, Cod29::DragMode::Move, true, 1, 100);
+        adaptive.onPointerMotion({500, 2}, output, 100);
+        adaptive.onPointerMotion({500, 2}, output, 180);
+        const auto at28 = adaptive.onPointerMotion({500, bottom + 28}, output, 200);
+        TEST_ASSERT(at28.type == Cod29::Action::Type::None, "Expected None at strip bottom + 28");
+        TEST_ASSERT(adaptive.getState() == Cod29::State::StripOpen, "Retain at rendered boundary");
+        const auto at29 = adaptive.onPointerMotion({500, bottom + 29}, output, 220);
+        TEST_ASSERT(at29.type == Cod29::Action::Type::HideStrip, "Expected HideStrip at strip bottom + 29");
+        TEST_ASSERT(adaptive.getState() == Cod29::State::Dragging, "Exit below rendered boundary");
+    }
+    cfg.stripHeight = 140.0;
     Cod29::StateMachine sm(cfg);
 
     Cod29::OutputRect mon{0.0, 0.0, 1920.0, 1080.0, 40.0};

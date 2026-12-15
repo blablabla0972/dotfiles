@@ -12,6 +12,7 @@ QtObject {
     property real openingFrequency: 27
     property real epsilon: 0.15
     property var renderWindow: null
+    property var syncClock: null
     property real presentationLeadMs: 0
     readonly property bool running: driver.running
     property vector3d position
@@ -44,11 +45,11 @@ QtObject {
     // A resize can cause several window syncs between Qt animation ticks.
     // Drive only the visible capsule from those syncs, including on reversals.
     readonly property var frameWindow: running && renderWindow?.visible ? renderWindow : null
-    property double lastStepMs: 0
+    property double lastStep: 0
     onFrameWindowChanged: if (frameWindow) {
         // The first sync can occur in the input event itself. Sample the spring
         // for presentation instead of queuing a duplicate of the resting frame.
-        lastStepMs = Date.now() - presentationLeadMs;
+        lastStep = syncClock.elapsed() - presentationLeadMs / 1000;
         frameWindow.update();
     }
 
@@ -62,11 +63,17 @@ QtObject {
     readonly property Connections frameSync: Connections {
         target: spring.frameWindow
         function onAfterAnimating(): void {
-            const now = Date.now();
-            const elapsed = now - spring.lastStepMs;
-            spring.lastStepMs = now;
-            if (elapsed > 0) spring.advance(elapsed / 1000);
+            // A window sync can precede the next FrameAnimation tick.
+            // Sample a monotonic clock at the sync, not the last tick time.
+            spring.sample(spring.syncClock.elapsed());
         }
+    }
+
+    function sample(now: real): void {
+        if (now <= lastStep) return;
+        const elapsed = now - lastStep;
+        lastStep = now;
+        advance(elapsed);
     }
 
     // Coefficients for an exact displacement and velocity step at this frame time.
@@ -81,6 +88,7 @@ QtObject {
     }
 
     function advance(seconds: real): void {
+        if (!Number.isFinite(seconds)) return;
         if (seconds <= 0) return;
         const rate = frequency;
         const step = coefficients(rate, seconds);

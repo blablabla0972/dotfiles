@@ -53,6 +53,10 @@ ShellRoot {
         function select(name: string): void {
             Audio.selectDevice(Audio.devices.find(node => node.name === name) ?? null);
         }
+        function simulateMetadataDelta(): void {
+            Audio._metadataWatch.defaults = {};
+            Audio._metadataWatch.consume([{id: Audio._metadataWatch.metadataId, metadata: []}]);
+        }
         function mute(): void { Audio.toggleMicMute(); }
         function gain(value: real): void { Audio.setMicVolume(value); }
     }
@@ -225,6 +229,15 @@ class AudioPipeWireTests(unittest.TestCase):
         self.command("wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1")
         self.state(lambda s: s["muted"] and s["events"] == [True, False, True])
         self.assertNotRegex((self.base / "env.log").read_text(), r"(?:ReferenceError|TypeError):")
+
+    def test_metadata_delta_without_properties_refreshes_default(self):
+        self.start_graph()
+        self.add_node("metadata-speaker", "Sink")
+        self.state(lambda s: s["available"] and s["sink"] == "metadata-speaker"
+                   and (s["metadata"] or {}).get("default.audio.sink") == "metadata-speaker")
+        self.ipc("simulateMetadataDelta")
+        self.state(lambda s: s["available"] and s["sink"] == "metadata-speaker"
+                   and (s["metadata"] or {}).get("default.audio.sink") == "metadata-speaker")
 
     def test_metadata_worker_recovers_without_pipewire_reconnect(self):
         self.start_graph()

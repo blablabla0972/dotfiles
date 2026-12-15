@@ -44,6 +44,8 @@ PanelWindow {
         + "/hypr/scripts/session-restore.py"
     property int confirmationSeconds: 0
     property string statusMessage: ""
+    property var capabilities: ({})
+    property string executingAction: ""
     readonly property var actions: [
         { id: "lock", icon: "󰌾", title: qsTr("Lock"), danger: false },
         { id: "sleep", icon: "󰒲", title: qsTr("Sleep"), danger: false },
@@ -74,6 +76,8 @@ PanelWindow {
         reopen = true;
         pendingAction = "";
         statusMessage = message;
+        capabilities = {};
+        if (!powerProbe.running) powerProbe.running = true;
         focusedIndex = -1;
         opened = true;
         keyTarget.forceActiveFocus();
@@ -112,6 +116,13 @@ PanelWindow {
 
     function activate(actionId: string): void {
         if (!opened || saver.running || actionProcess.running || !actions.some(action => action.id === actionId)) return;
+        const unavailable = capabilityReason(actionId);
+        if (unavailable) {
+            pendingAction = "";
+            confirmationTimer.stop();
+            statusMessage = unavailable;
+            return;
+        }
         if (actionId === "lock" || actionId === "sleep") {
             runAction(actionId);
             return;
@@ -179,7 +190,8 @@ PanelWindow {
         pendingAction = "";
 
         const commands = {
-            "lock": ["hyprlock"],
+            "lock": [(Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config")
+                     + "/hypr/scripts/start-rice-shell.sh", "lock"],
             "sleep": ["systemctl", "suspend"],
             "logout": ["uwsm", "stop"],
             "reboot": ["systemctl", "reboot"],
@@ -187,6 +199,7 @@ PanelWindow {
         };
 
         if (!commands[actionId]) return;
+        executingAction = actionId;
         actionProcess.command = commands[actionId];
         dismissMenu(true);
         actionProcess.running = true;
@@ -210,13 +223,46 @@ PanelWindow {
     }
 
     Process {
+        id: powerProbe
+        command: ["/bin/bash", "-c",
+            'for method in CanSuspend CanReboot CanPowerOff; do ' +
+            'busctl --system --timeout=1s call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$method" 2>/dev/null || echo unknown; done']
+        stdout: StdioCollector { id: capabilitiesReply }
+        onExited: {
+            const replies = capabilitiesReply.text.trim().split("\n");
+            const next = {};
+            ["sleep", "reboot", "shutdown"].forEach((id, index) => {
+                const match = /^s "(yes|no|na|challenge)"$/.exec(replies[index] || "");
+                next[id] = match ? match[1] : "unknown";
+            });
+            powerWindow.capabilities = next;
+        }
+    }
+
+    function capabilityReason(id: string): string {
+        if (!["sleep", "reboot", "shutdown"].includes(id)) return "";
+        const result = capabilities[id];
+        if (result === "yes" || result === "challenge") return "";
+        const title = actions.find(action => action.id === id).title;
+        if (result === "no") return qsTr("%1 is denied by system policy.").arg(title);
+        if (result === "na") return qsTr("%1 is unavailable on this system.").arg(title);
+        return !result ? qsTr("Checking %1 availability…").arg(title)
+            : qsTr("Could not check %1. Reopen the menu to retry.").arg(title);
+    }
+
+    Process {
         id: actionProcess
         command: []
+        stderr: StdioCollector { id: failure }
 
         onExited: (exitCode, status) => {
             if (exitCode !== 0 || status !== 0) {
                 if (powerWindow.prepared) powerWindow.cancelPreparation();
-                powerWindow.actionFailed(qsTr("Action failed (exit code %1).").arg(exitCode));
+                const title = powerWindow.actions.find(action => action.id === powerWindow.executingAction)?.title || "";
+                const reason = failure.text.trim().split("\n").pop().replace(/[\x00-\x1f]/g, " ").slice(0, 180);
+                powerWindow.actionFailed(powerWindow.executingAction === "lock"
+                    ? qsTr("Couldn’t lock this session. Try again or check the hypridle journal.")
+                    : qsTr("%1 failed. %2").arg(title).arg(reason || qsTr("Exit code %1.").arg(exitCode)));
             }
             powerWindow.prepared = false;
         }
@@ -307,6 +353,8 @@ PanelWindow {
                                 focusPolicy: Qt.StrongFocus
                                 text: modelData.title
                                 Accessible.name: armed ? qsTr("Confirm %1").arg(text) : text
+                                Accessible.description: powerWindow.capabilityReason(modelData.id)
+                                opacity: powerWindow.capabilityReason(modelData.id) ? 0.6 : 1
                                 onActiveFocusChanged: if (activeFocus) powerWindow.focusedIndex = index
                                 onClicked: powerWindow.activate(modelData.id)
                                 Keys.onReturnPressed: event => {

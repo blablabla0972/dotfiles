@@ -2,10 +2,7 @@
 # Preserve the image ratio: the ribbon decides which part to crop on screen.
 set -euo pipefail
 CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper-switcher-thumbs-v3"
-WALL_DIR="${XDG_PICTURES_DIR:-$HOME/Pictures}/Wallpaper"
-if [[ ! -d "$WALL_DIR" && -d "$HOME/Pictures/Wallpaper" ]]; then
-    WALL_DIR="$HOME/Pictures/Wallpaper"
-fi
+IFS= read -r -d '' WALL_DIR < <(bash "$(dirname "${BASH_SOURCE[0]}")/wallpaper-library.sh")
 
 install -d -m 700 "$CACHE_DIR"
 [[ -d "$WALL_DIR" ]] || exit 0
@@ -15,6 +12,17 @@ if [[ "${1:-}" == --notify ]]; then
 else
     flock -n 9 || exit 0
 fi
+
+temporary=""
+cleanup_temp() {
+    if [[ -n "$temporary" ]]; then rm -f -- "$temporary" "$temporary.stat"; fi
+}
+trap cleanup_temp EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for stale in "$CACHE_DIR"/.thumbnail-??????.jpg "$CACHE_DIR"/.thumbnail-??????.jpg.stat; do
+    [[ -f "$stale" && ! -L "$stale" ]] && rm -f -- "$stale"
+done
 
 # Lower CPU and I/O priority so background thumbnailing never starves compositor or UI
 renice -n 19 -p $$ >/dev/null 2>&1 || true
@@ -26,8 +34,7 @@ declare -A live_keys=()
 exec 8< <(find -H "$WALL_DIR" -maxdepth 1 -xtype f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) -print0)
 enumeration_pid=$!
 while IFS= read -r -d '' image; do
-    name="${image##*/}"
-    key=$(printf '%s' "$name" | md5sum)
+    key=$(printf '%s' "$image" | md5sum)
     live_keys["${key%% *}"]=1
     thumb="$CACHE_DIR/${key%% *}.jpg"
     record="$thumb.stat"
@@ -61,7 +68,7 @@ while IFS= read -r -d '' image; do
     fi
 done <&8
 if wait "$enumeration_pid"; then
-    # Only remove files created by this script; preserve locks and temporary files.
+    # Remove obsolete thumbnails after successful library enumeration.
     for cached in "$CACHE_DIR"/*.jpg "$CACHE_DIR"/*.jpg.stat; do
         [[ -e "$cached" || -L "$cached" ]] || continue
         filename="${cached##*/}"

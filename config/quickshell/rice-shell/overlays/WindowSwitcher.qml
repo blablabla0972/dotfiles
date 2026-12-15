@@ -51,6 +51,7 @@ PanelWindow {
     }
 
     function dismiss(): void {
+        openingNumber++;
         if (!visible) return;
         visible = false;
         entrance.stop();
@@ -63,8 +64,8 @@ PanelWindow {
     function accept(address: string): void {
         if (!visible) return;
         const commands = State.activationCommands(windows, address, Hyprland.usingLua);
-        const opening = openingNumber;
         dismiss();
+        const opening = openingNumber;
         // Release exclusive keyboard focus before activating the selected client.
         if (commands.length) Qt.callLater(() => {
             if (root && root.openingNumber === opening)

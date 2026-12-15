@@ -126,7 +126,15 @@ def rollback(directory, raw, staged, before):
         write_member(directory, FILENAME, raw, staged)
     reload(decode(raw))
     if current() != before:
-        raise Invalid("recovery_unconfirmed")
+        if decode(raw) is not None or read_member(directory, FILENAME) != raw or not valid(before):
+            raise Invalid("recovery_unconfirmed")
+        # With no saved override, reload can discard session-only spacing.
+        def sides(values):
+            return "{" + ",".join(f"{key}={value}" for key, value in
+                                  zip(("top", "right", "bottom", "left"), values, strict=True)) + "}"
+        general = f'gaps_in={sides(before["inner"])},gaps_out={sides(before["outer"])},border_size={before["border"]}'
+        if command("hyprctl", "eval", "hl.config({general={" + general + "}})") != "ok" or current() != before:
+            raise Invalid("recovery_unconfirmed")
 
 
 def execute(action, payload):
@@ -147,9 +155,21 @@ def execute(action, payload):
         before = current()
         if payload.get("revision") != revision(original) or payload.get("active") != before:
             raise Conflict
-        decode(original)
+        saved = decode(original)
+        if not valid(before) or saved is not None and saved != before:
+            raise Conflict
         staged = encode(layout)
-        write_member(directory, FILENAME, staged, original, create_only=original is None)
+        try:
+            write_member(directory, FILENAME, staged, original, create_only=original is None)
+        except (Invalid, Conflict, OSError) as error:
+            # Replacement may have succeeded before a directory fsync failed.
+            if isinstance(error, Conflict) or read_member(directory, FILENAME) == original:
+                raise
+            try:
+                rollback(directory, original, staged, before)
+            except (Invalid, Conflict, OSError) as recovery:
+                raise Invalid("recovery_unconfirmed") from recovery
+            raise Invalid("layout_reverted") from None
         try:
             reload(layout)
             reply = snapshot(directory, "applied" if layout else "reset")

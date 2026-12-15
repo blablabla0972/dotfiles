@@ -49,6 +49,8 @@ QtObject {
             from qml_fixture import offline_material, copy_component
             offline_material(base)
             copy_component(base, "dashboard/AlertButton.qml")
+            copy_component(base, "settings/Registry.js")
+            copy_component(base, "launcher/LauncherSearch.js")
             (base / "Main.qml").write_text('''import QtQuick
 import "./dashboard"
 import "./services"

@@ -37,6 +37,7 @@ class BarWidthTest(unittest.TestCase):
                 source = source.replace("required property SystemTrayItem", "required property var")
                 if name == "Bar":
                     source = source.replace("PanelWindow {", "Item {", 1)
+                    source = re.sub(r"    mask: Region \{[\s\S]*?^    \}\n", "", source, count=1, flags=re.M)
                     source = re.sub(r"^    (screen:|color:|exclusiveZone:|anchors \{|WlrLayershell\.).*\n",
                                     "", source, flags=re.M)
                     if "margins.top:" in source:
@@ -55,7 +56,7 @@ class BarWidthTest(unittest.TestCase):
                 path.write_text(source)
 
             (base / "bar/TrayContextMenu.qml").write_text('''import QtQuick
-QtObject { property var anchorWindow; function openMenu(menu, x, y) {} }
+QtObject { property var anchorWindow; property var owner; property bool visible: false; function openMenu(menu, x, y, icon) { owner = icon; visible = true; } function closeMenu() { visible = false; owner = null; } }
 ''')
             (base / "bar/SystemClock.qml").write_text('''import QtQuick
 QtObject {
@@ -71,10 +72,10 @@ QtObject {
                     property bool canCheckConnectivity: false
                     property var devices: ({ values: [] })''',
                 "Bluetooth": "property var defaultAdapter: null",
-                "UPower": "property var displayDevice: ({ ready: true, isLaptopBattery: true, percentage: 0.83, state: 0 })",
+                "SystemTelemetry": "property var battery: ({ state: 0 }); property bool hasBattery: true; property int charge: 83",
                 "UPowerDeviceState": "enum State { Unknown, Charging }",
                 "ScreenRecorder": "property bool recording: true",
-                "CaptureActivity": 'property var active: ["microphone", "camera", "screen"]',
+                "CaptureActivity": 'property bool monitoringAvailable: true; property var active: ["microphone", "camera", "screen"]',
                 "SystemTray": '''property int clicks: 0
                     property var items: Array.from({length: 9}, (_, i) => ({
                         id: i === 0 ? "nm-applet" : String(i),
@@ -96,7 +97,7 @@ QtObject {
             connectivity = (SHELL / "dashboard/ConnectivityMenu.qml").read_text()
             popup_top = next(line.split("margins.top:", 1)[1].strip()
                              for line in connectivity.splitlines() if "margins.top:" in line)
-            (base / "tst_bar.qml").write_text('''import QtQuick
+            (base / "tst_bar.qml").write_text(r'''import QtQuick
 import QtTest
 import "bar"
 import "services"
@@ -213,6 +214,22 @@ TestCase {
         mouseClick(tray, 13, 14);
         compare(SystemTray.clicks, 1);
         SystemTray.clicks = 0;
+    }
+
+    function test_trayKeyboard() {
+        SystemTray.clicks = 0;
+        fixture.width = 800;
+        bar.focusTray();
+        verify(bar.trayFocused);
+        keyClick(Qt.Key_Tab);
+        keyClick(Qt.Key_Backtab);
+        keyClick(Qt.Key_Return);
+        compare(SystemTray.clicks, 1);
+        SystemTray.clicks = 0;
+        verify(!bar.trayFocused);
+        bar.focusTray();
+        keyClick(Qt.Key_Escape);
+        verify(!bar.trayFocused);
     }
 
     function test_overflowKeepsPrivacyClockAndWorkspaceBounds() {

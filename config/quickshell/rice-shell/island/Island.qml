@@ -22,6 +22,8 @@ PanelWindow {
     property bool efficiencyPresentation: false
     property real audioPeak: 0
     property var activities: []
+    property int completedMinutes: 0
+    property string lastWatch: ""
     property bool liveActivities: true
     property bool showFocusActivity: true
     property bool showExternalActivities: true
@@ -50,7 +52,8 @@ PanelWindow {
     readonly property var activityChoices: {
         const choices = activeChoices.slice();
         if (liveActivities && showFocusActivity && !activities.some(row => row.kind === "focus")) {
-            const card = { id: "focus-ready", kind: "focus", generation: 0, title: qsTr("Focus timer"), status: "ready" };
+            const card = { id: "focus-ready", kind: "focus", generation: 0, title: qsTr("Focus timer"), status: "ready",
+                subtitle: completedMinutes ? qsTr("Completed %1 min · Choose a duration").arg(completedMinutes) : "" };
             choices.push({ key: Activities.identity(card), title: card.title, activity: card });
         }
         if (liveActivities && showMediaPreview && !hasMedia) {
@@ -58,7 +61,7 @@ PanelWindow {
             choices.push({ key: Activities.identity(card), title: card.title, activity: card });
         }
         if (liveActivities && showFocusActivity && !activities.some(row => row.kind === "stopwatch")) {
-            const card = { id: "stopwatch-ready", kind: "stopwatch", generation: 0, title: qsTr("Stopwatch"), status: "ready" };
+            const card = { id: "stopwatch-ready", kind: "stopwatch", generation: 0, title: qsTr("Stopwatch"), status: "ready", subtitle: lastWatch };
             choices.push({ key: Activities.identity(card), title: card.title, activity: card });
         }
         return choices;
@@ -78,7 +81,7 @@ PanelWindow {
     }
     readonly property bool hoverMenuAvailable: !hoverTabDismissed && !modalOpen && !dashboardShowing
         && !suppressBanners && activityChoices.length > 0
-    readonly property bool hoverTabEnabled: hoverHandler.hovered && hoverMenuAvailable && !osdAlert
+    readonly property bool hoverTabEnabled: hoverHandler.hovered && hoverMenuAvailable && !activeAlert
         && (activityChoices.length > 1 || (activityChoices.length === 1 && !activeChoices.length))
     function cycleHoveredActivity(direction: int): void {
         const choice = stepActivity(activityChoices, direction);
@@ -413,7 +416,7 @@ PanelWindow {
     }
 
     function triggerOsd(icon: string, progress: real, kind): void {
-        if (dashboardShowing || activeAlert?.type === IslandState.State.NOTIFICATION) return;
+        if (dashboardShowing) return;
         osdIcon = icon;
         osdKind = kind === "brightness" || kind === "microphone" ? kind : "volume";
         osdProgress = IslandState.normalizeOsdProgress(progress, osdKind);
@@ -431,17 +434,16 @@ PanelWindow {
     function triggerNotification(summary: string, body: string, appName: string, appIcon: string,
                                  notificationId: int, actions): void {
         if (modalOpen || dashboardShowing || suppressBanners) return;
-        dismissTimer.stop();
-        osdAlert = null;
         notificationBanners.publish({
             type: IslandState.State.NOTIFICATION,
             notificationId: notificationId,
-            summary: summary,
-            body: body,
-            appName: appName || "",
-            appIcon: appIcon || "",
+            summary: summary.slice(0, 512),
+            body: body.slice(0, 4096),
+            appName: (appName || "").slice(0, 256),
+            appIcon: (appIcon || "").slice(0, 1024),
             actions: Array.isArray(actions)
-                ? actions.filter(action => typeof action?.id === "string" && typeof action?.text === "string")
+                ? actions.slice(0, 16).filter(action => typeof action?.id === "string" && action.id.length <= 256
+                    && typeof action?.text === "string" && action.text.length <= 256)
                 : []
         });
     }
@@ -593,14 +595,15 @@ PanelWindow {
                 z: 1
                 anchors.fill: parent
                 acceptedButtons: Qt.NoButton
-                enabled: islandWindow.hoverTabEnabled && !islandWindow.activeAlert
+                enabled: islandWindow.hoverTabEnabled
                 property real delta: 0
                 onEnabledChanged: if (!enabled) delta = 0
                 onWheel: event => {
-                    delta += event.angleDelta.y;
+                    if (event.phase === Qt.ScrollBegin || event.phase === Qt.ScrollEnd) delta = 0;
+                    delta += event.pixelDelta.y ? event.pixelDelta.y * 120 / height : event.angleDelta.y;
                     if (Math.abs(delta) >= 120) {
                         islandWindow.cycleHoveredActivity(delta < 0 ? 1 : -1);
-                        delta = 0;
+                        delta %= 120;
                     }
                 }
             }
@@ -814,7 +817,7 @@ PanelWindow {
                     height: IslandState.targetDimensions(IslandState.State.EXPANDED).height - 24
                     // Follow the opening rim without laying out the timeline on every frame.
                     transformOrigin: Item.Top
-                    scale: !visible || islandWindow.reduceMotion ? 1 : Math.max(0, Math.min(1,
+                    scale: islandWindow.reduceMotion ? 1 : Math.max(0, Math.min(1,
                         (parent.width - 32) / width, (parent.height - 24) / height))
                     opacity: Math.max(0, Math.min(1, (scale - 0.5) * 3))
 

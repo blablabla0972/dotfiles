@@ -397,10 +397,9 @@ ColumnLayout {
                         description: modelData.detail
                         detail: SettingsToggle {
                             Accessible.name: preferenceRow.label
-                            enabled: !!root.preferences?.writable
-                            checked: root.preferences?.busy && root.preferences.draft?.[preferenceRow.modelData.key] !== undefined
-                                ? root.preferences.draft[preferenceRow.modelData.key]
-                                : root.preferences?.values?.[preferenceRow.modelData.key] === true
+                            enabled: !!root.preferences?.editable
+                            checked: (root.preferences?.draft?.[preferenceRow.modelData.key]
+                                ?? root.preferences?.values?.[preferenceRow.modelData.key]) === true
                             onToggled: root.preferences?.propose(preferenceRow.modelData.key, checked)
                         }
                     }
@@ -424,27 +423,6 @@ ColumnLayout {
                             : gtkIcons.error ? qsTr("Unavailable") : qsTr("Reading…")
                         wrapMode: Text.Wrap
                     }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: !!root.preferences?.issue || !!root.preferences?.draft
-                Label {
-                    Layout.fillWidth: true
-                    text: root.preferences?.issue || qsTr("Saving preferences…")
-                    wrapMode: Text.Wrap
-                }
-                SettingsActionButton {
-                    visible: !!root.preferences?.draft
-                    text: qsTr("Retry")
-                    enabled: !!root.preferences?.writable
-                    onClicked: root.preferences.retry()
-                }
-                SettingsActionButton {
-                    visible: !!root.preferences?.draft
-                    text: qsTr("Discard")
-                    enabled: !root.preferences?.busy
-                    onClicked: root.preferences.discard()
                 }
             }
         }
@@ -606,10 +584,9 @@ ColumnLayout {
                 description: qsTr("Save windows and terminal folders after changes. Reopen them at login, or skip once in the power menu.")
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Automatic Session Restore")
-                    enabled: !!root.preferences?.writable
-                    checked: root.preferences?.busy && root.preferences.draft?.automaticSessionRestore !== undefined
-                        ? root.preferences.draft.automaticSessionRestore
-                        : root.preferences?.values?.automaticSessionRestore === true
+                    enabled: !!root.preferences?.editable
+                    checked: (root.preferences?.draft?.automaticSessionRestore
+                        ?? root.preferences?.values?.automaticSessionRestore) === true
                     onToggled: root.preferences?.propose("automaticSessionRestore", checked)
                 }
             }
@@ -718,9 +695,10 @@ ColumnLayout {
                     readonly property var tabs: ["Home", "Notifications", "System", "Power", "Config"]
                     Accessible.name: qsTr("Control Center opening tab")
                     model: [qsTr("Home"), qsTr("Alerts"), qsTr("System"), qsTr("Power"), qsTr("Config")]
-                    enabled: !!root.shellPresentation
-                    currentIndex: Math.max(0, tabs.indexOf(root.shellPresentation?.dashboardTab))
-                    onActivated: index => root.shellPresentation.dashboardTab = tabs[index]
+                    enabled: !!root.preferences?.editable
+                    currentIndex: Math.max(0, tabs.indexOf(root.preferences?.draft?.dashboardTab
+                        ?? root.shellPresentation?.dashboardTab))
+                    onActivated: index => root.preferences?.propose("dashboardTab", tabs[index])
                 }
             }
 
@@ -776,10 +754,9 @@ ColumnLayout {
                     description: modelData.description
                     detail: SettingsToggle {
                         Accessible.name: autoDndRow.label
-                        enabled: root.preferences?.writable ?? false
-                        checked: root.preferences?.busy && root.preferences.draft?.[autoDndRow.modelData.key] !== undefined
-                            ? root.preferences.draft[autoDndRow.modelData.key]
-                            : root.preferences?.values?.[autoDndRow.modelData.key] === true
+                        enabled: root.preferences?.editable ?? false
+                        checked: (root.preferences?.draft?.[autoDndRow.modelData.key]
+                            ?? root.preferences?.values?.[autoDndRow.modelData.key]) === true
                         onToggled: root.preferences?.propose(autoDndRow.modelData.key, checked)
                     }
                 }
@@ -969,22 +946,22 @@ ColumnLayout {
         ColumnLayout {
             id: powerPage
             spacing: 12
-            readonly property var battery: UPower.displayDevice
-            readonly property bool hasBattery: battery && battery.ready && battery.isLaptopBattery && battery.isPresent
+            readonly property var battery: SystemTelemetry.battery
+            readonly property bool hasBattery: SystemTelemetry.hasBattery
             readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
-            readonly property int charge: hasBattery ? Math.round(battery.percentage * 100) : 0
+            readonly property int charge: SystemTelemetry.charge
             property int pendingProfile: -1
             property string profileError: ""
             readonly property var modes: [
                 { profile: PowerProfile.PowerSaver, text: qsTr("Power Saver") },
                 { profile: PowerProfile.Balanced, text: qsTr("Balanced") },
                 { profile: PowerProfile.Performance, text: qsTr("Performance") }
-            ].filter(entry => entry.profile !== PowerProfile.Performance || PowerProfiles.hasPerformanceProfile)
+            ].filter(entry => entry.profile !== PowerProfile.Performance || SystemTelemetry.hasPerformanceProfile)
 
             Connections {
-                target: PowerProfiles
+                target: SystemTelemetry
                 function onProfileChanged(): void {
-                    if (powerPage.pendingProfile !== PowerProfiles.profile) return;
+                    if (powerPage.pendingProfile !== SystemTelemetry.profile) return;
                     powerPage.pendingProfile = -1;
                     profileTimeout.stop();
                 }
@@ -997,6 +974,8 @@ ColumnLayout {
                     powerPage.profileError = qsTr("Could not confirm the power mode.");
                 }
             }
+            readonly property bool profileUnavailable: SystemTelemetry.profileMonitored
+                ? SystemTelemetry.profile < 0 : !!profiles.error
             ReadCommand { id: profiles; argv: ["powerprofilesctl", "get"]; jsonResponse: false }
             ReadCommand { id: inhibit; argv: ["systemd-inhibit", "--version"]; jsonResponse: false }
             Label {
@@ -1011,7 +990,7 @@ ColumnLayout {
                 label: qsTr("Battery")
                 description: !powerPage.hasBattery ? qsTr("No battery detected.")
                     : powerPage.charging ? qsTr("Charging")
-                    : UPower.onBattery ? qsTr("On battery") : qsTr("Plugged in")
+                    : SystemTelemetry.usingBattery ? qsTr("On battery") : qsTr("Plugged in")
                 detail: RowLayout {
                     visible: powerPage.hasBattery
                     ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: powerPage.charge }
@@ -1021,22 +1000,22 @@ ColumnLayout {
             SettingRow {
                 objectName: "power-profile"
                 label: qsTr("Power mode")
-                description: powerPage.profileError || (profiles.error ? qsTr("Power profile service is unavailable.")
+                description: powerPage.profileError || (powerPage.profileUnavailable ? qsTr("Power profile service is unavailable.")
                     : powerPage.pendingProfile >= 0 ? qsTr("Changing power mode…") : qsTr("Balance responsiveness and battery life."))
                 detail: SettingsComboBox {
                     Accessible.name: qsTr("Power mode")
                     model: powerPage.modes
                     textRole: "text"
                     valueRole: "profile"
-                    currentIndex: indexOfValue(PowerProfiles.profile)
-                    displayText: powerPage.modes.find(entry => entry.profile === PowerProfiles.profile)?.text || ""
-                    enabled: !!profiles.value && powerPage.pendingProfile < 0
+                    currentIndex: indexOfValue(SystemTelemetry.profile)
+                    displayText: powerPage.modes.find(entry => entry.profile === SystemTelemetry.profile)?.text || ""
+                    enabled: (SystemTelemetry.profileMonitored ? SystemTelemetry.profile >= 0 : !!profiles.value) && powerPage.pendingProfile < 0
                     onActivated: {
-                        if (currentValue === PowerProfiles.profile) return;
+                        if (currentValue === SystemTelemetry.profile) return;
                         powerPage.profileError = "";
                         powerPage.pendingProfile = currentValue;
                         profileTimeout.restart();
-                        PowerProfiles.profile = currentValue;
+                        SystemTelemetry.setProfile(currentValue);
                     }
                 }
             }
@@ -1046,10 +1025,9 @@ ColumnLayout {
                 description: shellPresentation?.adaptivePresentationStatus ?? qsTr("Full quality — power state unavailable.")
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Adaptive presentation")
-                    enabled: !!root.preferences?.writable
-                    checked: root.preferences?.busy && root.preferences.draft?.adaptivePresentation !== undefined
-                        ? root.preferences.draft.adaptivePresentation
-                        : root.preferences?.values?.adaptivePresentation === true
+                    enabled: !!root.preferences?.editable
+                    checked: (root.preferences?.draft?.adaptivePresentation
+                        ?? root.preferences?.values?.adaptivePresentation) === true
                     onToggled: root.preferences?.propose("adaptivePresentation", checked)
                 }
             }
@@ -1064,7 +1042,7 @@ ColumnLayout {
                 objectName: "awake"
                 label: qsTr("Keep awake")
                 description: DesktopControls.caffeineError || (inhibit.error ? qsTr("Idle inhibition is unavailable.")
-                    : qsTr("Temporarily prevent idle sleep."))
+                    : qsTr("Temporarily prevent idle dimming, automatic locking and sleep."))
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Keep awake")
                     enabled: !!inhibit.value
@@ -1189,6 +1167,11 @@ ColumnLayout {
                         placeholderText: qsTr("Filter shortcuts")
                         Accessible.name: placeholderText
                     }
+                    SettingsActionButton {
+                        text: qsTr("Refresh shortcuts")
+                        enabled: !binds.running
+                        onClicked: binds.refresh()
+                    }
                     ListView {
                         id: shortcutList
                         Layout.fillWidth: true
@@ -1201,7 +1184,9 @@ ColumnLayout {
                             const keys = ["Shift", "Caps Lock", "Ctrl", "Alt", "Mod2", "Mod3", "Super", "Mod5"]
                                 .filter((_, i) => binding.modmask & (1 << i));
                             const key = typeof binding.key === "string" && binding.key ? binding.key
-                                : Number.isInteger(binding.keycode) && binding.keycode > 0 ? "code:" + binding.keycode : "";
+                                : Number.isInteger(binding.keycode) && binding.keycode >= 10 && binding.keycode <= 19
+                                    ? String((binding.keycode - 9) % 10) + " (code:" + binding.keycode + ")"
+                                    : Number.isInteger(binding.keycode) && binding.keycode > 0 ? "code:" + binding.keycode : "";
                             if (!key) return null;
                             const title = typeof binding.description === "string" && binding.description
                                 ? binding.description.slice(0, 160) : binding.dispatcher.slice(0, 100);
@@ -1328,18 +1313,32 @@ ColumnLayout {
                                 { key: "showExternalActivities", name: qsTr("Tracked tasks") },
                                 { key: "adaptivePresentation", name: qsTr("Adaptive presentation") },
                                 { key: "autoDndWhileFocusing", name: qsTr("DND during Focus Timer") },
-                                { key: "autoDndWhileFullscreen", name: qsTr("DND during fullscreen") }
+                                { key: "autoDndWhileFullscreen", name: qsTr("DND during fullscreen") },
+                                { key: "showTray", name: qsTr("System tray") },
+                                { key: "showConnectivity", name: qsTr("Connection status") },
+                                { key: "showBattery", name: qsTr("Battery indicator") },
+                                { key: "showClockSeconds", name: qsTr("Clock seconds") },
+                                { key: "showMediaPreview", name: qsTr("Media preview") },
+                                { key: "volumeOsd", name: qsTr("Volume feedback") },
+                                { key: "brightnessOsd", name: qsTr("Brightness feedback") },
+                                { key: "microphoneOsd", name: qsTr("Microphone feedback") },
+                                { key: "dashboardTab", name: qsTr("Control Center opening tab") }
                             ]
                             delegate: Label {
                                 required property var modelData
-                                readonly property bool current: root.preferences?.values?.[modelData.key] === true
-                                readonly property bool imported: root.preferences?.importPreview?.values?.[modelData.key] === true
+                                function display(value): string {
+                                    if (modelData.key !== "dashboardTab") return value ? qsTr("on") : qsTr("off");
+                                    return ({ Home: qsTr("Home"), Notifications: qsTr("Alerts"), System: qsTr("System"),
+                                        Power: qsTr("Power"), Config: qsTr("Config") })[value] ?? qsTr("Home");
+                                }
+                                readonly property string current: display(root.preferences?.values?.[modelData.key])
+                                readonly property string imported: display(root.preferences?.importPreview?.values?.[modelData.key])
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
                                 text: current === imported ? qsTr("%1 stays %2").arg(modelData.name)
-                                    .arg(current ? qsTr("on") : qsTr("off"))
+                                    .arg(current)
                                     : qsTr("%1 changes from %2 to %3").arg(modelData.name)
-                                        .arg(current ? qsTr("on") : qsTr("off")).arg(imported ? qsTr("on") : qsTr("off"))
+                                        .arg(current).arg(imported)
                             }
                         }
                     }
@@ -1362,7 +1361,7 @@ ColumnLayout {
                 title: qsTr("Restore previous preferences?")
                 standardButtons: Dialog.Ok | Dialog.Cancel
                 contentItem: Label {
-                    text: qsTr("This restores only Rice Settings layout, animation, adaptive presentation, and notification preferences.")
+                    text: qsTr("Restore the previous saved preferences for layout, appearance, desktop shell, and notifications.")
                     wrapMode: Text.Wrap
                 }
                 onAccepted: root.preferences?.restore()
@@ -1443,7 +1442,7 @@ ColumnLayout {
             SettingRow {
                 objectName: "settings-preferences"
                 label: qsTr("Settings preferences")
-                description: root.preferences?.issue || qsTr("Restore the previous saved layout, animation, adaptive presentation, and notification preferences.")
+                description: qsTr("Restore the previous saved preferences for layout, appearance, desktop shell, and notifications.")
                 detail: RowLayout {
                     SettingsActionButton {
                         text: qsTr("Re-read")
@@ -1465,7 +1464,7 @@ ColumnLayout {
                 detail: RowLayout {
                     SettingsActionButton {
                         text: qsTr("Import…")
-                        enabled: !!root.preferences?.writable
+                        enabled: !!root.preferences?.editable
                         onClicked: importPreferences.open()
                     }
                     SettingsActionButton {
@@ -1722,6 +1721,7 @@ ColumnLayout {
 
         function refresh(): void {
             if (running) return;
+            value = null;
             buffer = "";
             error = "";
             running = true;

@@ -6,10 +6,11 @@ import subprocess
 import tempfile
 import unittest
 
-from qml_fixture import SHELL, copy_component, isolated_qs_env, offline_material
+from qml_fixture import SHELL, copy_component, isolated_qs_env, offline_material, requires_quickshell
 from test_island_monitor_dispatch import extract_qml_block
 
 
+@requires_quickshell
 class ShellMotionPreferenceTest(unittest.TestCase):
     def test_saved_preference_loads_and_updates_with_settings_closed(self):
         host = (SHELL / "settings/SettingsHost.qml").read_text()

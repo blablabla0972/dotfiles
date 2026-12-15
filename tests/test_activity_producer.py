@@ -10,7 +10,7 @@ import tempfile
 import time
 import unittest
 
-from qml_fixture import copy_component, isolated_qs_env
+from qml_fixture import copy_component, isolated_qs_env, requires_quickshell
 from test_island_monitor_dispatch import extract_qml_block
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -197,12 +197,54 @@ print('InvocationID=' + open(os.environ['ACT_IDENTITY']).read())
                     pass
                 os.waitpid(pid, 0)
 
+    def test_direct_interactive_cancellation_reaches_grandchild(self):
+        import pty
+        import select
+        for sig in (signal.SIGINT, signal.SIGQUIT):
+            with self.subTest(sig=sig):
+                pid, fd = pty.fork()
+                if pid == 0:
+                    script = ("import subprocess, sys; subprocess.run([sys.executable, '-c', "
+                              "'import time, signal; signal.signal(signal.SIGINT, signal.SIG_IGN); "
+                              "print(12345, flush=True); time.sleep(30)'])")
+                    os.execvpe(CLI[0], CLI + ["run", "--kind", "task", "--title", "Test",
+                               "--", sys.executable, "-c", script], self.env)
+                status = None
+                try:
+                    self.assertTrue(select.select([fd], [], [], 5)[0])
+                    self.assertIn(b"12345", os.read(fd, 4096))
+                    os.kill(pid, sig)
+                    deadline = time.monotonic() + 6
+                    while time.monotonic() < deadline:
+                        if os.waitpid(pid, os.WNOHANG)[0]:
+                            status = True
+                            break
+                        time.sleep(.05)
+                    self.assertTrue(status)
+                    self.assertEqual(self.writes()[-1][1]["status"], "cancelled")
+                    # EOF/EIO means neither descendant still holds the slave.
+                    self.assertTrue(select.select([fd], [], [], 1)[0])
+                    try:
+                        while os.read(fd, 4096):
+                            self.assertTrue(select.select([fd], [], [], 1)[0])
+                    except OSError as exc:
+                        self.assertEqual(exc.errno, 5)
+                finally:
+                    os.close(fd)
+                    if status is None:
+                        try:
+                            os.killpg(pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        os.waitpid(pid, 0)
+
     def test_list_explicit_pid(self):
         result = self.call("--pid", str(os.getpid()), "list")
         self.assertTrue(json.loads(result.stdout)["ok"])
         self.assertEqual(self.rows()[0], ["ipc", "--pid", str(os.getpid()), "call", "rice", "activityList"])
 
 
+@requires_quickshell
 class RealProducerTest(unittest.TestCase):
     def test_isolated_ipc(self):
         binary = shutil.which("quickshell")

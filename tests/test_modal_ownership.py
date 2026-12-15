@@ -36,7 +36,10 @@ class ModalOwnershipTest(unittest.TestCase):
 import "./IslandState.js" as IslandState
 Item {
     id: root
+    property int modalGeneration: 0
     property var islandInstances: [left, right]
+    property var barInstances: [tray]
+    QtObject { id: tray; property bool trayFocused: false; function releaseTray() { trayFocused = false; } }
     property var fakeScreens: [screenA, screenB]
     property var launcherInstances: [launcher]
     property var powerMenuInstances: [power]
@@ -84,7 +87,10 @@ Item {
             if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
             else { dashboardExpanded = true; dashboardCurrentTab = tab; }
         }
-        function toggleSideDrawer(type) { drawer = drawer === type ? "" : type; }
+        function toggleSideDrawer(type) {
+            if (!dashboardExpanded || dashboardCurrentTab !== "Home") toggleDashboard("Home");
+            drawer = drawer === type ? "" : type;
+        }
     }
     QtObject {
         id: right
@@ -100,7 +106,10 @@ Item {
             if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
             else { dashboardExpanded = true; dashboardCurrentTab = tab; }
         }
-        function toggleSideDrawer(type) { drawer = drawer === type ? "" : type; }
+        function toggleSideDrawer(type) {
+            if (!dashboardExpanded || dashboardCurrentTab !== "Home") toggleDashboard("Home");
+            drawer = drawer === type ? "" : type;
+        }
     }
     QtObject {
         id: launcher
@@ -134,6 +143,9 @@ Item {
             right.activityExpanded = true;
             if (!root.hasInteractiveModal()) throw new Error("Expanded activity must own the modal");
             root.toggleLauncher(screenA);
+            tray.trayFocused = true;
+            root.dismissOtherModals(launcher);
+            if (tray.trayFocused) throw Error("Launcher must release tray focus");
             if (right.activityExpanded || !launcher.visible)
                 throw new Error("Launcher must release activity focus and dismissal surface");
             root.toggleLauncher(screenA);

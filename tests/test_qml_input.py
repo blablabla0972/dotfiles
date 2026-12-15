@@ -45,8 +45,10 @@ class QmlInputTests(unittest.TestCase):
                 config = base / '.config/hypr'
                 config.mkdir(parents=True)
                 (config / 'current_wallpaper').symlink_to(target)
-                js = 'const root={configHome:process.env.XDG_CONFIG_HOME}; const Quickshell={env:k=>process.env[k]}; console.log(JSON.stringify(' + command + '));'
-                argv = json.loads(subprocess.check_output(['node', '-e', js], env=environment(base), text=True))
+                env = dict(environment(base), XDG_PICTURES_DIR=str(library.parent))
+                resolved = subprocess.check_output(['bash', str(SOURCE.with_name('wallpaper-library.sh'))], env=env)
+                js = 'const root={configHome:process.env.XDG_CONFIG_HOME, libraryRoot:process.argv[1]}; console.log(JSON.stringify(' + command + '));'
+                argv = json.loads(subprocess.check_output(['node', '-e', js, os.fsdecode(resolved[:-1])], env=env, text=True))
                 result = subprocess.run(argv, capture_output=True, timeout=3)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, os.fsencode(alias) + b'\0')

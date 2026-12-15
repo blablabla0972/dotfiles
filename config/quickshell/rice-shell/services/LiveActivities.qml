@@ -16,6 +16,32 @@ QtObject {
     property var publishedTasks: []
     property var focus: null
     property var stopwatch: null
+    property int completedMinutes: 0
+    property string lastWatch: ""
+    readonly property string splitSummary: stopwatch?.splits?.length ? describeSplit(stopwatch.splits) : ""
+    function describeSplit(splits): string {
+        const last = splits?.[splits.length - 1];
+        return last ? last.label + " · " + State.formatDuration(last.interval, true) : "";
+    }
+    readonly property bool persistWatch: Quickshell.env("RICE_PERSIST_STOPWATCH") === "1"
+        && (Quickshell.env("XDG_RUNTIME_DIR") || "").startsWith("/")
+    property FileView bootIdentity: FileView {
+        path: root.persistWatch ? "/proc/sys/kernel/random/boot_id" : ""
+        blockAllReads: true
+        preload: false
+        printErrors: false
+    }
+    property FileView watchFile: FileView {
+        path: root.persistWatch ? Quickshell.env("XDG_RUNTIME_DIR") + "/rice-stopwatch.json" : ""
+        preload: false
+        printErrors: false
+        blockAllReads: true
+        blockWrites: true
+        atomicWrites: true
+        onSaveFailed: root.storageError = qsTr("Stopwatch could not be saved")
+        onSaved: root.storageError = ""
+    }
+    property string storageError: ""
     property double stopwatchGeneration: 0
     readonly property bool stopwatchTicking: stopwatch?.status === "running"
     property bool restored: false
@@ -45,7 +71,9 @@ QtObject {
         const elapsedMs = State.stopwatchElapsed(stopwatch, stopwatchTicking ? bootMs : stopwatch.updatedAt);
         return Object.assign({}, stopwatch, { title: qsTr("Stopwatch"), elapsedMs,
             time: State.formatDuration(Math.floor(elapsedMs / 1000) * 1000, true),
-            capabilities: [stopwatchTicking ? "pause" : "resume", "end"] });
+            subtitle: storageError || splitSummary,
+            capabilities: [stopwatchTicking ? "pause" : "resume", "end"].concat(
+                stopwatchTicking && (stopwatch.splits?.length ?? 0) < 32 ? ["split"] : []) });
     }
     readonly property var activities: publishedTasks.concat(focusActivity || [], stopwatchActivity || [], recording || [])
 
@@ -71,18 +99,30 @@ QtObject {
     }
 
     function restore(): void {
-        const savedStopwatch = "stopwatchJson" in root.storage ? root.storage.stopwatchJson : "";
+        completedMinutes = root.storage.completedMinutes ?? 0;
+        lastWatch = root.storage.lastWatch ?? "";
+        let savedStopwatch = root.storage.stopwatchJson ?? "";
+        if (persistWatch && !savedStopwatch) {
+            try {
+                const saved = JSON.parse(watchFile.text() || "null");
+                if (saved?.boot && saved.boot === bootIdentity.text().trim()) savedStopwatch = saved.row;
+            } catch (_) {}
+        }
         if (root.storage.focusJson || savedStopwatch) {
             const now = readBootTime();
             if (now >= 0 && root.storage.focusJson) setFocus(State.restoreFocus(root.storage.focusJson, now));
             if (now >= 0 && savedStopwatch) setStopwatch(State.restoreStopwatch(savedStopwatch, now));
         }
-        if (root.storage.externalJson) registry = State.sweep(JSON.parse(root.storage.externalJson), Date.now());
+        if (root.storage.externalJson) registry = State.restoreExternal(root.storage.externalJson, readBootTime(), Date.now());
         syncOutputs();
         restored = true;
     }
 
     function setFocus(row): void {
+        if (row?.status === "completed") {
+            completedMinutes = row.duration / 60000;
+            if ("completedMinutes" in storage) storage.completedMinutes = completedMinutes;
+        }
         focus = row;
         root.storage.focusJson = row ? JSON.stringify(row) : "";
     }
@@ -101,7 +141,17 @@ QtObject {
     function setStopwatch(row): void {
         stopwatch = row;
         if (row) stopwatchGeneration = row.generation;
-        if ("stopwatchJson" in root.storage) root.storage.stopwatchJson = row ? JSON.stringify(row) : "";
+        const json = row ? JSON.stringify(row) : "";
+        if ("stopwatchJson" in root.storage) root.storage.stopwatchJson = json;
+        if (persistWatch) watchFile.setText(row ? JSON.stringify({ boot: bootIdentity.text().trim(), row: json }) : "");
+    }
+
+    function split(label: string): bool {
+        if (!stopwatchTicking) return false;
+        const next = State.markSplit(stopwatch, readBootTime(), label);
+        if (next === stopwatch) return false;
+        setStopwatch(next);
+        return true;
     }
 
     function startStopwatch(monitor: string): string {
@@ -109,6 +159,8 @@ QtObject {
         const now = readBootTime();
         const row = State.stopwatchStart(now, State.owner(monitor, outputs, focusedOutput), stopwatchGeneration);
         if (!row) return qsTr("Cannot start the stopwatch.");
+        lastWatch = "";
+        if ("lastWatch" in storage) storage.lastWatch = "";
         setStopwatch(row);
         return "";
     }
@@ -123,7 +175,18 @@ QtObject {
             const next = State.focusCommand(focus, action, now);
             if (next !== focus) setFocus(next);
         } else if (key === State.identity(stopwatch) && stopwatchActivity?.capabilities.includes(action)) {
-            const next = State.stopwatchCommand(stopwatch, action, action === "end" ? bootMs : readBootTime());
+            if (action === "split") {
+                split(qsTr("Lap %1").arg((stopwatch.splits?.length ?? 0) + 1));
+                return;
+            }
+            const now = readBootTime();
+            if (action === "end") {
+                lastWatch = qsTr("Last · %1").arg(State.formatDuration(
+                    State.stopwatchElapsed(stopwatch, now >= 0 ? now : bootMs), true));
+                if (splitSummary) lastWatch += " · " + splitSummary;
+                if ("lastWatch" in storage) storage.lastWatch = lastWatch;
+            }
+            const next = State.stopwatchCommand(stopwatch, action, now);
             if (next !== stopwatch) setStopwatch(next);
         }
     }
@@ -132,7 +195,7 @@ QtObject {
 
     function external(action: string, payload: string): string {
         const previousRows = registry.rows;
-        const next = State.request(registry, action, payload, Date.now(), outputs, focusedOutput);
+        const next = State.request(registry, action, payload, readBootTime(), outputs, focusedOutput, Date.now());
         registry = next.registry;
         if (registry.rows !== previousRows) {
             root.storage.externalJson = JSON.stringify(registry);
@@ -142,7 +205,9 @@ QtObject {
     }
 
     function list(): string {
-        const tasks = State.sweep(registry, Date.now()).rows;
+        const now = readBootTime();
+        const offset = Date.now() - now;
+        const tasks = State.sweep(registry, now).rows.map(row => State.civilRow(row, offset));
         return JSON.stringify({ ok: true, activities: tasks.concat(focusActivity || [], stopwatchActivity || [], recording || []) });
     }
 
@@ -205,17 +270,15 @@ QtObject {
         repeat: true
         running: !!root.focus || root.stopwatchTicking || root.recorderTicking || root.publishedTasks.length > 0
         onTriggered: {
-            if (root.focus || root.stopwatchTicking || root.recorderTicking) {
-                const now = root.readBootTime();
-                if (now >= 0 && root.focus) {
-                    const row = State.focusCommand(root.focus, "tick", now);
-                    if (State.terminal.includes(row.status) && row.expiresAt <= now) root.setFocus(null);
-                    else if (row !== root.focus) root.setFocus(row);
-                }
+            const now = root.readBootTime();
+            if (now >= 0 && root.focus) {
+                const row = State.focusCommand(root.focus, "tick", now);
+                if (State.terminal.includes(row.status) && row.expiresAt <= now) root.setFocus(null);
+                else if (row !== root.focus) root.setFocus(row);
             }
             if (root.publishedTasks.length) {
                 const before = root.registry.rows;
-                root.registry = State.sweep(root.registry, Date.now());
+                root.registry = State.sweep(root.registry, now);
                 if (before.length !== root.registry.rows.length
                         || before.some((row, index) => row !== root.registry.rows[index])) {
                     root.storage.externalJson = JSON.stringify(root.registry);

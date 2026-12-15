@@ -25,10 +25,11 @@ Rectangle {
     readonly property int currentYear: now.getFullYear()
     readonly property int currentMonth: now.getMonth()
     readonly property int currentDay: now.getDate()
-    readonly property string monthName: Qt.formatDateTime(now, "MMMM yyyy")
+    readonly property string monthName: Qt.locale().toString(now, "MMMM yyyy")
 
     property string agendaStatus: "loading"
     property var agendaEvents: []
+    property bool agendaStale: false
 
     Timer {
         interval: 60000
@@ -40,7 +41,7 @@ Rectangle {
 
     Process {
         id: agendaReader
-        command: ["python3", Quickshell.shellDir + "/dashboard/calendar_events.py"]
+        command: ["/usr/bin/timeout", "--kill-after=1s", "5s", "python3", Quickshell.shellDir + "/dashboard/calendar_events.py"]
         stdout: StdioCollector { id: agendaOutput }
         onExited: code => {
             try {
@@ -48,9 +49,10 @@ Rectangle {
                 const agenda = JSON.parse(agendaOutput.text);
                 root.agendaStatus = agenda.status;
                 root.agendaEvents = agenda.events ?? [];
+                root.agendaStale = false;
             } catch (error) {
-                root.agendaStatus = "error";
-                root.agendaEvents = [];
+                root.agendaStatus = code === 137 || code === 124 ? "timeout" : "error";
+                root.agendaStale = root.agendaEvents.length > 0;
             }
         }
     }
@@ -85,7 +87,8 @@ Rectangle {
             spacing: 0
 
             Repeater {
-                model: ["M", "T", "W", "T", "F", "S", "S"]
+                // Qt's C locale uses digits for narrow day names, indistinguishable from dates.
+                model: Qt.locale().name === "C" ? ["M", "T", "W", "T", "F", "S", "S"] : Array.from({length: 7}, (_, i) => Qt.locale().dayName(i + 1, Locale.NarrowFormat))
 
                 Text {
                     required property string modelData
@@ -153,7 +156,7 @@ Rectangle {
                             color: {
                                 if (cellItem.isToday) return Tokens.on_accent;
                                 if (cellItem.isCurrentMonth) return Tokens.text_primary;
-                                return Qt.rgba(Tokens.text_secondary.r, Tokens.text_secondary.g, Tokens.text_secondary.b, 0.58);
+                                return Tokens.text_secondary;
                             }
                         }
                     }
@@ -173,9 +176,13 @@ Rectangle {
 
         Text {
             Layout.fillWidth: true
-            visible: root.agendaStatus !== "loading" && root.agendaEvents.length === 0
-            text: root.agendaStatus === "ok" ? qsTr("No upcoming events")
+            visible: root.agendaStatus !== "ok" || root.agendaEvents.length === 0
+            text: root.agendaStatus === "loading" ? qsTr("Loading calendar…")
+                : root.agendaStale ? qsTr("Calendar refresh failed; events may be outdated.")
+                : root.agendaStatus === "timeout" ? qsTr("Calendar refresh timed out.")
+                : root.agendaStatus === "ok" ? qsTr("No upcoming events")
                 : root.agendaStatus === "missing" ? qsTr("No calendar configured")
+                : root.agendaStatus === "unsupported" ? qsTr("Calendar contains unsupported recurring changes.")
                 : qsTr("Calendar events unavailable.")
             wrapMode: Text.Wrap
             font.family: Tokens.fontFamily

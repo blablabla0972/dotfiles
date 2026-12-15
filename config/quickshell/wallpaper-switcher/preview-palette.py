@@ -16,6 +16,9 @@ tokens_path = Path(__file__).resolve().parents[2] / 'rice/theme/derive_tokens.py
 tokens_spec = importlib.util.spec_from_file_location('rice_preview_tokens', tokens_path)
 tokens = importlib.util.module_from_spec(tokens_spec)
 tokens_spec.loader.exec_module(tokens)
+cache_spec = importlib.util.spec_from_file_location('rice_cache_retention', tokens_path.with_name('cache_retention.py'))
+cache_retention = importlib.util.module_from_spec(cache_spec)
+cache_spec.loader.exec_module(cache_retention)
 
 SCHEMA_VERSION = 1
 CONFIG_CONTENT = '[config.wallpaper]\nset = false\ncommand = ""\n\n[templates]\n'
@@ -47,12 +50,7 @@ def get_matugen_identity():
 
 def compute_image_sha256(path: Path) -> str:
     with open(path, 'rb') as f:
-        if hasattr(hashlib, 'file_digest'):
-            return hashlib.file_digest(f, 'sha256').hexdigest()
-        hasher = hashlib.sha256()
-        while chunk := f.read(65536):
-            hasher.update(chunk)
-        return hasher.hexdigest()
+        return hashlib.file_digest(f, 'sha256').hexdigest()
 
 
 def compute_cache_key(image_hash: str, mode: str, real_path: str, stat_id: str, neutral: dict) -> str:
@@ -94,6 +92,7 @@ def write_cached_swatches(cache_path: Path, swatches: list) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, cache_path)
         temporary = None
+        cache_retention.prune(cache_path.parent, 256)
     except (OSError, ValueError):
         pass
     finally:

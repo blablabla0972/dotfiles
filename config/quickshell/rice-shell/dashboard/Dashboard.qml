@@ -82,7 +82,8 @@ Item {
         drawerReturnFocus = null;
         activeSideDrawer = "";
         tabScroll.contentY = 0;
-        if (expanded && !reduceMotion) tabEntrance.restart();
+        // Keep the current entrance moving when tabs change again mid-flight.
+        if (expanded && !reduceMotion && !tabEntrance.running) tabEntrance.restart();
     }
     onActiveSideDrawerChanged: {
         if (activeSideDrawer.length > 0) renderedSideDrawer = activeSideDrawer;
@@ -294,6 +295,35 @@ Item {
                         transform: Translate {
                             y: -14 * (1 - tabStage.reveal)
                                 + (dashboardWindow.reduceMotion ? 0 : 4) * (1 - dashboardWindow.tabEntranceProgress)
+                        }
+
+                        Connections {
+                            target: dashboardWindow.Window.window
+                            function onActiveFocusItemChanged(): void { focusReveal.reveal(); }
+                        }
+
+                        Connections {
+                            id: focusReveal
+                            target: tabScroll
+                            // Wait for responsive layouts to position the focused item.
+                            function onHeightChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function onWidthChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function onContentHeightChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function reveal(): void {
+                                if (!tabScroll.interactive) return;
+                                const item = dashboardWindow.Window.window?.activeFocusItem;
+                                for (let ancestor = item; ancestor; ancestor = ancestor.parent) {
+                                    if (ancestor !== tabContent) continue;
+                                    const top = item.mapToItem(tabContent, 0, 0).y;
+                                    const bottom = top + item.height;
+                                    if (top < tabScroll.contentY)
+                                        tabScroll.contentY = Math.max(0, top - Tokens.spaceXs);
+                                    else if (bottom > tabScroll.contentY + tabScroll.height)
+                                        tabScroll.contentY = Math.min(Math.max(0, tabScroll.contentHeight - tabScroll.height),
+                                            bottom - tabScroll.height + Tokens.spaceXs);
+                                    return;
+                                }
+                            }
                         }
 
                         Flickable {

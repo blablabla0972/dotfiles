@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import unittest
+import sys
 
 UNIT = {
     "test_adaptive_tokens", "test_dashboard_home_redesign", "test_idle_telemetry",
@@ -33,13 +34,21 @@ def flatten(suite):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", choices=("unit", "integration", "wayland", "list"))
+    parser.add_argument("profile", choices=("unit", "integration", "wayland", "list", "performance"))
     args = parser.parse_args()
-    tests = list(flatten(unittest.defaultTestLoader.discover(str(Path(__file__).parent))))
+    loader = unittest.TestLoader()
+    pattern = "test_dashboard_motion.py" if args.profile == "performance" else "test*.py"
+    tests = list(flatten(loader.discover(str(Path(__file__).parent), pattern=pattern)))
+    if loader.errors:
+        print(*loader.errors, file=sys.stderr)
+        return 1
+    if args.profile == "performance":
+        result = unittest.TextTestRunner(verbosity=2).run(unittest.TestSuite(tests))
+        return int(not result.wasSuccessful() or bool(result.skipped) or not result.testsRun)
     if args.profile == "list":
         for group in ("unit", "integration", "wayland"):
             print(f"{group}: {sum(classify(t.id()) == group for t in tests)} tests")
-        return int(any(isinstance(t, unittest.loader._FailedTest) for t in tests))
+        return 0
     selected = unittest.TestSuite(t for t in tests if classify(t.id()) == args.profile)
     result = unittest.TextTestRunner(verbosity=2).run(selected)
     return int(not result.wasSuccessful())

@@ -100,8 +100,8 @@ Item {
                     color: root.sampleHealthy ? Tokens.accent : Tokens.text_secondary
                 }
                 Text {
-                    text: root.sampleHealthy ? "Live · 5s"
-                        : root.hasSample ? "Stale · last sample" : "Waiting for data"
+                    text: root.sampleHealthy ? qsTr("Live · 5s")
+                        : root.hasSample ? qsTr("Stale · last sample") : qsTr("Waiting for data")
                     font.pixelSize: 10
                     color: root.sampleHealthy ? Tokens.accent : Tokens.text_secondary
                 }

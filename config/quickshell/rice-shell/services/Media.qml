@@ -7,24 +7,47 @@ import Quickshell.Services.Mpris
 QtObject {
     id: root
 
-    // Determine active player dynamically: prioritize playing players
+    // A pin belongs to a particular live registration, never its list index.
+    readonly property var players: Mpris.players.values ?? []
+    property var pinnedPlayer: null
+    property var excluded: []
+    onPlayersChanged: {
+        if (!players.includes(pinnedPlayer)) pinnedPlayer = null;
+        excluded = excluded.filter(player => players.includes(player));
+    }
+    function choose(player): void {
+        pinnedPlayer = players.includes(player) && !excluded.includes(player) ? player : null;
+    }
+    function setExcluded(player, hidden: bool): void {
+        if (!players.includes(player)) return;
+        if (hidden && pinnedPlayer === player) pinnedPlayer = null;
+        excluded = excluded.filter(p => p !== player).concat(hidden ? [player] : []);
+    }
     readonly property MprisPlayer activePlayer: {
-        var players = Mpris.players.values;
-        if (!players || players.length === 0) return null;
-        for (var i = 0; i < players.length; i++) {
-            if (players[i].isPlaying) return players[i];
-        }
-        return players[0];
+        const eligible = players.filter(player => player && !excluded.includes(player));
+        if (pinnedPlayer && eligible.includes(pinnedPlayer)) return pinnedPlayer;
+        return eligible.find(player => player.isPlaying)
+            ?? eligible.find(player => hasUsableTrack(player))
+            ?? eligible.find(player => player.length > 0) ?? null;
+    }
+
+    function hasUsableTrack(player): bool {
+        if (!player) return false;
+        const title = String(player.trackTitle || "").trim();
+        const artist = String(player.trackArtist || "").trim();
+        const album = String(player.trackAlbum || "").trim();
+        return title.length > 0 || artist.length > 0 || album.length > 0 || String(player.trackArtUrl || "").length > 0;
     }
 
     readonly property bool hasPlayer: activePlayer !== null
     readonly property bool isPlaying: activePlayer ? activePlayer.isPlaying : false
-    readonly property string trackTitle: activePlayer ? (activePlayer.trackTitle || "Unknown Track") : ""
+    readonly property string trackTitle: activePlayer ? (activePlayer.trackTitle || activePlayer.identity || activePlayer.desktopEntry || qsTr("Media player")) : ""
     readonly property string trackArtist: activePlayer ? (activePlayer.trackArtist || "") : ""
     readonly property string trackAlbum: activePlayer ? (activePlayer.trackAlbum || "") : ""
     readonly property string trackArtUrl: activePlayer ? (activePlayer.trackArtUrl || "") : ""
 
-    readonly property bool canToggle: activePlayer ? (activePlayer.canTogglePlaying || activePlayer.canPlay || activePlayer.canPause) : false
+    readonly property bool canToggle: activePlayer ? (activePlayer.canTogglePlaying
+        || (activePlayer.isPlaying ? activePlayer.canPause : activePlayer.canPlay)) : false
     readonly property bool canNext: activePlayer ? activePlayer.canGoNext : false
     readonly property bool canPrev: activePlayer ? activePlayer.canGoPrevious : false
     readonly property real position: activePlayer && isFinite(activePlayer.position)

@@ -1,7 +1,7 @@
 .pragma library
 
-// The producer clock only admits recent starts. Closed generations stay known until
-// they fall outside that window, even if the wall clock moves backwards.
+// Only admission uses civil time. All durations, including replay protection,
+// use elapsed boot time. Remember exact generations across civil clock jumps.
 const startWindow = 60000;
 const terminalHold = 4000;
 const maxLifetime = 7200000;
@@ -11,7 +11,7 @@ const live = ["running", "paused"];
 const priorities = { recording: 0, privacy: 1, focus: 2, stopwatch: 3, device: 4 };
 
 function registry() {
-    return { rows: [], closed: Object.create(null), now: 0, second: -1, writes: 0 };
+    return { bootClock: true, rows: [], closed: Object.create(null), recent: [], now: 0, second: -1, writes: 0 };
 }
 
 function identity(row) {
@@ -39,6 +39,24 @@ function forOutput(rows, monitor) {
     });
 }
 
+function civilRow(row, offset) {
+    return Object.assign({}, row, { createdAt: row.createdAt + offset,
+        updatedAt: row.updatedAt + offset, expiresAt: row.expiresAt + offset });
+}
+
+function restoreExternal(json, clock, wall) {
+    let saved;
+    try { saved = JSON.parse(json); } catch (_) { return registry(); }
+    if (!Array.isArray(saved?.rows) || !saved.closed || clock < 0) return registry();
+    if (saved.bootClock) return saved.now > clock ? registry() : sweep(saved, clock);
+    // A hot reload can still carry the former wall-clock representation.
+    const migrated = registry();
+    migrated.rows = saved.rows.map(row => civilRow(row, clock - wall));
+    for (const id of Object.keys(saved.closed))
+        migrated.closed[id + ":" + saved.closed[id]] = clock + startWindow + 5000;
+    return sweep(migrated, clock);
+}
+
 function sweep(state, clock) {
     const now = Math.max(clock, state.now);
     const closed = Object.assign(Object.create(null), state.closed);
@@ -46,18 +64,20 @@ function sweep(state, clock) {
     for (const row of state.rows) {
         if (terminal.includes(row.status) && row.expiresAt <= now) continue;
         if (live.includes(row.status) && row.expiresAt <= now) {
-            closed[row.id] = row.generation;
+            closed[row.id + ":" + row.generation] = now + startWindow + 5000;
             if (row.expiresAt + terminalHold > now)
                 rows.push(Object.assign({}, row, { status: "expired", expiresAt: row.expiresAt + terminalHold }));
         } else {
             rows.push(row);
         }
     }
-    for (const id of Object.keys(closed)) {
-        if (closed[id] < now - startWindow) delete closed[id];
-    }
+    // A clock correction can make a previously valid generation current again.
+    // Keep the last 256 retired identities without reserving live capacity.
+    const expired = Object.keys(closed).filter(id => closed[id] <= now);
+    for (const id of expired) delete closed[id];
+    const recent = expired.length ? (state.recent ?? []).concat(expired).slice(-256) : state.recent;
     const unchanged = rows.length === state.rows.length && rows.every((row, index) => row === state.rows[index]);
-    return Object.assign({}, state, { rows: unchanged ? state.rows : rows, closed, now });
+    return Object.assign({}, state, { rows: unchanged ? state.rows : rows, closed, recent, now });
 }
 
 function validString(value, limit, required = false) {
@@ -65,9 +85,10 @@ function validString(value, limit, required = false) {
         && (!required || value.trim().length > 0) && !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value);
 }
 
-function request(registry, action, payload, clock, outputs, focused) {
+function request(registry, action, payload, clock, outputs, focused, wall = clock) {
     let state = registry;
     const error = code => ({ registry: state, response: { ok: false, error: code } });
+    if (clock < 0) return error("clock-unavailable");
     if (typeof payload !== "string" || payload.length < 1 || payload.length > 4096) return error("invalid-size");
     let data;
     try { data = JSON.parse(payload); } catch (_) { return error("invalid-json"); }
@@ -97,6 +118,8 @@ function request(registry, action, payload, clock, outputs, focused) {
     state = sweep(state, now);
     state.second = second;
     state.writes = (registry.second === second ? registry.writes : 0) + 1;
+    const key = data.id + ":" + data.generation;
+    const retired = state.closed[key] !== undefined || state.recent?.includes(key);
     const index = state.rows.findIndex(row => row.id === data.id);
     const old = state.rows[index];
     let row;
@@ -106,8 +129,7 @@ function request(registry, action, payload, clock, outputs, focused) {
         if ("source" in data && !validString(data.source, 48, true)) return error("invalid-source");
         if ("monitor" in data && (!validString(data.monitor, 64, true) || !outputs.includes(data.monitor)))
             return error("invalid-monitor");
-        if (data.generation < now - startWindow || data.generation > now + 5000
-            || data.generation <= (state.closed[data.id] || 0)) return error("stale-generation");
+        if (data.generation < wall - startWindow || data.generation > wall + 5000 || retired) return error("stale-generation");
         if (old) return error("duplicate");
         if (state.rows.length >= 16 || Object.keys(state.closed).length + state.rows.length >= 256)
             return error("capacity");
@@ -120,7 +142,7 @@ function request(registry, action, payload, clock, outputs, focused) {
         };
         state.rows = state.rows.concat(row);
     } else {
-        if (!old) return error(data.generation <= (state.closed[data.id] || 0) ? "terminal" : "not-found");
+        if (!old) return error(retired ? "terminal" : "not-found");
         if (old.generation !== data.generation) return error("stale-generation");
         if (terminal.includes(old.status)) return error("terminal");
         if (data.revision <= old.revision) return error("stale-revision");
@@ -133,10 +155,10 @@ function request(registry, action, payload, clock, outputs, focused) {
         });
         state.rows = state.rows.slice();
         state.rows[index] = row;
-        if (ending) state.closed[row.id] = row.generation;
+        if (ending) state.closed[row.id + ":" + row.generation] = now + startWindow + 5000;
     }
     return { registry: state, response: { ok: true, id: row.id, generation: row.generation,
-        revision: row.revision, status: row.status, expiresAt: row.expiresAt } };
+        revision: row.revision, status: row.status, expiresAt: row.expiresAt + wall - now } };
 }
 
 function bootTime(text) {
@@ -221,18 +243,38 @@ function stopwatchCommand(row, action, now) {
         elapsed: stopwatchElapsed(row, now), updatedAt: now, revision: row.revision + 1 });
 }
 
+function markSplit(row, now, label) {
+    const splits = row?.splits ?? [];
+    if (!row || row.status !== "running" || !Number.isSafeInteger(now) || now < row.updatedAt
+            || !validString(label, 48, true) || splits.length >= 32) return row;
+    const total = stopwatchElapsed(row, now);
+    const interval = total - (splits[splits.length - 1]?.total ?? 0);
+    if (interval <= 0) return row;
+    return Object.assign({}, row, { splits: splits.concat({ label, interval, total }) });
+}
+
 function restoreStopwatch(json, now) {
-    if (typeof json !== "string" || json.length > 1024 || !Number.isSafeInteger(now) || now < 0) return null;
+    if (typeof json !== "string" || json.length > 8192 || !Number.isSafeInteger(now) || now < 0) return null;
     let row;
     try { row = JSON.parse(json); } catch (_) { return null; }
     if (!row || row.kind !== "stopwatch" || row.id !== "stopwatch" || row.source !== "Rice Shell"
-        || Object.keys(row).length !== 10 || !validString(row.monitor, 64)
+        || Object.keys(row).length !== ("splits" in row ? 11 : 10) || !validString(row.monitor, 64)
         || ![row.createdAt, row.updatedAt, row.elapsed, row.generation, row.revision].every(
             value => Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER)
         || row.generation <= row.createdAt || row.createdAt > row.updatedAt || row.updatedAt > now
         || row.elapsed > row.updatedAt - row.createdAt
         || (row.revision === 0 && row.updatedAt !== row.createdAt)
         || row.status !== (row.revision % 2 ? "paused" : "running")) return null;
+    if ("splits" in row) {
+        if (!Array.isArray(row.splits) || row.splits.length > 32) return null;
+        let total = 0;
+        for (const split of row.splits) {
+            if (!validString(split?.label, 48, true) || !Number.isSafeInteger(split.interval)
+                    || split.interval <= 0 || split.total !== total + split.interval
+                    || split.total > stopwatchElapsed(row, now)) return null;
+            total = split.total;
+        }
+    }
     return row;
 }
 

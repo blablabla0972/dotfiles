@@ -57,12 +57,26 @@ jobs:
           fi
           echo "/usr/lib/qt6/bin" >> "$GITHUB_PATH"
 
+      - name: Render the 24 Matugen palette cases
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 --max-time 90 \
+            https://github.com/InioX/matugen/releases/download/v4.2.0/matugen-4.2.0-x86_64.tar.gz -o matugen.tar.gz
+          echo "a2e3b50e49ed6439999ba3c252ed04fabd98ee4e9d12e5e5dff2e66370569751  matugen.tar.gz" | sha256sum -c -
+          mkdir -p matugen-bin
+          tar -xzf matugen.tar.gz -C matugen-bin matugen
+          echo "$RUNNER_TEMP/matugen-bin" >> "$GITHUB_PATH"
+          cd "$GITHUB_WORKSPACE"
+          PATH="$RUNNER_TEMP/matugen-bin:$PATH" python3 tests/check_palette_matrix.py --no-desktop
+
       - name: Verify unit test tools are available
         run: |
           command -v jq
           command -v lua
           command -v luac
           command -v qmllint
+          qmllint --version
           command -v node
 
       - name: Validate tracked Bash, Python, TOML, JSON, JSONC, Lua and QML
@@ -83,11 +97,3 @@ jobs:
             PATH="$RUNNER_TEMP/dotfiles-bin:$PATH" \
             PYTHONDONTWRITEBYTECODE=1 \
             python3 -m unittest discover -s tests -v
-
-      - name: Check real Matugen clients when installed
-        run: |
-          if command -v matugen >/dev/null; then
-            python3 -m unittest discover -s tests -p 'test_matugen_cache.py' -v
-          else
-            echo "SKIP real Matugen rendering: Matugen unavailable"
-          fi

@@ -6,6 +6,7 @@ import QtCore
 import Quickshell
 import Quickshell.Io
 import "DesktopControlTiming.js" as Timing
+import "ActivityState.js" as ActivityState
 
 QtObject {
     id: root
@@ -25,7 +26,7 @@ QtObject {
     function describeDnd(withTime: bool): string {
         const reasons = [];
         if (dndEnabled) reasons.push(withTime && dndUntil
-            ? qsTr("Manual until %1").arg(Qt.formatTime(new Date(dndUntil), "hh:mm")) : qsTr("Manual"));
+            ? qsTr("Manual until %1").arg(Qt.formatTime(new Date(dndDisplayUntil), "hh:mm")) : qsTr("Manual"));
         if (automaticDnd & 1) reasons.push(qsTr("Focus"));
         if (automaticDnd & 2) reasons.push(qsTr("Fullscreen"));
         return reasons.join(" · ");
@@ -37,6 +38,19 @@ QtObject {
         activeDndReasons = reasons;
         dndOverrides = overrides;
         expireTimedDnd();
+    }
+
+    property double dndDisplayUntil: 0
+    property FileView monotonicClock: FileView {
+        path: "/proc/uptime"
+        preload: false
+        printErrors: false
+        blockAllReads: true
+    }
+
+    function dndNow(): double {
+        monotonicClock.reload();
+        return ActivityState.bootTime(monotonicClock.text());
     }
 
     function setAutomaticDnd(reasons: int): void {
@@ -57,7 +71,10 @@ QtObject {
 
     function enableTimedDnd(minutes: int): void {
         if (minutes < 1 || minutes > 240) return;
-        dndUntil = Date.now() + minutes * 60000;
+        const now = dndNow();
+        if (now < 0) return;
+        dndUntil = now + minutes * 60000;
+        dndDisplayUntil = Date.now() + minutes * 60000;
         dndEnabled = true;
         dndTimer.interval = minutes * 60000;
         dndTimer.restart();
@@ -65,13 +82,15 @@ QtObject {
 
     function expireTimedDnd(): void {
         if (!dndUntil) return;
-        const remaining = dndUntil - Date.now();
+        const now = dndNow();
+        const remaining = now < 0 ? 0 : dndUntil - now;
         if (remaining <= 0) {
             dndTimer.stop();
             dndUntil = 0;
             dndEnabled = false;
         }
         else if (!dndTimer.running) {
+            dndDisplayUntil = Date.now() + remaining;
             dndTimer.interval = Math.min(remaining, 240 * 60000);
             dndTimer.start();
         }
@@ -104,13 +123,7 @@ QtObject {
 
     function recordNotification(notificationId: int, summary: string, body: string,
                                 appName: string, appIcon: string, lastGeneration: bool, actions, desktopEntry): void {
-        var existingIndex = -1;
-        for (var i = 0; i < notificationHistory.length; i++) {
-            if (notificationHistory[i].id === notificationId) {
-                existingIndex = i;
-                break;
-            }
-        }
+        const existingIndex = notificationHistory.findIndex(entry => entry.id === notificationId);
         if (lastGeneration && existingIndex >= 0) return;
 
         var entry = {
@@ -122,7 +135,9 @@ QtObject {
         };
         var history = notificationHistory.slice();
         if (existingIndex >= 0) history.splice(existingIndex, 1);
-        notificationHistory = [entry].concat(history).slice(0, 50);
+        history = [entry].concat(history);
+        notificationHistory = history.slice(0, 50);
+        for (const evicted of history.slice(50)) notificationDismissRequested(evicted.id);
     }
 
     function restoreNotificationHistory(entries): void {
@@ -249,6 +264,7 @@ QtObject {
     property bool manualNightLight: false
     property bool scheduledNightLight: false
     property double nightOverrideUntil: 0
+    property int nightOverrideOffset: 0
     readonly property bool nightLightRequested: nightScheduleEnabled && nightOverrideUntil === 0
         ? scheduledNightLight : manualNightLight
     property string nightLightError: ""
@@ -279,10 +295,14 @@ QtObject {
 
     function refreshNightSchedule(now: date): void {
         const next = Timing.scheduled(now, nightSettings.start, nightSettings.end);
-        const expired = nightOverrideUntil > 0 && now.getTime() >= nightOverrideUntil;
+        const expired = nightOverrideUntil > 0 && (now.getTime() >= nightOverrideUntil || next !== scheduledNightLight);
         if (next !== scheduledNightLight || expired) nightLightError = "";
         scheduledNightLight = next;
         if (expired) nightOverrideUntil = 0;
+        else if (nightOverrideUntil > 0 && nightOverrideOffset !== now.getTimezoneOffset()) {
+            nightOverrideOffset = now.getTimezoneOffset();
+            nightOverrideUntil = Timing.nextBoundary(now, nightSettings.start, nightSettings.end);
+        }
         syncNightLight();
     }
 
@@ -290,7 +310,9 @@ QtObject {
         nightLightError = "";
         manualNightLight = enabled;
         if (nightScheduleEnabled) {
-            nightOverrideUntil = Timing.nextBoundary(new Date(), nightSettings.start, nightSettings.end);
+            const now = new Date();
+            nightOverrideOffset = now.getTimezoneOffset();
+            nightOverrideUntil = Timing.nextBoundary(now, nightSettings.start, nightSettings.end);
         }
         syncNightLight();
     }

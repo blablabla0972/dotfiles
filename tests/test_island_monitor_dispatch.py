@@ -55,6 +55,7 @@ Item {
     property QtObject audio: QtObject {
         signal osdRequested(string icon, real progress)
         signal volumeChanged()
+        signal changeBusyChanged()
         signal micMuteChangedByBackend(bool muted)
     }
     QtObject { id: launcherVolume; function acknowledge() {} }
@@ -106,6 +107,12 @@ Item {
         riceIpc.islandOsd("brightness", 0.65);
         riceIpc.islandNotify("Error", "details");
         riceIpc.islandNotification(42, "Hello", "body", "app", "icon", "[]");
+        for (const invalid of ["{", "{}", "null", " ".repeat(16385),
+                JSON.stringify(Array(17).fill({id:"a", text:"b"})),
+                JSON.stringify([{id:"a", text:"b".repeat(257)}])])
+            check(!riceIpc.islandNotification(42, "Test", "", "", "", invalid), "invalid actions");
+        check(!riceIpc.islandNotify("a".repeat(513), ""), "oversize title");
+        check(!riceIpc.islandNotification(42, "", "b".repeat(4097), "", "", "[]"), "oversize body");
         check(left.osds === 0 && left.alerts === 0, "unfocused monitor received feedback");
         check(right.osds === 2 && right.alerts === 2, "focused monitor missed feedback");
 

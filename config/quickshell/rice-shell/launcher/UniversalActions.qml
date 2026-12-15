@@ -12,6 +12,37 @@ Item {
     required property var launcher
     required property var sources
     property string origin: ""
+
+    function startApplication(context, appId: string): void {
+        if (launch.pending) return;
+        launch.pending = true;
+        launch.session = launcher.session;
+        launch.revision = launcher.actionRevision;
+        launch.appId = appId;
+        launcher.feedback = qsTr("Starting…");
+        launch.workingDirectory = context.workingDirectory;
+        launch.exec(context.command);
+        Qt.callLater(() => { if (!launch.running && launch.pending) launch.finish(false); });
+    }
+
+    Process {
+        id: launch
+        property bool pending: false
+        property int session: -1
+        property int revision: -1
+        property string appId: ""
+        onExited: (code, status) => finish(code === 0 && status === 0)
+
+        function finish(ok: bool): void {
+            if (!pending) return;
+            pending = false;
+            if (ok && appId) root.launcher.store?.recordLaunch(appId);
+            if (!root.launcher.visible || root.launcher.closing || session !== root.launcher.session
+                    || revision !== root.launcher.actionRevision) return;
+            if (ok) root.launcher.dismiss();
+            else root.launcher.feedback = appId ? qsTr("Could not launch application") : qsTr("Could not start the terminal");
+        }
+    }
     readonly property string clipboardBackend: Quickshell.shellDir + "/../clipboard-history/clipboard.py"
     readonly property var excludedPaths: launcher.store?.excludedPaths ?? null
     readonly property var disabledSources: launcher.store?.disabledSources ?? null

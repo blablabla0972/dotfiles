@@ -1,14 +1,12 @@
 """Validate palette candidates through the native QML singleton."""
 import json
-import os
 from pathlib import Path
-import select
 import shutil
-import subprocess
 import sys
 import tempfile
-import time
 import unittest
+
+from qml_fixture import run_until_markers
 
 ROOT = Path(__file__).resolve().parents[1]
 TOKENS = ROOT / "config/quickshell/rice-shell/theme/Tokens.qml"
@@ -16,40 +14,6 @@ TOKENS = ROOT / "config/quickshell/rice-shell/theme/Tokens.qml"
 
 @unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
 class ThemeTokenValidationTest(unittest.TestCase):
-    def run_until_marker(self, base, main, marker, timeout=5):
-        runtime_dir = base / "runtime"
-        runtime_dir.mkdir(mode=0o700, exist_ok=True)
-        config_home = base / "config"
-        config_home.mkdir(exist_ok=True)
-        state_home = base / "state"
-        (state_home / "desktop-wallpaper").mkdir(parents=True, exist_ok=True)
-        env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(config_home),
-                   XDG_STATE_HOME=str(state_home), XDG_RUNTIME_DIR=str(runtime_dir),
-                   QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
-        for name in ("WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
-            env.pop(name, None)
-        process = subprocess.Popen(["quickshell", "--path", str(main), "--no-color"],
-                                   env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, bufsize=1)
-        output = ""
-        deadline = time.monotonic() + timeout
-        try:
-            while time.monotonic() < deadline:
-                ready, _, _ = select.select([process.stdout], [], [], 0.1)
-                if not ready:
-                    if process.poll() is not None:
-                        break
-                    continue
-                line = process.stdout.readline()
-                output += line
-                if marker in line:
-                    break
-        finally:
-            process.terminate()
-            process.wait(timeout=2)
-            process.stdout.close()
-        return output
-
     def test_candidate_validation_requires_complete_safe_palette(self):
         with tempfile.TemporaryDirectory(prefix="rice-token-validation-") as directory:
             base = Path(directory)
@@ -99,7 +63,7 @@ ShellRoot {
     }
 }
 ''')
-            output = self.run_until_marker(base, main, "TOKEN_VALIDATION:", timeout=4)
+            output = run_until_markers(base, main, "TOKEN_VALIDATION:", timeout=4)
         line = next((line for line in output.splitlines() if "TOKEN_VALIDATION:" in line), "")
         self.assertTrue(line, output)
         actual = json.loads(line.split("TOKEN_VALIDATION:", 1)[1])
@@ -197,7 +161,7 @@ ShellRoot {
                              .replace("__PALETTE__", json.dumps(str(palette)))
                              .replace("__INVALID__", json.dumps(json.dumps(invalid)))
                              .replace("__LIGHT__", json.dumps(json.dumps(light))))
-            output = self.run_until_marker(base, main, "TOKEN_RELOAD_", timeout=5)
+            output = run_until_markers(base, main, "TOKEN_RELOAD_", timeout=5)
         self.assertIn("TOKEN_RELOAD_PASS", output, output)
         self.assertNotIn("TOKEN_RELOAD_FAIL", output, output)
 
@@ -223,8 +187,50 @@ ShellRoot {
     }
 }
 ''')
-            output = self.run_until_marker(base, main, "TOKEN_DEFAULT:", timeout=4)
+            output = run_until_markers(base, main, "TOKEN_DEFAULT:", timeout=4)
         self.assertIn("TOKEN_DEFAULT:dark:false:0", output, output)
+
+    def test_neutral_variants_and_invalid_replacements(self):
+        from qml_fixture import copy_component
+        with tempfile.TemporaryDirectory(prefix="rice-token-neutral-") as directory:
+            base = Path(directory)
+            fixture = json.loads((ROOT / "config/rice/theme/neutral.json").read_text())
+            fixture["dark"]["shell"]["colors"]["surface"] = "#263148"
+            fixture["dark"]["shell"]["materials"]["notification"] = 0.91
+            fixture["dark"]["dashboard"]["colors"]["accent"] = "#7282c3"
+            neutral = base / "config/rice/theme/neutral.json"
+            neutral.parent.mkdir(parents=True)
+            neutral.write_text(json.dumps(fixture))
+            for relative in ("theme/Tokens.qml", "dashboard/material/Tokens.qml"):
+                copy_component(base, relative)
+                (base / relative).with_name("qmldir").write_text("singleton Tokens 1.0 Tokens.qml\n")
+            malformed = [None, {"dark": fixture["dark"]}]
+            for key, value in (("surface", "#12GG00"), ("panel", "0.5"), ("panel", 1.1)):
+                candidate = json.loads(json.dumps(fixture))
+                candidate["dark"]["neutral" if key == "surface" else "materials"][key] = value
+                malformed.append(candidate)
+            main = base / "main.qml"
+            main.write_text('''import QtQuick
+import Quickshell
+import "./theme" as Shell
+import "./dashboard/material" as Dashboard
+ShellRoot {
+    Timer {
+        interval: 100; running: true
+        onTriggered: {
+            const invalid = @INVALID@;
+            const surface = Shell.Tokens.surface;
+            console.log("BASE_TOKENS:" + JSON.stringify({ accepted: invalid.map(item => Shell.Tokens.isValidBase(item)),
+                surface: surface.toString(), opacity: Shell.Tokens.notificationOpacity,
+                accent: Dashboard.Tokens.accent.toString(), textSize: Dashboard.Tokens.textBody }));
+        }
+    }
+}
+'''.replace('@INVALID@', json.dumps(malformed)))
+            output = run_until_markers(base, main, "BASE_TOKENS:", timeout=4)
+            line = next(line.split("BASE_TOKENS:", 1)[1] for line in output.splitlines() if "BASE_TOKENS:" in line)
+            self.assertEqual(json.loads(line), {"accepted": [False] * 5, "surface": "#263148", "opacity": .91,
+                                                "accent": "#7282c3", "textSize": 13})
 
 
 if __name__ == "__main__":

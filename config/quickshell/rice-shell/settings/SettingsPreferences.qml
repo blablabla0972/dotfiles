@@ -12,7 +12,11 @@ QtObject {
     readonly property string path: configHome + "/rice-settings/preferences.json"
     property var values: ({ reduceMotion: false, compactRows: false, automaticSessionRestore: false,
         liveActivities: true, showFocusActivity: true, showExternalActivities: true, adaptivePresentation: false,
-        autoDndWhileFocusing: false, autoDndWhileFullscreen: false })
+        autoDndWhileFocusing: false, autoDndWhileFullscreen: false,
+        showTray: true, showConnectivity: true, showBattery: true, showClockSeconds: false,
+        showMediaPreview: true, volumeOsd: true, brightnessOsd: true, microphoneOsd: true,
+        dashboardTab: "Home" })
+    readonly property var dashboardTabs: ["Home", "Notifications", "System", "Power", "Config"]
     property var draft: null
     property var importPreview: null
     property string revision: ""
@@ -24,6 +28,7 @@ QtObject {
     property var request: null
     readonly property bool busy: action.length > 0 || runner.running
     readonly property bool writable: status === "ok" && !busy
+    readonly property bool editable: writable && !draft
     readonly property bool reduceMotion: values.reduceMotion
     readonly property bool compactRows: values.compactRows
     readonly property bool adaptivePresentation: values.adaptivePresentation
@@ -35,8 +40,8 @@ QtObject {
         else start("read", null);
     }
 
-    function propose(key: string, value: bool): void {
-        if (!writable || !Object.prototype.hasOwnProperty.call(values, key)) return;
+    function propose(key: string, value): void {
+        if (!editable || !Object.prototype.hasOwnProperty.call(values, key)) return;
         draft = { [key]: value };
         retry();
     }
@@ -63,7 +68,7 @@ QtObject {
     }
 
     function confirmImport(): void {
-        if (!writable || !importPreview) return;
+        if (!editable || !importPreview) return;
         const approved = importPreview;
         importPreview = null;
         draft = approved.values;
@@ -93,21 +98,15 @@ QtObject {
                 : operation === "inspect" ? qsTr("Could not open a valid Rice Settings preferences file.")
                 : qsTr("Could not save the preferences copy.");
         } else if (result && ["ok", "applied"].includes(result.status)
-                && typeof result.values?.reduceMotion === "boolean"
-                && typeof result.values?.compactRows === "boolean"
-                && typeof result.values?.automaticSessionRestore === "boolean"
-                && typeof result.values?.liveActivities === "boolean"
-                && typeof result.values?.showFocusActivity === "boolean"
-                && typeof result.values?.showExternalActivities === "boolean"
-                && typeof result.values?.adaptivePresentation === "boolean"
-                && typeof result.values?.autoDndWhileFocusing === "boolean"
-                && typeof result.values?.autoDndWhileFullscreen === "boolean") {
+                && Object.keys(values).every(key => key === "dashboardTab"
+                    ? dashboardTabs.includes(result.values?.[key]) : typeof result.values?.[key] === "boolean")) {
             values = result.values;
             revision = result.revision;
             status = "ok";
             recoverable = result.canRestore === true;
             if (result.status === "applied") draft = null;
-            issue = draft ? qsTr("Review the saved values, then retry or discard your change.") : "";
+            issue = result.backupWarning ? qsTr("Preferences saved. The previous copy could not be updated.")
+                : draft ? qsTr("Review the saved values, then retry or discard your change.") : "";
         } else if (result?.status === "conflict") {
             status = "loading";
             refreshQueued = true;
