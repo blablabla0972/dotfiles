@@ -3,7 +3,7 @@ import = ["themes/rice.toml"]
 live_config_reload = true
 
 [window]
-opacity = 0.76
+opacity = 0.70
 dimensions = { columns = 104, lines = 32 }
 dynamic_padding = true
 decorations = "None"

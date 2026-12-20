@@ -76,15 +76,17 @@ hl.window_rule({ match = { class = "negative:^Alacritty$" }, no_blur = true })
 
 -- Opacity Overrides
 local terminals = "^(kitty|ghostty|[Kk]onsole|gnome-terminal|xfce[0-9]?-terminal)$"
-local alacritty_border = colors.wallpaper_accent or colors.primary
-local alacritty_inactive_border = alacritty_border:gsub("ff%)$", "99)")
+local alacritty_border = colors.primary:gsub("ff%)$", "a8)")
+local alacritty_inactive_border = colors.primary:gsub("ff%)$", "42)")
 
 hl.window_rule({ match = { class = "^(firefox|zen|Brave-origin|brave|chromium|chrome)$" }, opacity = "1.0 override" })
 hl.window_rule({
     name = "velvet-alacritty-glass",
     match = { class = "^Alacritty$" },
     opacity = "1.0 override",
+    animation = "popin 94%",
     rounding = 20,
+    rounding_power = 2.2,
 })
 hl.window_rule({
     match = { class = "^Alacritty$" },
