@@ -23,7 +23,7 @@ hl.config({
             new_optimizations = true,
             ignore_opacity = true,
             xray = false,
-            noise = 0.012,
+            noise = 0.02,
             contrast = 1.096,
             brightness = 1.0,
             vibrancy = 0.2,

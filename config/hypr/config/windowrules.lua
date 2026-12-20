@@ -76,21 +76,24 @@ hl.window_rule({ match = { class = "negative:^Alacritty$" }, no_blur = true })
 
 -- Opacity Overrides
 local terminals = "^(kitty|ghostty|[Kk]onsole|gnome-terminal|xfce[0-9]?-terminal)$"
-local alacritty_border = colors.primary:gsub("ff%)$", "a8)")
-local alacritty_inactive_border = colors.primary:gsub("ff%)$", "42)")
 
 hl.window_rule({ match = { class = "^(firefox|zen|Brave-origin|brave|chromium|chrome)$" }, opacity = "1.0 override" })
 hl.window_rule({
     name = "velvet-alacritty-glass",
     match = { class = "^Alacritty$" },
     opacity = "1.0 override",
-    animation = "popin 94%",
+    animation = "popin 98%",
     rounding = 20,
     rounding_power = 2.2,
+    border_size = 3,
 })
 hl.window_rule({
-    match = { class = "^Alacritty$" },
-    border_color = alacritty_border .. " " .. alacritty_inactive_border,
+    match = { class = "^Alacritty$", focus = true },
+    border_color = { colors = { colors.wallpaper_accent or colors.primary, colors.primary }, angle = 90 },
+})
+hl.window_rule({
+    match = { class = "^Alacritty$", focus = false },
+    border_color = "rgba(00000000)",
 })
 hl.window_rule({ match = { class = terminals }, opacity = "1.0 override" }) -- Override opacity in favor of terminal settings for opacity. If your terminal doesn't support transparency, you can remove this rule.
 hl.window_rule({ match = { class = "^(mpv|org.kde.haruna|.*plex.*|org\\.kde\\.gwenview|.*vlc.*)$" }, opacity = "1.0 override" })
