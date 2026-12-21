@@ -4,6 +4,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import "../services"
 import "UniversalSearch.js" as Search
 
 Item {
@@ -12,7 +13,44 @@ Item {
     required property var launcher
     required property var sources
     property string origin: ""
+
+    function startApplication(context, appId: string): void {
+        if (launch.pending) return;
+        launch.pending = true;
+        launch.session = launcher.session;
+        launch.revision = launcher.actionRevision;
+        launch.appId = appId;
+        launcher.feedback = launch.startingText;
+        launch.workingDirectory = context.workingDirectory;
+        launch.exec(context.command);
+        Qt.callLater(() => { if (!launch.running && launch.pending) launch.finish(false); });
+    }
+
+    Process {
+        id: launch
+        readonly property string startingText: qsTr("Starting…")
+        property bool pending: false
+        property int session: -1
+        property int revision: -1
+        property string appId: ""
+        onExited: (code, status) => finish(code === 0 && status === 0)
+
+        function finish(ok: bool): void {
+            if (!pending) return;
+            pending = false;
+            if (ok && appId) root.launcher.store?.recordLaunch(appId);
+            // Late matches can change the selection. Editing the query clears the pending feedback.
+            if (!root.launcher.visible || root.launcher.closing || session !== root.launcher.session
+                    || root.launcher.feedback !== startingText) return;
+            if (!ok) root.launcher.feedback = appId ? qsTr("Could not launch application") : qsTr("Could not start the terminal");
+            else if (revision === root.launcher.actionRevision) root.launcher.dismiss();
+            else root.launcher.feedback = "";
+        }
+    }
     readonly property string clipboardBackend: Quickshell.shellDir + "/../clipboard-history/clipboard.py"
+    readonly property string backendDir: Quickshell.env("RICE_BACKEND_DIR") || ((Quickshell.env("HOME") || "") + "/.local/lib/rice-shell/rust-backends")
+    readonly property bool nativeBackend: Quickshell.env("RICE_RUST_BACKENDS") !== "0"
+        && Quickshell.shellDir.endsWith("/rice-shell")
     readonly property var excludedPaths: launcher.store?.excludedPaths ?? null
     readonly property var disabledSources: launcher.store?.disabledSources ?? null
     readonly property var probeRequest: launcher.visible && !launcher.closing && launcher.actionTarget?.path
@@ -21,6 +59,18 @@ Item {
     readonly property string probeKey: probeRequest ? JSON.stringify(probeRequest) : ""
     property var fileCapabilities: ({})
     property var pendingFile: null
+    property var trayAddContext: null
+    Connections {
+        target: FileTray
+        function onBusyChanged(): void {
+            if (FileTray.busy || !root.trayAddContext) return;
+            const context = root.trayAddContext;
+            root.trayAddContext = null;
+            if (root.launcher.visible && !root.launcher.closing && context.session === root.launcher.session
+                    && context.revision === root.launcher.actionRevision)
+                root.launcher.feedback = FileTray.error || qsTr("Added to tray");
+        }
+    }
     readonly property bool actionLoading: !!probeRequest && !fileCapabilities.actions && !actionError
     readonly property string actionError: probeRequest ? fileCapabilities.error || "" : ""
     onProbeKeyChanged: fileCapabilities = ({})
@@ -48,6 +98,7 @@ Item {
     }
     function fileRequest(item, operation, application = ""): var {
         return {fileAction: operation, path: item.path, originPath: item.originPath, identity: item.identity,
+            fileVersion: operation === "add-to-tray" ? item.fileVersion : undefined,
             exclusions: excludedPaths || [], application};
     }
 
@@ -57,7 +108,8 @@ Item {
             launcher.feedback = qsTr("Search source is disabled");
             return;
         }
-        pendingFile = {request: fileRequest(item, operation, application), name: item.name, session: launcher.session};
+        pendingFile = {request: fileRequest(item, operation, application), name: item.name, row: item,
+            session: launcher.session};
         launcher.feedback = qsTr("Checking file…");
     }
 
@@ -75,6 +127,14 @@ Item {
         if (!response.ok) launcher.feedback = response.error || qsTr("File action unavailable");
         else if (response.browse) launcher.selectMode(response.browse);
         else if (response.copied) launcher.feedback = qsTr("Copied to clipboard");
+        else if (operation.request.fileAction === "add-to-tray") {
+            if (FileTray.busy) launcher.feedback = qsTr("File tray is busy");
+            else {
+                FileTray.addUrls([operation.row]);
+                trayAddContext = {session: launcher.session, revision: launcher.actionRevision};
+                launcher.feedback = qsTr("Adding to tray…");
+            }
+        }
         else if (operation.request.fileAction === "save-link") {
             const saved = launcher.store?.saveQuicklink(operation.name, operation.request.path);
             launcher.feedback = saved ? qsTr("Saved to Quicklinks") : qsTr("Could not save Quicklink");
@@ -135,7 +195,8 @@ Item {
         property string address: ""
         interval: 75
         onTriggered: if (clipboard.session === root.launcher.session && root.origin === address)
-            Quickshell.execDetached(["python3", "-S", root.clipboardBackend, "paste", address])
+            Quickshell.execDetached(root.nativeBackend ? [root.backendDir + "/rice-clipboard", "paste", address]
+                : ["python3", "-S", root.clipboardBackend, "paste", address])
     }
 
     Process {
@@ -168,7 +229,8 @@ Item {
         clipboard.revision = launcher.actionRevision ?? 0;
         clipboard.operation = operation;
         clipboard.command = operation === "emoji" ? ["wl-copy", "--", key]
-            : ["python3", "-S", clipboardBackend, operation === "paste" ? "copy" : operation, key];
+            : (root.nativeBackend ? [root.backendDir + "/rice-clipboard"]
+                : ["python3", "-S", root.clipboardBackend]).concat([operation === "paste" ? "copy" : operation, key]);
         launcher.feedback = operation === "delete" ? "Removing…" : "Copying…";
         clipboard.running = true;
     }
@@ -301,6 +363,9 @@ Item {
             };
             file("open", qsTr("Open"), "document-open", "mở tệp thư mục", qsTr("Open"));
             if (available.includes("preview")) preview();
+            if (FileTray.trayEnabled && available.includes("preview"))
+                add("file:add-to-tray", qsTr("Add to tray"), () => fileAction(item, "add-to-tray"),
+                    {icon: "bookmark-new", aliases: "thêm vào khay"});
             file("browse", qsTr("Browse in Launcher"), "folder-open", "duyệt thư mục", qsTr("Browse"));
             file("open-parent", qsTr("Open containing folder"), "folder-open", "mở thư mục chứa", qsTr("Open"));
             file("edit-text", qsTr("Open in Text Editor"), "accessories-text-editor", "mở chỉnh sửa văn bản", qsTr("Open"));

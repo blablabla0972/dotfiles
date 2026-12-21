@@ -1,0 +1,18 @@
+[package]
+name = "rice-telemetry"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "rice-telemetry"
+path = "src/main.rs"
+
+[dependencies]
+gio = "0.21"
+rice-io = { path = "../io" }
+libc = "0.2"
+serde_json = { version = "1", features = ["preserve_order"] }

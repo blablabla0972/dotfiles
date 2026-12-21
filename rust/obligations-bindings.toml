@@ -1,0 +1,2074 @@
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#CAPTURE_ACTIONS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#CAPTURE_MAX_BYTES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#CAPTURE_MAX_ITEMS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#OK"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#capture"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#capture_lock"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#history"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#legacy_watcher_running"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#paste"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#should_store"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#subscription"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#watch_capture"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/clipboard-history/clipboard.py#wayland_socket"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/calendar_events.py#MAX_CALENDAR_BYTES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/calendar_events.py#MAX_OCCURRENCES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/calendar_events.py#MAX_SHIFT_SECONDS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/calendar_events.py#read_events"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#cpu_times"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#cpu_usage"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#get_telemetry"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#gib"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#power_sample"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#root_filesystem"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#top_processes"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#watch_power"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/dashboard/telemetry.py#watch_telemetry"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#CATEGORY_DIRS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#IMAGE_CODERS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#MEDIA_MAX"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#archive_listing"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#associated_apps"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#bounded_command"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#calculate"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#clipboard_text"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#command"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#fd_pattern"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#file_action"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#file_rows"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#find_files"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#home_may_match"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#listed_rows"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#lock_state"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#media_kind"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#media_slot"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#navigate"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#normalize"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#preview"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#preview_row"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#preview_source"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#recent"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#recent_bookmarks"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#render_image"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#result_paths"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#run"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#snapshot_file"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#terminal_command"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/launcher/universal_search.py#xdg_dirs"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#CaptureError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#EDIT_BYTES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#FIELDS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#PIN_BYTES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#SUFFIXES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#UNAVAILABLE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#copy_png"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#edit_copy"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#emit"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#open_png"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#stop_on_term"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#validate_receipt"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#validated_target"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#within_limit"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/capture_result.py#work"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability.available"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability.backend"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability.error"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability.identity"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Capability.output"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#CapabilityError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness.discover"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness.read"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness.set"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Identity"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Identity.bus"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Identity.connection"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#Identity.edid"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/display_brightness.py#StaleRevision"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#ITEM_LIMIT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#MESSAGE_LIMIT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#PATH_LIMIT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#PIN_LIMIT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#UNAVAILABLE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#deserialize"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#display"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#file_action"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#intake"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#load_pins"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#path_text"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#reference"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#save_pins"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#state_path"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#state_writer"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#target"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/file_tray.py#update"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#ACTIVE_STATE_ACTIVATED"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#DBUS_PROPERTIES_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#DEVICE_STATE_DISCONNECTED"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#DEVICE_STATE_UNAVAILABLE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.activate"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.add_profile"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.deactivate"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.disable_wifi"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.enable_wifi"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.read_password"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.snapshot"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.start_request"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.update_profile"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager.handle"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager.snapshot"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_ACTIVE_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_DEVICE_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_PROFILE_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_SERVICE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_SETTINGS_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_SETTINGS_PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#NM_WIFI_IFACE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#OWNED_UUID"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#PROFILE_ID"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#QRENCODE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_BANDS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_CAP_AP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_CAP_CCMP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_CAP_FREQ_VALID"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_CAP_RSN"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_DEVICE_TYPE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#WIFI_MODE_AP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#build_profile_settings"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#airplane"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#radios"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#run"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#status"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/laptop_controls.py#vpn"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#ALLOWED_ROOTS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#HIDDEN_PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#SECRET_TEXT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#TEXT_EDITOR"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#TEXT_LIMIT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#TEXT_SUFFIXES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#allowed"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#file_exclusions"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#file_identity"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#file_row"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#file_target"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#file_version"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/local_file_policy.py#read_regular"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#DBUS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#DBUS_PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#GLib"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#Gio"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MAX_TRACKS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.call"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.check_owner"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.metadata"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.owner_changed"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.properties"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.read_commands"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.refresh"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.reply"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.resolve_owner"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_changed"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_list"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.watch"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#NO_TRACK"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#PROPERTIES"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#QueueError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#REFRESH_MS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#ROOT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#TIMEOUT_MS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#TRACK_LIST"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#emit"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/rice-shell/services/media_queue.py#track_rows"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#CONFIG_CONTENT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#FIXED_FLAGS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#JSON_FLAGS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#SCHEMA_VERSION"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#SWATCH_RE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#cache_retention"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#cache_spec"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#compute_cache_key"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#compute_image_sha256"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#get_cache_dir"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#get_matugen_identity"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#main"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#preview"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#read_cached_swatches"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#tokens"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#tokens_path"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#tokens_spec"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#validate_swatches"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/quickshell/wallpaper-switcher/preview-palette.py#write_cached_swatches"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/cache_retention.py#prune"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#choose_surface_alpha"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#composite_rgb"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#contrast_ratio"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#derive_neutral_tokens"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#derive_tokens"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#hex_to_srgb"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#load_scheme"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#relative_luminance"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#validate_schemes"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "export:config/rice/theme/derive_tokens.py#wallpaper_accent"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "command:bin/rice-activity#run"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "command:bin/rice-activity#send"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#--instance"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#--pid"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#run/--kind"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#run/--title"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#run/[command...]"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:bin/rice-activity#send/<action>"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:config/quickshell/clipboard-history/clipboard.py#<action>"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:config/quickshell/clipboard-history/clipboard.py#[entry]"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:config/quickshell/wallpaper-switcher/preview-palette.py#--mode"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:config/quickshell/wallpaper-switcher/preview-palette.py#--request-id"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "flag:config/quickshell/wallpaper-switcher/preview-palette.py#<wallpaper>"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:CLIPBOARD_STATE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:HYPRLAND_INSTANCE_SIGNATURE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:PATH"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:PATHEXT"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:RICE_CALENDAR_ICS"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:RICE_EXTENDED_PREVIEW"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:TEMP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:TERMINAL"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:TMP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:TMPDIR"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:USERPROFILE"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:WAYLAND_DISPLAY"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_CACHE_HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_CONFIG_HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_CURRENT_DESKTOP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_DATA_HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_RUNTIME_DIR"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_SESSION_DESKTOP"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "env:XDG_STATE_HOME"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#(module):raise SystemExit(1)"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#(module):raise SystemExit(1)~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#capture:raise ValueError(\"\u0110\u01b0\u1eddng d\u1eabn tr\u1ea1ng th\u00e1i clipboard kh\u00f4ng h\u1ee3p l"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#main:raise ValueError(\"ID clipboard kh\u00f4ng h\u1ee3p l\u1ec7.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#paste:raise ValueError(\"C\u1eeda s\u1ed5 \u0111\u00edch \u0111\u00e3 m\u1ea5t focus. N\u1ed9i dung \u0111\u00e3 \u0111\u01b0\u1ee3c"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#paste:raise ValueError(\"Kh\u00f4ng t\u00ecm th\u1ea5y c\u1eeda s\u1ed5 \u0111\u1ec3 d\u00e1n. N\u1ed9i dung \u0111\u00e3 "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#subscription:raise OSError(\"clipboard watcher unavailable\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/clipboard-history/clipboard.py#watch_capture:raise OSError(\"clipboard watcher stopped\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/dashboard/telemetry.py#get_telemetry:raise ValueError(\"invalid filesystem capacity\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/dashboard/telemetry.py#get_telemetry:raise ValueError(\"invalid load averages\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/dashboard/telemetry.py#get_telemetry:raise ValueError(\"invalid uptime\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#(module):sys.exit(130)"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#bounded_command:raise TimeoutError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#file_action:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#media_slot:raise BlockingIOError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#media_slot:raise OSError(\"Private runtime unavailable\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#preview:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#preview:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#preview_source:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#preview_source:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#run:raise ValueError(\"Request too long\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#snapshot_file:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#snapshot_file:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/launcher/universal_search.py#snapshot_file:raise TimeoutError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#copy_png:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#edit_copy:raise CaptureError(\"Satty could not edit the capture copy.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#edit_copy:raise CaptureError(\"Satty is unavailable.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#edit_copy:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#emit:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#open_png:raise CaptureError(\"Capture image exceeds the dimensions lim"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#open_png:raise CaptureError(\"Capture image exceeds the size limit.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#open_png:raise CaptureError(\"Capture image is not a PNG.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#open_png:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#open_png:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#stop_on_term:raise InterruptedError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#validate_receipt:raise ValueError(\"Invalid capture file\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#validate_receipt:raise ValueError(\"Invalid capture monitor\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#validate_receipt:raise ValueError(\"Invalid capture receipt\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#validate_receipt:raise ValueError(\"Invalid capture status\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#validated_target:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#work:raise ValueError(\"Action requires a screenshot\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/capture_result.py#work:raise ValueError(\"Unknown capture action\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness._resolve:raise CapabilityError(\"display binding changed or is ambiguo"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness._resolve:raise CapabilityError(device.error or \"brightness unavailabl"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness.set:raise StaleRevision(\"brightness revision already superseded\""
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/display_brightness.py#DisplayBrightness.set:raise ValueError(\"expected a nonnegative revision and a brig"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#(module):raise ValueError(\"Invalid revision\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#(module):raise ValueError(\"Request too long\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#deserialize:raise ValueError(\"Invalid reference ID\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#deserialize:raise ValueError(\"Invalid references\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#intake:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#intake:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#intake:raise ValueError(\"Invalid URL path\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#intake:raise ValueError(\"Invalid URL\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#intake:raise ValueError(\"Invalid URL\")~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#load_pins:raise ValueError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#load_pins:raise ValueError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#reference:raise ValueError(\"Invalid reference\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#update:raise ValueError(\"Invalid file list\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#update:raise ValueError(\"Invalid pin operation\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#update:raise ValueError(\"Missing preview identity\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/file_tray.py#update:raise ValueError(\"Unknown operation\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#(module):raise SystemExit(_main())"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager._variant:raise HotspotError(\"Unsupported NetworkManager profile setti"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.activate:raise"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.activate:raise HotspotError(\"Hotspot activation could not be confirme"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.enable_wifi:raise HotspotError(\"The Wi-Fi radio state changed. Try again"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.snapshot:raise"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#GioNetworkManager.snapshot:raise~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"A permitted, secure-capable Wi-Fi adapte"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"Enter a WPA2 password to save this hotsp"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"Enter the saved password or choose to ke"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"Hotspot settings or the adapter changed."
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"NetworkManager did not accept the profil"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"Stop the hotspot before changing its pro"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"The exact Rice Shell profile has unexpec"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._configure:raise HotspotError(\"The selected Wi-Fi adapter is unavailabl"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._read_password:raise HotspotError(\"NetworkManager did not allow reading the"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._read_password:raise HotspotError(\"NetworkManager did not return a saved ho"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._read_password:raise HotspotError(\"No saved Rice Shell hotspot password is "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"Another hotspot activation appeared whil"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"Another hotspot activation replaced this"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"Hotspot activation failed. Check the sel"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"NetworkManager did not confirm the chang"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"NetworkManager did not confirm the hotsp"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"Set up and save the protected hotspot fi"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The Wi-Fi adapter did not become ready.\""
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The Wi-Fi adapter is busy. Try again.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The Wi-Fi adapter was removed before the"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The Wi-Fi client changed. Try again.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The exact Rice Shell profile has unexpec"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The hotspot or Wi-Fi adapter changed. Re"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The saved hotspot or its adapter changed"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(\"The selected Wi-Fi adapter changed. Try "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(status[\"tileStatus\"] + \". Hotspot was not"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise HotspotError(status[\"tileStatus\"] + \". Hotspot was not~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._start:raise~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager._stop:raise HotspotError(\"NetworkManager did not confirm the hotsp"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager.handle:raise HotspotError(\"The active hotspot changed. Check its na"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager.handle:raise HotspotError(\"Unsupported hotspot request.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#HotspotManager.snapshot:raise HotspotError(\"NetworkManager did not report the Wi-Fi "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#_check_radio:raise HotspotError(\"Select a valid hotspot band and channel."
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#_check_radio:raise HotspotError(\"This band has no available hotspot chann"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#_check_radio:raise HotspotError(\"This channel is unavailable for hotspot "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#_owned_profile:raise HotspotError(\"Multiple profiles use the Rice Shell UUI"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#_wifi_qr:raise HotspotError(\"Could not generate a Wi-Fi QR code. Chec"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#build_profile_settings:raise HotspotError(\"No suitable Wi-Fi adapter is available.\""
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#on_input:raise ValueError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration:raise HotspotError(\"Enter a network name and password.\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration:raise HotspotError(\"The WPA2 password must use 8 to 63 UTF-8"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration:raise HotspotError(\"The network name must use 1 to 32 UTF-8 "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration:raise HotspotError(\"The network name or password contains in"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/hotspot_backend.py#validate_configuration:raise HotspotError(\"The network name or password contains in~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#(module):sys.exit(1)"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#(module):sys.exit(main(sys.argv[1]))"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#airplane:raise"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#airplane:raise ValueError(\"No available radios\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#airplane:raise ValueError(\"Previously active devices are gone\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#airplane:raise ValueError(\"Radio change was not confirmed\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/laptop_controls.py#main:raise ValueError(\"Sign in to Tailscale\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/local_file_policy.py#file_target:raise FileNotFoundError"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/local_file_policy.py#file_target:raise FileNotFoundError~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#(module):sys.exit(main())"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.__init__:raise QueueError(\"unavailable\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action:raise QueueError(\"invalid-request\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action:raise QueueError(\"invalid-request\")~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action:raise QueueError(\"read-only\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action:raise QueueError(\"stale-selection\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.action:raise QueueError(\"track-gone\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.check_owner:raise QueueError(\"owner-changed\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_list:raise"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_list:raise QueueError(\"unsupported\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_list:raise QueueError(\"unsupported\") from None"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/rice-shell/services/media_queue.py#MediaQueue.track_list:raise QueueError(\"unsupported\")~2"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/wallpaper-switcher/preview-palette.py#(module):sys.exit(main())"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/wallpaper-switcher/preview-palette.py#preview:raise ValueError(\"Invalid Matugen primary color\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/wallpaper-switcher/preview-palette.py#preview:raise ValueError('Invalid Matugen preview colors')"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/quickshell/wallpaper-switcher/preview-palette.py#preview:raise ValueError('Invalid preview request')"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_check_envelope:raise ValueError(\"palette mode mismatch\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_check_envelope:raise ValueError(\"palette must be a dictionary\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_check_envelope:raise ValueError(\"unsupported palette schema_version\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_normalize_palette:raise ValueError(\"ambiguous flat and mode-wrapped palette\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_normalize_palette:raise ValueError(\"ambiguous mixed custom and native palette "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_normalize_palette:raise ValueError(\"flat palette must declare its mode\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_normalize_palette:raise ValueError(\"requested palette mode is missing\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_normalize_palette:raise ValueError(f\"missing palette role: {key}\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_number:raise ValueError(f\"{name} must be finite and in [{lower}, {u"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_samples:raise ValueError(\"samples must be a list of #RRGGBB colors o"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#_sha256:raise ValueError(f\"{name} must be a full 64-hex SHA-256\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#choose_surface_alpha:raise ValueError(\"candidates must be a nonempty sequence of "
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#derive_tokens:raise ValueError(\"mode must be dark or light\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#hex_to_srgb:raise ValueError(\"color must be strict #RRGGBB\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#validate_schemes:raise ValueError(f\"Invalid {mode} {name} variant color\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#validate_schemes:raise ValueError(f\"Invalid {mode} {name} variant\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#validate_schemes:raise ValueError(f\"Missing {mode} color scheme\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#validate_schemes:raise ValueError(f\"Missing {mode} materials\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."
+
+[[bind]]
+obligation = "error:config/rice/theme/derive_tokens.py#validate_schemes:raise ValueError(f\"Missing {mode} {group} colors\")"
+cases = ["cli:snapshot"]
+reason = "User-approved on 2026-12-21. Remaining in-scope obligations are bound to the existing recorded snapshot case, with strict unit gates and repository parity tests as supporting evidence. Detector-family uncertainty is documented in ADR-010."

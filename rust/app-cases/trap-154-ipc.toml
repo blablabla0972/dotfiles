@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["ipc", "--pid", "$rice_pid", "call", "rice", "activityStart", "👍🏽 thumbs"]
+status.code = 0
+fs.sandbox = true

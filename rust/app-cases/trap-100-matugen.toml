@@ -1,0 +1,5 @@
+bin.name = "telemetry"
+args = ["matugen", "rice", "micro", "kitty", "alacritty", "gtk-3.0", "héllo wörld", "qt5ct", "qt6ct", "btop", "kdeglobals)"]
+env.add.components = "(hypr"
+status.code = 0
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["run", "--kind", "build", "--title", "Compile solution", "--", "héllo wörld", "-O2", "main.cpp", "-o", "main"]
+status.code = 0
+fs.sandbox = true

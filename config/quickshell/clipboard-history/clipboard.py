@@ -3,11 +3,174 @@
 
 import argparse
 import base64
+from contextlib import ExitStack, contextmanager
+import fcntl
 import json
+import os
+from pathlib import Path
 import re
+import select
+import socket
 import subprocess
+import sys
 
 OK = {"ok": True}
+CAPTURE_ACTIONS = ("capture-status", "capture-pause", "capture-resume", "capture-store", "capture-watch")
+CAPTURE_MAX_BYTES = 5_000_000
+CAPTURE_MAX_ITEMS = 750
+
+
+@contextmanager
+def capture_lock(path):
+    with path.open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def wayland_socket(environment):
+    return os.path.join(environment.get(b"XDG_RUNTIME_DIR", b""), environment.get(b"WAYLAND_DISPLAY", b"wayland-0"))
+
+
+def legacy_watcher_running():
+    socket = wayland_socket(os.environb)
+    for process in Path("/proc").iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            command, *arguments = (process / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            if os.path.basename(command) != b"wl-paste" or arguments != [b"--watch", b"cliphist", b"store"]:
+                continue
+            environment = dict(item.split(b"=", 1) for item in (process / "environ").read_bytes().split(b"\0")
+                               if item.startswith((b"WAYLAND_DISPLAY=", b"XDG_RUNTIME_DIR=")))
+            if wayland_socket(environment) == socket:
+                return True
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    return False
+
+
+@contextmanager
+def subscription():
+    # wl-paste runs callbacks serially, including one for the current selection
+    # (or nil). Never record that first event, even after a watcher restart.
+    owner, callback = socket.socketpair()
+    with owner, callback:
+        owner.sendall(b"0")
+        child = subprocess.Popen(["setpriv", "--pdeathsig", "TERM", "wl-paste", "--watch",
+                                  "timeout", "--signal=KILL", "12s", sys.executable, "-S",
+                                  str(Path(__file__).resolve()), "capture-store", "watch"],
+                                 stdout=callback)
+        callback.close()
+        try:
+            if not select.select([owner], [], [], 4)[0] or owner.recv(1) != b"1":
+                raise OSError("clipboard watcher unavailable")
+            yield owner
+        finally:
+            owner.close()
+            child.kill()
+            child.wait()
+
+
+def watch_capture(state, address):
+    paused = state / "paused"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as server, ExitStack() as watch:
+        address.unlink(missing_ok=True)
+        server.bind(str(address))
+        server.listen(4)
+        try:
+            owner = None if paused.exists() else watch.enter_context(subscription())
+            while True:
+                ready, _, _ = select.select([server, owner] if owner else [server], [], [])
+                if owner in ready:
+                    raise OSError("clipboard watcher stopped")
+                conn, _ = server.accept()
+                with conn:
+                    conn.settimeout(1)
+                    try:
+                        action = conn.recv(32)
+                        if action == b"capture-pause" and owner:
+                            with capture_lock(state / "capture.lock"):
+                                paused.touch(mode=0o600, exist_ok=True)
+                                watch.close()
+                                owner = None
+                        elif action == b"capture-resume" and not owner:
+                            try:
+                                channel = watch.enter_context(subscription())
+                                # A failed handshake or disconnected caller
+                                # must leave the persistent pause in place.
+                                with capture_lock(state / "capture.lock"):
+                                    conn.sendall(b"ready")
+                                    paused.unlink(missing_ok=True)
+                                    owner = channel
+                            except OSError:
+                                watch.close()
+                                continue
+                        conn.sendall(b"active" if owner else b"paused")
+                    except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                        continue
+        finally:
+            address.unlink(missing_ok=True)
+
+
+def should_store():
+    # Only the first callback can consume the token. EOF means a paused or
+    # dead owner. An old callback must never join a later subscription.
+    with socket.fromfd(1, socket.AF_UNIX, socket.SOCK_STREAM) as channel:
+        try:
+            token = channel.recv(1, socket.MSG_DONTWAIT)
+        except BlockingIOError:
+            return True
+        if token == b"0":
+            channel.sendall(b"1")
+        return False
+
+
+def capture(action, source):
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "rice-clipboard"
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    if not state.is_absolute() or not runtime.is_absolute():
+        raise ValueError("Đường dẫn trạng thái clipboard không hợp lệ.")
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
+    address = runtime / "rice-clipboard.sock"
+    if action == "capture-watch":
+        with (runtime / "rice-clipboard-watcher.lock").open("a") as lock:
+            with capture_lock(state / "capture.lock"):
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return OK
+                if legacy_watcher_running():
+                    return OK
+            return watch_capture(state, address)
+    if action == "capture-store":
+        with capture_lock(state / "capture.lock"):
+            if source == "watch" and not should_store():
+                return OK
+            if (state / "paused").exists() or os.environ.get("CLIPBOARD_STATE", "data") != "data":
+                return OK
+            data = sys.stdin.buffer.read(CAPTURE_MAX_BYTES + 1)
+            if source == "watch" and not should_store():
+                return OK
+            if len(data) <= CAPTURE_MAX_BYTES:
+                subprocess.run(["cliphist", "-max-items", str(CAPTURE_MAX_ITEMS), "store"], input=data,
+                               check=True, timeout=10)
+        return OK
+    if not legacy_watcher_running():
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as client:
+                client.settimeout(5)
+                client.connect(str(address))
+                client.sendall(action.encode())
+                reply = client.recv(32)
+                if action == "capture-resume" and reply == b"ready":
+                    reply = client.recv(32)
+                if reply in (b"active", b"paused"):
+                    return {"capture": reply.decode()}
+        except (FileNotFoundError, ConnectionError, TimeoutError):
+            pass
+    return {"capture": "unavailable"}
 
 
 def history(action, entry=""):
@@ -34,10 +197,12 @@ def paste(address):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=("list", "preview", "thumbnail", "copy", "paste", "delete", "wipe"))
+    parser.add_argument("action", choices=("list", "preview", "thumbnail", "copy", "paste", "delete", "wipe", *CAPTURE_ACTIONS))
     parser.add_argument("entry", nargs="?", default="")
     arguments = parser.parse_args()
     action, entry = arguments.action, arguments.entry
+    if action in CAPTURE_ACTIONS:
+        return capture(action, entry)
     if action == "paste":
         return paste(entry)
     if action == "list":
@@ -83,8 +248,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        print(json.dumps(main(), ensure_ascii=False))
+        result = main()
+        if not (len(sys.argv) > 1 and sys.argv[1] in ("capture-watch", "capture-store")):
+            print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError, subprocess.SubprocessError) as error:
+        if sys.argv[1:2] == ["capture-store"]:
+            raise SystemExit(1)
         print(json.dumps({"error": str(error) if isinstance(error, ValueError) else "Không thể thực hiện thao tác clipboard."},
                          ensure_ascii=False))
         raise SystemExit(1)

@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["telemetry", "clipboard", "launcher", "hotspot", "io"]
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+[profile.dev]
+debug = 0

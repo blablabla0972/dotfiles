@@ -1,0 +1,16 @@
+[package]
+name = "rice-backends"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Front door for the native rice subprocess backends"
+
+[[bin]]
+name = "rice-backends"
+path = "src/main.rs"
+
+[dependencies]
+clap = "4"
+rice-telemetry = { path = "../telemetry" }
+
+[workspace]

@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["kill", "--pid", "18446744073709551616"]
+status.code = 0
+fs.sandbox = true

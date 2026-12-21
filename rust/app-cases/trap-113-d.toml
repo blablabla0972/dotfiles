@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["-d", "-p", "straße"]
+status.code = 0
+fs.sandbox = true

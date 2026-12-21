@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["ipc", "--pid", "$rice_pid", "call", "rice", "日本語", '{"id":"build-app","generation":$generation,"revision":1,"status":"completed"}']
+status.code = 0
+fs.sandbox = true

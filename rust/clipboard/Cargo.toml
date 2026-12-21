@@ -1,0 +1,15 @@
+[package]
+name = "rice-clipboard"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "rice-clipboard"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+libc = "0.2"
+rice-io = { path = "../io" }
+serde_json = { version = "1", features = ["preserve_order"] }

@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["-d", "-p", "/home/admin/.config/quickshell/rice-shell"]
+status.code = 0
+fs.sandbox = true

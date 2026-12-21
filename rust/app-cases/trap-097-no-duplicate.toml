@@ -1,0 +1,5 @@
+bin.name = "telemetry"
+args = ["--no-duplicate", "--daemonize", "--path", "İstanbul"]
+env.add.ENABLE_NOTIFICATIONS = "1"
+status.code = 0
+fs.sandbox = true

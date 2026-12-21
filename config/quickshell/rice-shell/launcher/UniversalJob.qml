@@ -73,7 +73,12 @@ Process {
     }
 
     readonly property Timer deadline: Timer { interval: job.queued ? 90 : 2500; onTriggered: job.stop() }
-    command: ["python3", "-B", Quickshell.shellDir + "/launcher/universal_search.py", "--stream"]
+    readonly property string backendDir: Quickshell.env("RICE_BACKEND_DIR") || ((Quickshell.env("HOME") || "") + "/.local/lib/rice-shell/rust-backends")
+    readonly property bool nativeBackend: Quickshell.env("RICE_RUST_BACKENDS") !== "0"
+        && Quickshell.shellDir.endsWith("/rice-shell")
+    command: nativeBackend ? [backendDir + "/rice-launcher", "--stream"]
+        : ["python3", "-B", Quickshell.shellDir + "/launcher/universal_search.py", "--stream"]
+
     stdinEnabled: true
     stdout: SplitParser { onRead: line => job.receive(line) }
     onStarted: if (workerPhase === "starting") { workerPhase = "ready"; send(); }

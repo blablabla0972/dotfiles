@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["ipc", "-p", "", "call", "rice", "health"]
+status.code = 0
+fs.sandbox = true

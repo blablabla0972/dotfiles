@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+name=${0##*/}
+dir=${0%/*}
+case $name in
+  rice-telemetry) script=rice-shell/dashboard/telemetry.py ;;
+  rice-clipboard) script=clipboard-history/clipboard.py ;;
+  rice-launcher) script=rice-shell/launcher/universal_search.py ;;
+  rice-hotspot) script=rice-shell/services/hotspot_backend.py ;;
+  *) exit 64 ;;
+esac
+if [ -f "$dir/../Cargo.toml" ]; then
+  binary="$dir/../target/release/$name"
+  config="$dir/../../config"
+else
+  binary="$dir/$name.bin"
+  config=${XDG_CONFIG_HOME:-$HOME/.config}
+fi
+[ -n "${RICE_DOTFILES_ROOT:-}" ] && config=$RICE_DOTFILES_ROOT/config
+case ${RICE_RUST_BACKENDS:-1} in
+  1|true|TRUE|yes|YES)
+    if [ -x "$binary" ]; then
+      exec "$binary" "$@"
+    fi
+    echo "native backend missing, using Python fallback: $binary" >&2
+    if [ "$name" = rice-clipboard ]; then exec python3 -S -B "$config/quickshell/$script" "$@"; fi
+    exec python3 -B "$config/quickshell/$script" "$@" ;;
+  0|false|FALSE|no|NO)
+    if [ "$name" = rice-clipboard ]; then exec python3 -S -B "$config/quickshell/$script" "$@"; fi
+    exec python3 -B "$config/quickshell/$script" "$@" ;;
+  *) echo "RICE_RUST_BACKENDS must be 0 or 1" >&2; exit 64 ;;
+esac

@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["ipc", "-p", "~/.config/quickshell/rice-shell", "héllo wörld", "rice", "health"]
+status.code = 0
+fs.sandbox = true

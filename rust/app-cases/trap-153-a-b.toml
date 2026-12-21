@@ -1,0 +1,5 @@
+bin.name = "telemetry"
+args = ["a b"]
+env.add.pid = "${2:?Missing"
+status.code = 0
+fs.sandbox = true

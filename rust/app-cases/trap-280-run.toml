@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["run", "--kind", "task", "--title", "straße", "--", "./stress.sh"]
+status.code = 0
+fs.sandbox = true

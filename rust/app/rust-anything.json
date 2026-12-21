@@ -1,0 +1,11 @@
+{
+  "schema": "rust-anything/front-door@1",
+  "name": "rice-backends",
+  "commands": [],
+  "units": [
+    {"name":"telemetry","crate":"rice-telemetry","path":"../telemetry","commands":["telemetry"],"switch":"RUST_ANYTHING_UNIT_RICE_TELEMETRY"},
+    {"name":"clipboard","crate":"rice-clipboard","path":"../clipboard","commands":["clipboard"],"switch":"RUST_ANYTHING_UNIT_RICE_CLIPBOARD"},
+    {"name":"launcher","crate":"rice-launcher","path":"../launcher","commands":["launcher"],"switch":"RUST_ANYTHING_UNIT_RICE_LAUNCHER"},
+    {"name":"hotspot","crate":"rice-hotspot","path":"../hotspot","commands":["hotspot"],"switch":"RUST_ANYTHING_UNIT_RICE_HOTSPOT"}
+  ]
+}

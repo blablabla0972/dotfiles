@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["ipc", "--pid", "$pid", "prop", "héllo wörld", "rice", "status"]
+status.code = 0
+fs.sandbox = true

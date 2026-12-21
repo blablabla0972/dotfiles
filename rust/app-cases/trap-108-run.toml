@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["run", "--kind", "日本語", "--title", "Coding session", "--", "codex"]
+status.code = 0
+fs.sandbox = true

@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["-d", "-p", "日本語"]
+status.code = 0
+fs.sandbox = true

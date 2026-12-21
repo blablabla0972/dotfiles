@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["run", "--kind", "download", "--title", "Download archive", "--", "wget", "é"]
+status.code = 0
+fs.sandbox = true

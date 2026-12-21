@@ -1,0 +1,5 @@
+bin.name = "telemetry"
+args = ["matugen", "👍🏽 thumbs", "alacritty", "gtk-3.0", "gtk-4.0", "qt5ct", "qt6ct", "btop", "micro", "starship.toml"]
+env.add.CORE_CONFIGS = "(hypr"
+status.code = 0
+fs.sandbox = true

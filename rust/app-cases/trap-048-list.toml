@@ -1,0 +1,4 @@
+bin.name = "telemetry"
+args = ["list", "-p", "日本語", "--json"]
+status.code = 0
+fs.sandbox = true
