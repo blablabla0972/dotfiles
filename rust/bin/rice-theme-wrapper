@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+dir=${0%/*}
+if [ -f "$dir/../Cargo.toml" ]; then
+    binary="$dir/../target/release/rice-theme"
+    config="$dir/../../config"
+else
+    binary="$dir/rice-theme.bin"
+    config=${XDG_CONFIG_HOME:-$HOME/.config}
+fi
+
+[ -n "${RICE_DOTFILES_ROOT:-}" ] && config=$RICE_DOTFILES_ROOT/config
+script="$config/hypr/scripts/generate-theme.py"
+
+case ${RICE_RUST_BACKENDS:-1} in
+    1|true|TRUE|yes|YES)
+        if [ -x "$binary" ]; then exec "$binary" "$@"; fi
+        echo "native theme backend missing, using Python fallback: $binary" >&2
+        exec python3 -B "$script" "$@"
+        ;;
+    0|false|FALSE|no|NO) exec python3 -B "$script" "$@" ;;
+    *) echo "RICE_RUST_BACKENDS must be 0 or 1" >&2; exit 64 ;;
+esac

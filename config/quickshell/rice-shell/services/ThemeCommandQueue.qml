@@ -12,6 +12,10 @@ QtObject {
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME")
         || ((Quickshell.env("HOME") || "") + "/.config")
     readonly property string themeScript: configHome + "/hypr/scripts/generate-theme.py"
+    readonly property string backendDir: Quickshell.env("RICE_BACKEND_DIR")
+        || ((Quickshell.env("HOME") || "") + "/.local/lib/rice-shell/rust-backends")
+    readonly property bool nativeBackend: Quickshell.env("RICE_RUST_BACKENDS") !== "0"
+        && Quickshell.shellDir.endsWith("/rice-shell")
     property var pendingCommands: []
     property string result: ""
     property bool reloadPending: false
@@ -38,7 +42,7 @@ QtObject {
         if (recoveryRequired || (mode !== "dark" && mode !== "light") || mode === expectedMode
                 || !Tokens.isValid || Tokens.mode !== expectedMode) return 0;
         const id = ++nextThemeRequest;
-        enqueue(["python3", themeScript, "--theme-mode-changed", "--mode", mode],
+        enqueue(themeCommand(["--theme-mode-changed", "--mode", mode]),
             { id: id, mode: mode, expectedMode: expectedMode });
         return id;
     }
@@ -99,8 +103,17 @@ QtObject {
     }
 
     function isThemeCommand(command: var): bool {
-        if (!command || command.length < 2 || typeof command[1] !== "string") return false;
-        return command[1].substring(command[1].lastIndexOf("/") + 1) === "generate-theme.py";
+        if (!command || command.length === 0) return false;
+        const first = typeof command[0] === "string"
+            ? command[0].substring(command[0].lastIndexOf("/") + 1) : "";
+        const second = command.length > 1 && typeof command[1] === "string"
+            ? command[1].substring(command[1].lastIndexOf("/") + 1) : "";
+        const name = first === "rice-theme" ? first : second;
+        return name === "generate-theme.py" || name === "rice-theme";
+    }
+
+    function themeCommand(args: var): var {
+        return (nativeBackend ? [backendDir + "/rice-theme"] : ["python3", themeScript]).concat(args);
     }
 
     function queueCommand(command: var): void {
@@ -169,11 +182,11 @@ QtObject {
             result = "Invalid theme mode";
             return;
         }
-        queueCommand(["python3", themeScript, "--theme-mode-changed", "--mode", mode]);
+        queueCommand(themeCommand(["--theme-mode-changed", "--mode", mode]));
     }
 
     function regenerateTheme(): void {
-        queueCommand(["python3", themeScript, "--wallpaper-changed"]);
+        queueCommand(themeCommand(["--wallpaper-changed"]));
     }
 
     function reloadHyprland(): void {

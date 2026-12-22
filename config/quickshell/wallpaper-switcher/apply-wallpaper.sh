@@ -8,12 +8,18 @@ fi
 request_id=$2
 wallpaper=$3
 script="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/scripts/generate-theme.py"
+backend="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}/rice-theme"
+if [[ "${RICE_RUST_BACKENDS:-1}" != 0 && -x "$backend" ]]; then
+    runner=("$backend")
+else
+    runner=(python3 "$script")
+fi
 
 # Only the transaction owner emits stdout (one JSON result). Keep diagnostics separate.
 errors=$(mktemp)
 trap 'rm -f -- "$errors"' EXIT
 status=0
-timeout --kill-after=30s 150s python3 "$script" --apply-wallpaper --request-id "$request_id" --json "$wallpaper" 2>"$errors" || status=$?
+timeout --kill-after=30s 150s "${runner[@]}" --apply-wallpaper --request-id "$request_id" --json "$wallpaper" 2>"$errors" || status=$?
 cat -- "$errors" >&2
 if (( status != 0 )); then
     if command -v notify-send >/dev/null 2>&1; then

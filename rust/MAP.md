@@ -1,7 +1,7 @@
 # Rust migration map
 
-Workspace: `/home/admin/.t3/scratch/rice-live-phase0-20261220`
-Codex resumed at 08:43 UTC on 2026-12-21. The four native candidates and their verification are isolated. Live cutover was explicitly approved on 2026-12-21 after the isolated verification. The live checkout was edited only at the listed QML Process and Hyprland autostart call sites. The Rust sources remain in this isolated workspace.
+Workspace: `/home/admin/Projects/dotfiles-live` with evidence in `/home/admin/.t3/scratch/rice-live-phase0-20261220`
+Audit resumed on 2026-12-22. The four native binaries are present in the live checkout and installed runtime. The live checkout is on `local/rice-live` at `60b7052fa1215245ca26f8cb1f447c495ab59e0b`.
 
 ## Scope
 
@@ -34,11 +34,11 @@ The QML and Hyprland implementation remain out of scope except for the seven app
 
 The repository-wide ledger is clear because the user-approved waiver, attestation, and evidence-backed binding records remain in place. Those decisions do not substitute for native unit gates. App replay was refreshed to 319 deterministic cases with explicit normalizers for numeric telemetry, process lists and uptime; the front door passes 319/319 with zero fallbacks.
 
-## Strict verification blocker
+## Strict verification
 
-The four production crates are standalone binaries and intentionally do not carry PyO3 bridge manifests. `rust-anything 6.3.0` has no standalone-binary unit bridge; its accepted Python bridge kind is `pyo3`, while an attempted `kind = "binary"` manifest is rejected by the schema. The production runtime remains CPython-free. Temporary verifier-only PyO3 receipts were rerun in isolated copies: telemetry 130/130 with a fixed `/proc/stat` fixture, clipboard 16/16, launcher 90/90 and hotspot 695/695. These are verifier receipts, not claims that production binaries are PyO3-based.
+Each production crate now has a valid `rust-anything/bridge@1` manifest with `kind: "standalone"` and no PyO3 bridge. The current rust-anything standalone workflow passes every native unit gate with telemetry `319/319`, clipboard `239/239`, universal search `14/14`, and hotspot `3/3` behavior matches. Each gate also passed formatting, clippy, cargo test, unsafe-use, ported-crate, and release-build checks. The lockfile check remains a warning because these standalone fixture roots do not contain a `Cargo.lock`.
 
-For auditability, isolated proof copies of the historical PyO3 scaffolds still pass their own recorded unit checks. Their exact results are telemetry 130/130 diff and gate, clipboard 16/16, launcher 90/90, and hotspot 695/695 with strict comparisons. These are function-bridge receipts, not evidence that the current standalone binaries passed a unit gate. The current native binaries were checked by Cargo, private subprocess substitution, deterministic replay, and private D-Bus parity instead.
+Clipboard and universal search use isolated deterministic proof roots recorded in their manifests because standalone replay consumes the manifest root's app-case fixture set. The roots contain the existing native crates and fixtures only. Production binaries remain CPython-free. Historical PyO3 receipts remain separate audit evidence and are not used for the native gate claims.
 
 ## Live cutover receipt
 
@@ -46,12 +46,19 @@ For auditability, isolated proof copies of the historical PyO3 scaffolds still p
 - Updated the existing live Process invocations for telemetry, clipboard, launcher, session privacy and hotspot, plus the Hyprland `capture-watch` autostart command. Original Python files remain in place.
 - Backup roots are `/home/admin/.local/state/rice-backups/rust-backends-20261221T101437Z` and `/home/admin/.local/state/rice-backups/rust-qml-cutover-20261221T101752Z`.
 - `rice-shell.service` was restarted once after explicit cutover approval and returned `status=ok`. Existing telemetry and hotspot children are native Rust. The pre-existing Python capture watcher was replaced by the transient `rice-clipboard-rust.service`, which is active under the user manager. The Hyprland autostart command starts the Rust watcher on the next login.
-- Live guard after cutover: HEAD remains `1c0b686a3c5a6717fa74e22035a6033868a91cd0`. The pre-existing dirty status was preserved.
+- The clipboard watcher now runs in the transient `rice-clipboard-rust.service` cgroup. Capture remains paused. SIGTERM and SIGINT cleanup removes the Unix socket and reaps the `wl-paste` child.
+- The installed release hashes match `rust/target/release`. The clipboard binary was rebuilt after the signal-cleanup fix and backed up before installation.
 
 ## Post-cutover verification
 
 - Cargo `fmt`, `clippy --workspace --all-targets -- -D warnings`, workspace tests, and release build all returned zero. The release hashes match the installed `.bin` files.
 - `python3 tests/run_tests.py smoke` returned zero with 60 tests and 2 skips. The eight requested focused files and `test_autostart_ownership.py` all returned zero after making the QML Process selection fixture-safe.
 - `/usr/lib/qt6/bin/qmllint` with the installed Quickshell import path returned zero for all changed QML files. The unqualified system `qmllint` command is the Qt 5 wrapper and returned 255 without diagnostics.
-- `rust-anything obligations . --check --json` has no uncovered cases, families, wildcards or unregistered fallbacks; the ledger contains 386 approved waivers and 6 approved attestations. App replay passes 319/319 with fallback rate 0%. Production unit gates remain unavailable for standalone crates by the 6.3.0 tool contract; verifier-only PyO3 receipts are recorded above and kept separate from production binaries.
+- `rust-anything obligations . --check --json` has no uncovered cases, families, wildcards or unregistered fallbacks; the ledger contains 386 approved waivers and 6 approved attestations. App replay passes 319/319 with fallback rate 0%. Native standalone unit gates pass as recorded above, and historical PyO3 receipts remain separate from production binaries.
 - `rice-shell.service` is active, IPC reports `ok`, Hyprland reports no config errors, and no target Python daemon is resident.
+
+## 2026-12-22 desktop audit
+
+- Live native processes are telemetry, hotspot and clipboard only. Persistent PSS / SwapPSS are telemetry `0.479 / 0.465 MiB`, hotspot `2.488 / 0.492 MiB`, clipboard `0.582 / 0 MiB`, with zero measured CPU over 10 seconds and wakeup proxies of 4, 2 and 0.
+- Twenty-run cold-start medians for Rust versus Python are telemetry `7.131 / 29.944 ms`, clipboard status `1.362 / 42.730 ms`, launcher lock-state `3.937 / 45.965 ms`, and hotspot status `92.968 / 195.811 ms`. Sampled peak PSS is Rust `1.266 / 0.438 / 2.469 / 2.003 MiB` and Python `8.309 / 11.845 / 12.745 / 25.445 MiB` in the same workload order. SwapPSS was zero in these isolated cold starts.
+- `rust-anything 6.3.0` documents `app record` and `app replay` as the whole-program workflow for standalone rewrites. The four production crates also have standalone unit manifests and pass their native gates. Independent one-case app replays pass telemetry, clipboard, launcher and hotspot with `1/1` each.

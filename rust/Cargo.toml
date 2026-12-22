@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["telemetry", "clipboard", "launcher", "hotspot", "io"]
+members = ["telemetry", "clipboard", "launcher", "hotspot", "io", "theme"]
 [profile.release]
 opt-level = "s"
 lto = "thin"

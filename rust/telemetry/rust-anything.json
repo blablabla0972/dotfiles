@@ -1,0 +1,9 @@
+{
+  "schema": "rust-anything/bridge@1",
+  "root": "../..",
+  "unit": "config/quickshell/rice-shell/dashboard/telemetry.py",
+  "language": "python",
+  "kind": "standalone",
+  "crate_name": "rice-telemetry",
+  "exports": []
+}

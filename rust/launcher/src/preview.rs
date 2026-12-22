@@ -336,6 +336,7 @@ fn system() -> Value {
     };
     // SAFETY: uname writes a full utsname on success. Fields are NUL terminated.
     let mut u = std::mem::MaybeUninit::<libc::utsname>::uninit();
+    // SAFETY: `u` points to writable storage for the complete `utsname` result.
     if unsafe { libc::uname(u.as_mut_ptr()) } != 0 {
         return unavailable();
     }

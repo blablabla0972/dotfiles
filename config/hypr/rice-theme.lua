@@ -4,56 +4,27 @@ local primary = "rgb(E8E8E8)"
 local surface = "rgb(222222)"
 local on_surface = "rgb(F5F5F5)"
 local secondary = "rgb(2E2E2E)"
-local on_secondary = "rgb(F5F5F5)"
+local on_secondary = on_surface
 local error = "rgb(FFACAD)"
 local on_error = "rgb(321214)"
 
 local function apply_theme()
     hl.config({
-        general = {
-            col = {
-                active_border = "rgb(898989)",
-                inactive_border = "rgb(575757)",
-            },
-        },
+        general = { col = { active_border = "rgb(898989)", inactive_border = "rgb(575757)" } },
         group = {
-            col = {
-                border_active = "rgb(898989)",
-                border_inactive = "rgb(575757)",
-                border_locked_active = error,
-                border_locked_inactive = surface,
-            },
-
+            col = { border_active = "rgb(898989)", border_inactive = "rgb(575757)",
+                border_locked_active = error, border_locked_inactive = surface },
             groupbar = {
-                col = {
-                    active = secondary,
-                    inactive = surface,
-                    locked_active = error,
-                    locked_inactive = surface,
-                },
-                text_color = on_secondary,
-                text_color_inactive = on_surface,
-                text_color_locked_active = on_error,
-                text_color_locked_inactive = on_surface,
+                col = { active = secondary, inactive = surface, locked_active = error, locked_inactive = surface },
+                text_color = on_secondary, text_color_inactive = on_surface,
+                text_color_locked_active = on_error, text_color_locked_inactive = on_surface,
             },
         },
     })
-    hl.window_rule({
-        name = "rice-maximized-accent",
-        match = { fullscreen_state_internal = 1, focus = true },
-        border_color = "rgb(FFFFFF)",
-    })
+    hl.window_rule({ name = "rice-maximized-accent",
+        match = { fullscreen_state_internal = 1, focus = true }, border_color = "rgb(E5CC8A)" })
 end
 
-return {
-    colors = {
-        primary = primary,
-        surface = surface,
-        on_surface = on_surface,
-        secondary = secondary,
-        on_secondary = on_secondary,
-        error = error,
-        on_error = on_error,
-    },
-    apply_theme = apply_theme
-}
+return { colors = { primary = primary, surface = surface, on_surface = on_surface,
+    secondary = secondary, on_secondary = on_secondary, error = error, on_error = on_error },
+    apply_theme = apply_theme }

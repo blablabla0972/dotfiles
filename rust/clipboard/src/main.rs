@@ -14,10 +14,13 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicI32, Ordering},
     time::Duration,
 };
 const MAX_BYTES: usize = 5_000_000;
 const FAIL: &str = "Không thể thực hiện thao tác clipboard.";
+static WAKE: AtomicI32 = AtomicI32::new(-1);
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
 const ACTIONS: [&str; 12] = [
     "list",
     "preview",
@@ -32,6 +35,31 @@ const ACTIONS: [&str; 12] = [
     "capture-store",
     "capture-watch",
 ];
+
+extern "C" fn stop(sig: i32) {
+    SIGNAL.store(sig, Ordering::Relaxed);
+    let fd = WAKE.load(Ordering::Relaxed);
+    if fd >= 0 {
+        let one = 1u64;
+        // SAFETY: write is async-signal-safe and the eventfd remains open until cleanup.
+        unsafe { libc::write(fd, (&one as *const u64).cast(), 8) };
+    }
+}
+
+fn install_signals() -> io::Result<()> {
+    // SAFETY: eventfd returns an owned descriptor used only by the signal handler and poll.
+    let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    WAKE.store(fd, Ordering::Relaxed);
+    // SAFETY: stop has the POSIX signal-handler ABI and remains valid until process exit.
+    unsafe {
+        libc::signal(libc::SIGTERM, stop as *const () as usize);
+        libc::signal(libc::SIGINT, stop as *const () as usize);
+    }
+    Ok(())
+}
 
 fn lock(state: &Path) -> io::Result<File> {
     let f = OpenOptions::new()
@@ -108,6 +136,7 @@ fn packet(path: &Path, server: bool) -> io::Result<OwnedFd> {
     for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
         *slot = *byte as _;
     }
+    // SAFETY: socket creates a new descriptor without dereferencing pointers.
     let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET | libc::SOCK_CLOEXEC, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
@@ -124,6 +153,7 @@ fn packet(path: &Path, server: bool) -> io::Result<OwnedFd> {
             tv_sec: 5,
             tv_usec: 0,
         };
+        // SAFETY: the timeout pointer and descriptor remain valid for this call.
         if unsafe {
             libc::setsockopt(
                 fd.as_raw_fd(),
@@ -209,10 +239,14 @@ fn watch(state: &Path, addr: &Path) -> io::Result<Value> {
             let mut fds = [
                 input(server.as_raw_fd()),
                 input(sub.as_ref().map_or(-1, |s| s.owner.as_raw_fd())),
+                input(WAKE.load(Ordering::Relaxed)),
             ];
-            // SAFETY: both descriptors remain owned for the duration of this poll.
-            if unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) } < 0 {
+            // SAFETY: all descriptors remain owned for the duration of this poll.
+            if unsafe { libc::poll(fds.as_mut_ptr(), 3, -1) } < 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if SIGNAL.load(Ordering::Relaxed) != 0 {
+                return Err(io::ErrorKind::Interrupted.into());
             }
             if fds[1].revents != 0 {
                 return Err(io::Error::other("clipboard watcher stopped"));
@@ -559,6 +593,10 @@ fn repr(s: &str) -> String {
 }
 
 fn main() {
+    if let Err(error) = install_signals() {
+        eprintln!("clipboard: signal setup failed: {error}");
+        std::process::exit(1);
+    }
     let actions = format!("{{{}}}", ACTIONS.join(","));
     let usage = format!(
         "usage: clipboard.py [-h]\n                    {actions}\n                    [entry]"
@@ -605,6 +643,7 @@ fn main() {
     }
     let result = perform(action, args.get(1).copied().unwrap_or(""));
     let first = argv.first().map(String::as_str);
+    let failed = result.is_err();
     match result {
         Ok(v) => {
             if !matches!(first, Some("capture-store" | "capture-watch")) {
@@ -620,8 +659,19 @@ fn main() {
                 };
                 println!("{}", rice_io::encode(&json!({"error":msg}), false, false));
             }
-            std::process::exit(1)
         }
+    }
+    match SIGNAL.load(Ordering::Relaxed) {
+        libc::SIGINT => {
+            // SAFETY: restore default delivery after watcher cleanup, then preserve SIGINT status.
+            unsafe {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                libc::raise(libc::SIGINT);
+            }
+        }
+        libc::SIGTERM => std::process::exit(143),
+        _ if failed => std::process::exit(1),
+        _ => {}
     }
 }
 
