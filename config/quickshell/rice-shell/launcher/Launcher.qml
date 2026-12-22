@@ -837,6 +837,8 @@ PanelWindow {
     // Backdrop Scrim catches clicks outside the palette while it owns keyboard focus.
     Item {
         id: scrim
+        Accessible.role: Accessible.Pane
+        Accessible.name: qsTr("Application launcher")
         anchors.fill: parent
 
         TapHandler {

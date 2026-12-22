@@ -69,9 +69,11 @@ case "${1:-start}" in
     ready)
         pid=${2:?Missing Quickshell PID}
         while kill -0 "$pid" 2>/dev/null; do
-            if [[ $(timeout 1s quickshell ipc --pid "$pid" prop get rice status 2>/dev/null) == ok ]]; then
+            if status=$(timeout 1s quickshell ipc --pid "$pid" prop get rice status 2>/dev/null) && [[ $status == ok ]]; then
                 exit 0
             fi
+            process_state=$(awk '{print $3}' "/proc/$pid/stat" 2>/dev/null || true)
+            [[ $process_state == Z ]] && exit 1
             sleep 0.2
         done
         exit 1

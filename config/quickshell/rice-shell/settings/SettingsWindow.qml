@@ -117,7 +117,7 @@ FloatingWindow {
 
     function endSearch(): void {
         searchField.clear();
-        if (beforeSearch && beforeSearch.visible) beforeSearch.forceActiveFocus();
+        if (beforeSearch && beforeSearch.visible && beforeSearch.enabled) beforeSearch.forceActiveFocus();
         else if (!wide && categories) nav.forceActiveFocus();
         else currentPage.heading.forceActiveFocus();
     }
@@ -191,6 +191,8 @@ FloatingWindow {
     }
 
     Control {
+        Accessible.role: Accessible.Dialog
+        Accessible.name: root.title
         anchors.centerIn: parent
         width: Math.max(1, parent.width - 32)
         height: Math.max(1, parent.height - 32)
@@ -461,7 +463,7 @@ FloatingWindow {
                                 objectName: "nav-" + navRow.modelData.id
                                 text: root.wide ? navRow.modelData.label : ""
                                 symbol: navRow.modelData.icon
-                                Accessible.name: text
+                                Accessible.name: navRow.modelData.label
                                 selectedPage: !root.showingResults && navRow.modelData.id === root.page.id
                                 highlighted: selectedPage
                                 keyboardCurrent: nav.activeFocus && navRow.ListView.isCurrentItem

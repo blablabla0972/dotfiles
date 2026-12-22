@@ -318,6 +318,8 @@ PanelWindow {
         }
         Pane {
             id: card
+            Accessible.role: Accessible.Dialog
+            Accessible.name: qsTr("Lịch sử clipboard")
             readonly property bool compact: width < 440
             anchors.horizontalCenter: parent.horizontalCenter
             width: Math.max(1, Math.min(520, parent.width - 24))
@@ -351,6 +353,7 @@ PanelWindow {
                     ButtonFace {
                         text: "×"; font.pixelSize: 19; padding: 0
                         implicitWidth: 30; implicitHeight: 30
+                        Accessible.name: qsTr("Đóng lịch sử clipboard")
                         ToolTip.text: "Đóng · Esc"; onClicked: root.dismiss()
                     }
                 }
@@ -433,6 +436,7 @@ PanelWindow {
 
                 ListView {
                     id: history
+                    Accessible.name: qsTr("Các mục clipboard")
                     readonly property int rowHeight: 44
                     readonly property bool scrollable: count * (rowHeight + spacing) - spacing > height
                     Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.details
@@ -455,6 +459,7 @@ PanelWindow {
                         width: Math.max(1, history.width - (history.scrollable ? 8 : 0))
                         height: history.rowHeight; padding: 6; leftPadding: 10; hoverEnabled: true
                         highlighted: history.currentIndex === index
+                        Accessible.selected: ListView.isCurrentItem
                         Accessible.name: image ? "Ảnh · " + modelData.detail : modelData.raw
                         onClicked: history.currentIndex = index
                         onDoubleClicked: if (!root.confirm) root.choose("paste")

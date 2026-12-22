@@ -11,6 +11,8 @@ import "."
 
 Item {
     id: dashboardWindow
+    Accessible.role: Accessible.Pane
+    Accessible.name: qsTr("Dashboard")
     signal requestSettings()
     signal requestRecording()
     signal requestPowerMenu()
