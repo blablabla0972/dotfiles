@@ -66,6 +66,8 @@ ShellRoot {
 
 @unittest.skipUnless(all(shutil.which(tool) for tool in TOOLS), "PipeWire and Quickshell tools required")
 class AudioPipeWireTests(unittest.TestCase):
+    probe = PROBE
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="rice-audio-")
         self.addCleanup(temp.cleanup)
@@ -85,9 +87,9 @@ class AudioPipeWireTests(unittest.TestCase):
                      "PIPEWIRE_CONFIG_NAME", "WIREPLUMBER_CONFIG_DIR", "WAYLAND_DISPLAY",
                      "DISPLAY", "QS_PIPEWIRE_IMMEDIATE_RECONNECT"):
             self.env.pop(name, None)
-        for name in ("services", "dashboard", "theme", "launcher"):
+        for name in ("services", "dashboard", "theme", "launcher", "island", "settings", "widgets"):
             (self.base / name).symlink_to(SHELL / name, target_is_directory=True)
-        (self.base / "shell.qml").write_text(PROBE)
+        (self.base / "shell.qml").write_text(self.probe)
         config = self.base / "config/wireplumber/wireplumber.conf.d"
         config.mkdir(parents=True)
         (config / "90-test.conf").write_text(
