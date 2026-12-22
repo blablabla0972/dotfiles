@@ -1,6 +1,6 @@
 {
   "schema": "rust-anything/bridge@1",
-  "root": "/home/admin/.t3/scratch/2026-12-20-you-are-a-rust-systems-c2edf061/strict-native-1221/proof/clipboard",
+  "root": "proof",
   "unit": "clipboard.py",
   "language": "python",
   "kind": "standalone",

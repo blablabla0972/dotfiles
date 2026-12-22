@@ -1,0 +1,1 @@
+../../../../config/quickshell/rice-shell/launcher/universal_search.py

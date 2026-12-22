@@ -1,0 +1,36 @@
+{"name": "list", "args": ["list"], "stdin": "", "env": {}}
+{"name": "bad-delete", "args": ["delete", "bad"], "stdin": "", "env": {}}
+{"name": "bad-preview", "args": ["preview", "1x"], "stdin": "", "env": {}}
+{"name": "bad-copy", "args": ["copy", "١"], "stdin": "", "env": {}}
+{"name": "bad-id", "args": ["thumbnail"], "stdin": "", "env": {}}
+{"name": "bad-paste", "args": ["paste", "wrong"], "stdin": "", "env": {}}
+{"name": "paste-terminal", "args": ["paste", "0x123"], "stdin": "", "env": {}}
+{"name": "lost-focus", "args": ["paste", "0x456"], "stdin": "", "env": {}}
+{"name": "capture-status", "args": ["capture-status"], "stdin": "", "env": {}}
+{"name": "capture-pause", "args": ["capture-pause"], "stdin": "", "env": {}}
+{"name": "capture-resume", "args": ["capture-resume"], "stdin": "", "env": {}}
+{"name": "preview-1", "args": ["preview", "1"], "stdin": "", "env": {}}
+{"name": "thumbnail-1", "args": ["thumbnail", "1"], "stdin": "", "env": {}}
+{"name": "copy-1", "args": ["copy", "1"], "stdin": "", "env": {}}
+{"name": "preview-2", "args": ["preview", "2"], "stdin": "", "env": {}}
+{"name": "thumbnail-2", "args": ["thumbnail", "2"], "stdin": "", "env": {}}
+{"name": "copy-2", "args": ["copy", "2"], "stdin": "", "env": {}}
+{"name": "preview-3", "args": ["preview", "3"], "stdin": "", "env": {}}
+{"name": "thumbnail-3", "args": ["thumbnail", "3"], "stdin": "", "env": {}}
+{"name": "copy-3", "args": ["copy", "3"], "stdin": "", "env": {}}
+{"name": "preview-4", "args": ["preview", "4"], "stdin": "", "env": {}}
+{"name": "thumbnail-4", "args": ["thumbnail", "4"], "stdin": "", "env": {}}
+{"name": "copy-4", "args": ["copy", "4"], "stdin": "", "env": {}}
+{"name": "missing-id", "args": ["preview", "65535"], "stdin": "", "env": {}}
+{"name": "capture-secret", "args": ["capture-store"], "stdin": "synthetic", "env": {"CLIPBOARD_STATE": "sensitive"}}
+{"name": "capture-absent", "args": ["capture-status"], "stdin": "", "env": {"XDG_RUNTIME_DIR": ""}}
+{"name": "store-relative", "args": ["capture-store"], "stdin": "no data", "env": {"XDG_STATE_HOME": "relative"}}
+{"name": "help", "args": ["--help"], "stdin": "", "env": {}}
+{"name": "missing", "args": [], "stdin": "", "env": {}}
+{"name": "unknown", "args": ["xxx"], "stdin": "", "env": {}}
+{"name": "extra", "args": ["list", "extra", "word"], "stdin": "", "env": {}}
+{"name": "invalid-option", "args": ["list", "--unknown"], "stdin": "", "env": {}}
+{"name": "empty", "args": ["list"], "stdin": "", "env": {"CLIPHIST_DB_PATH": "cliphist.db.empty"}}
+{"name": "delete-unknown", "args": ["delete", "99999"], "stdin": "", "env": {"CLIPHIST_DB_PATH": "cliphist.db.empty"}}
+{"name": "watch-bad-env", "args": ["capture-watch"], "stdin": "", "env": {"XDG_RUNTIME_DIR": "relative"}}
+{"name": "store", "args": ["capture-store"], "stdin": "Synthetic data\n", "env": {"CLIPHIST_DB_PATH": "cliphist.db.store"}}

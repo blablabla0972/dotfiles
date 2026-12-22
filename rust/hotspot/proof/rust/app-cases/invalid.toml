@@ -1,0 +1,4 @@
+bin.name = "hotspot_backend"
+args = []
+status.code = 0
+fs.sandbox = true

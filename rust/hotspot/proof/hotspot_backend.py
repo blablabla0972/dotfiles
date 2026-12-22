@@ -1,0 +1,1 @@
+../../../config/quickshell/rice-shell/services/hotspot_backend.py

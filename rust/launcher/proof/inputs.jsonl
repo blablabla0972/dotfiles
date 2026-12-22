@@ -1,0 +1,5 @@
+{"name": "files-alpha", "args": [], "stdin": "{\"sources\":[\"files\"],\"query\":\"alpha\",\"explicit\":true}\n", "env": {}}
+{"name": "path-documents", "args": [], "stdin": "{\"sources\":[\"path\"],\"query\":\"/rice-fixture-outside-home/Documents\"}\n", "env": {}}
+{"name": "preview-alpha", "args": [], "stdin": "{\"preview\":true,\"kind\":\"files\",\"path\":\"/rice-fixture-outside-home/Documents/alpha.txt\"}\n", "env": {}}
+{"name": "empty-sources", "args": [], "stdin": "{\"sources\":[],\"query\":\"alpha\"}\n", "env": {}}
+{"name": "lock-state", "args": ["--lock-state"], "stdin": "", "env": {}}

@@ -1,0 +1,3 @@
+#!/bin/sh
+cat > "$HOME/copied"
+printf '%s' "$2" > "$HOME/copied.mime"

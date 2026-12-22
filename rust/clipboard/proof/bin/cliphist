@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+case "$CLIPHIST_DB_PATH" in
+    cliphist.db.empty|cliphist.db.store) export CLIPHIST_DB_PATH="$XDG_CACHE_HOME/$CLIPHIST_DB_PATH" ;;
+esac
+exec /usr/bin/cliphist "$@"

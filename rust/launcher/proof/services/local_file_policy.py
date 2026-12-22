@@ -1,0 +1,1 @@
+../../../../config/quickshell/rice-shell/services/local_file_policy.py

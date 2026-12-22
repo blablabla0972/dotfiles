@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$1" in
+activewindow) printf '%s\n' '{"address":"0x123","initialClass":"kitty"}';;
+*) printf '%s\n' '{"locked": false}';;
+esac

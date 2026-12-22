@@ -1,0 +1,14 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "hotspot_backend",
+  "run": [
+    "python3",
+    "hotspot_backend.py"
+  ],
+  "timeout_secs": 30,
+  "recorded": [
+    "status",
+    "invalid",
+    "bad-config"
+  ]
+}

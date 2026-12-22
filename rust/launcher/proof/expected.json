@@ -1,0 +1,64 @@
+{
+  "schema": "rust-anything-cases/1",
+  "original": {
+    "runtime": "python3 Python 3.14.10"
+  },
+  "cases": {
+    "empty-sources": {
+      "digest": "ad455946a89d712013875d02fe0ecd928c3a5cfa85fa95fe111dee37418429c8",
+      "wild": []
+    },
+    "files-alpha": {
+      "digest": "187d08c791870f85c66a6f55bb8845197a06ba0c598c7f33197ce493f92d396d",
+      "wild": []
+    },
+    "lock-state": {
+      "digest": "783cee0f5c6517418224dcf53ced99c1bbd7f518a45c19996a8467bdad5b417a",
+      "wild": []
+    },
+    "path-documents": {
+      "digest": "545003e9fd1ed5b850d42280667ecb003aef077819ecaf83317615e8f78b795f",
+      "wild": []
+    },
+    "preview-alpha": {
+      "digest": "e4ba1bde00db590a17eb089bb4c0d83b95fdd22c1d1135d27dcdeb70343025ff",
+      "wild": []
+    },
+    "trap-001": {
+      "digest": "79995d86a06e1c1418eb0d0a9846f8a8fc649ab8a5ae1236d283ee7633fa84a8",
+      "wild": []
+    },
+    "trap-002": {
+      "digest": "a41bd75428250fb1df8ba9ae07f8a8bb0e6454f5f5b4c20d9c1403c6183b4efd",
+      "wild": []
+    },
+    "trap-003": {
+      "digest": "1d4980bd911ecbc77d3621eb61fdecb325a9a0be42e431168e813d5eea157e97",
+      "wild": []
+    },
+    "trap-004": {
+      "digest": "eb67013c082648b94b99b867a91229a4df311aa14df2d9a3d30a074d011572f5",
+      "wild": []
+    },
+    "trap-005-lock-state": {
+      "digest": "79f0a66af22e1b52b5a86a0479e22cf93633b11991872a32143121c45cf3d31c",
+      "wild": []
+    },
+    "trap-006": {
+      "digest": "5694c6889008eb6ce1d061a4632b99ef00a400398e223ba1a874ac2654b51f59",
+      "wild": []
+    },
+    "trap-007": {
+      "digest": "f221518609e99c940684821b79323f4e60c574e4ec6e76d74941db246a89bd9e",
+      "wild": []
+    },
+    "trap-008-lock-state": {
+      "digest": "c1e07f0d6bdfa10efdce8e2b01d3d8f16990c7bf4bafd83954f64c950efdf022",
+      "wild": []
+    },
+    "trap-009-lock-state": {
+      "digest": "7cb1e1ad9c898279c2f87ac73dd1827073cb66bbd5609de99809f3b887cde253",
+      "wild": []
+    }
+  }
+}
