@@ -1,7 +1,7 @@
 # Rust migration map
 
 Workspace: `/home/admin/Projects/dotfiles-live` with evidence in `/home/admin/.t3/scratch/rice-live-phase0-20261220`
-Audit resumed on 2026-12-22. The four native binaries are present in the live checkout and installed runtime. The live checkout is on `local/rice-live` at `60b7052fa1215245ca26f8cb1f447c495ab59e0b`.
+Audit resumed on 2026-12-22. The four native binaries are present in the live checkout and installed runtime. The published live configuration moved to `main` at `adb97a0`.
 
 ## Scope
 
@@ -36,9 +36,27 @@ The repository-wide ledger is clear because the user-approved waiver, attestatio
 
 ## Strict verification
 
-Each production crate now has a valid `rust-anything/bridge@1` manifest with `kind: "standalone"` and no PyO3 bridge. The current rust-anything standalone workflow passes every native unit gate with telemetry `319/319`, clipboard `239/239`, universal search `14/14`, and hotspot `3/3` behavior matches. Each gate also passed formatting, clippy, cargo test, unsafe-use, ported-crate, and release-build checks. The lockfile check remains a warning because these standalone fixture roots do not contain a `Cargo.lock`.
+Verified in a clean clone of `4826aeb`. Stock rust-anything 6.3.0 replays the reference and the locked Rust releases. Its `gate` rejects `kind: "standalone"` on all four `rust-anything/bridge@1` manifests. The separate standalone build at `266387063a4681b14ee30afc45a4e66916e29ea3` accepts that schema. Both tools report version 6.3.0.
 
-Clipboard and universal search use isolated deterministic proof roots recorded in their manifests because standalone replay consumes the manifest root's app-case fixture set. The roots contain the existing native crates and fixtures only. Production binaries remain CPython-free. Historical PyO3 receipts remain separate audit evidence and are not used for the native gate claims.
+| Unit | Stock app replay, locked Rust | Standalone gate |
+| --- | --- | --- |
+| Telemetry | 319/319 | PASS |
+| Clipboard | 239/239 | PASS |
+| Universal search | 14/14 | PASS |
+| Hotspot | 3/3 | PASS |
+
+Each standalone gate builds its own release and checks formatting, clippy, tests, unsafe use and recorded behavior. The tool warns about per-crate lockfiles. Cargo uses the committed workspace `rust/Cargo.lock` and `--locked` succeeds. The standalone result covers recorded CLI cases only. The tool reports function-level comparison and fresh inputs as unknown. The existing waiver and attestation ledger is unchanged.
+
+Run in a disposable clone because recording and gate commands write reports. Keep stock `rust-anything` on PATH and set `RUST_ANYTHING` to the absolute path of the standalone gate executable. The latter is a local extension of [upstream](https://github.com/erkamyaman/rust-anything) at `89a2e48ea31c517938e549da7e54c1bda4f5aa6b`. The tested executable has SHA-256 `edf4056f45c7ca1bfd5b5330a3f90f3c52497ffaf1cfd3588974e26de0901a20`.
+
+```sh
+python3 -B rust/check-native.py
+cargo build --locked --manifest-path rust/app/Cargo.toml
+rust-anything app replay . --build rust/app/target/debug/rice-backends
+rust-anything obligations . --check --json
+```
+
+The runner accepts individual crate names `telemetry`, `clipboard`, `launcher`, `hotspot`. Use it for clipboard and hotspot to keep the live watcher and system bus isolated. Clipboard and launcher re-record in local `proof` directories and check every digest against the committed baseline. Hotspot uses a private NetworkManager fixture on a temporary D-Bus socket. Dependencies include cliphist, Python D-Bus and GLib bindings, dbus-daemon, and the Rust toolchain. The installed Clipboard and Launcher binaries differ bytewise from the fresh build. Both sets passed all 575 cases. No live executable was replaced.
 
 ## Live cutover receipt
 
@@ -61,4 +79,4 @@ Clipboard and universal search use isolated deterministic proof roots recorded i
 
 - Live native processes are telemetry, hotspot and clipboard only. Persistent PSS / SwapPSS are telemetry `0.479 / 0.465 MiB`, hotspot `2.488 / 0.492 MiB`, clipboard `0.582 / 0 MiB`, with zero measured CPU over 10 seconds and wakeup proxies of 4, 2 and 0.
 - Twenty-run cold-start medians for Rust versus Python are telemetry `7.131 / 29.944 ms`, clipboard status `1.362 / 42.730 ms`, launcher lock-state `3.937 / 45.965 ms`, and hotspot status `92.968 / 195.811 ms`. Sampled peak PSS is Rust `1.266 / 0.438 / 2.469 / 2.003 MiB` and Python `8.309 / 11.845 / 12.745 / 25.445 MiB` in the same workload order. SwapPSS was zero in these isolated cold starts.
-- `rust-anything 6.3.0` documents `app record` and `app replay` as the whole-program workflow for standalone rewrites. The four production crates also have standalone unit manifests and pass their native gates. Independent one-case app replays pass telemetry, clipboard, launcher and hotspot with `1/1` each.
+- `rust-anything 6.3.0` documents `app record` and `app replay` as the whole-program workflow for standalone rewrites. The standalone extension and stock CLI results are separated above. Independent one-case app replays pass telemetry, clipboard, launcher and hotspot with `1/1` each.

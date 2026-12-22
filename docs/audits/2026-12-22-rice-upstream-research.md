@@ -28,3 +28,26 @@ Phạm vi đối chiếu là các dự án Hyprland/Quickshell công khai, tập
 ## Giới hạn
 
 Nghiên cứu dùng README và tệp nguồn public ở các URL trên. Tại thời điểm nghiên cứu, các nguồn được kiểm tra ở Caelestia `392906cbcc7a6c8397f81af1140fb23020f964d7`, Noctalia `454e206ebf0303e69e9ad491cd95cf00dbd01055` và end-4 `cbd6bd02f80547431d0e68b095f1d3ae4aeab201`. Không chạy compositor trực tiếp, không kết luận về FPS hoặc input đa màn hình. Commit upstream thay đổi theo thời gian, vì vậy cần ghim commit khi một pattern được chọn để triển khai.
+
+## Kết quả triển khai ngày 22/12/2026
+
+- Bốn bộ kiểm tra native chạy được từ clone mới. [Bản đồ Rust](../../rust/MAP.md#strict-verification) ghi rõ bản CLI, số ca và giới hạn của từng gate.
+- Script `ready` chỉ chấp nhận IPC trả về `ok` với mã thoát 0. Bộ test mô phỏng IPC treo, IPC báo lỗi sau khi in `ok`, tiến trình đã thoát và Quickshell không tương thích.
+- Đo 10 cặp khởi động trên Sway headless bằng Quickshell 0.3.2 và Qt 6.12.1. Từ lúc systemd chạy script đến khi IPC sẵn sàng, trung vị và P95 lần lượt là 1.088,2 và 1.510,6 ms với cache XDG mới, 889,4 và 978,7 ms khi dùng lại cache. Cả 20 lượt thành công. Không xóa cache kernel hay thay đổi thứ tự dịch vụ.
+- Shell vẫn nhận IPC khi thiếu PipeWire và NetworkManager. Sau hai lần reload còn một worker telemetry. Dừng unit không để lại tiến trình. Số màn hình ảo lần lượt là 2, 2, 1, 2 khi thêm, đổi scale, tắt và bật lại. Scale 1 và 1,5 được giữ nguyên sau khi bật lại.
+- Bài đo Media và Audio chạy 1.800 giây trên PipeWire, WirePlumber và MPRIS riêng. 180 chu kỳ đổi sink và gửi sự kiện tạo 181 mẫu, 181 lượt đọc tính cả lần mở, 38–40 FD và một worker metadata xuyên suốt. Sau khi đóng hàng đợi, sự kiện mới không gây thêm lượt đọc.
+- Launcher, Dashboard, Power Menu, Settings và Clipboard có kiểm tra nhãn, focus, Escape và giảm chuyển động. Settings giữ tên mục khi thu gọn và bỏ qua mục đã vô hiệu hóa khi trả focus. Clipboard thông báo mục đang chọn.
+- Máy thật có một màn hình eDP-1 1920×1080, scale 1, không có lỗi cấu hình Hyprland. Chưa thử cắm rút màn hình vật lý, suspend/resume hoặc đo FPS trên GPU.
+
+### Chạy lại
+
+Đặt `RICE_TEST_QUICKSHELL` tới binary tương thích Qt và đưa Sway cùng `swaymsg` vào PATH. Bài đo khởi động cần systemd user manager. Bài đo media dùng thiết bị âm thanh ảo. Lệnh kiểm tra phần cứng chỉ đọc trạng thái phiên hiện tại.
+
+```sh
+bash tests/run_headless.sh startup --runs 10
+python3 -B tests/media_endurance.py --cycles 180
+python3 -B tests/check_hardware.py --watch-seconds 5
+python3 tests/run_tests.py smoke
+bash tests/run_headless.sh full
+bash tests/run_headless.sh focused test_idle_telemetry test_clipboard_history test_launcher_clipboard test_launcher_files test_quicklook_jobs test_quicklook_media test_session_privacy test_hotspot_backend test_autostart_ownership test_media_queue test_media_queue_qml test_audio_pipewire test_rice_shell_lifecycle test_rice_accessibility_contract test_settings_window test_launcher_input test_dashboard_motion
+```
