@@ -20,7 +20,7 @@ def manager(*args, **kwargs):
                           capture_output=True, timeout=24, **kwargs)
 
 
-def measure(index, cold):
+def measure(index, cold, lifecycle):
     label = "cold" if cold else "warm"
     unit = f"rice-lab-{RUNTIME.name}-{index}-{label}.service"
     log = RUNTIME / f"{unit}.log"
@@ -53,7 +53,7 @@ def measure(index, cold):
             if line.startswith(("Pss:", "Rss:", "SwapPss:")):
                 sample[line.split(":")[0] + "_KiB"] = int(line.split()[1])
         members = Path("/sys/fs/cgroup" + info["ControlGroup"]) / "cgroup.procs"
-        if not cold and index == args.runs:
+        if lifecycle:
             sample["lifecycle"] = check_lifecycle(pid, members)
     except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
         sample["failure"] = str(exc)
@@ -61,8 +61,11 @@ def measure(index, cold):
         stopped = manager("systemctl", "stop", unit)
         if stopped.returncode and "failure" not in sample:
             sample["failure"] = stopped.stderr
-        if members and members.exists() and members.read_text().strip():
-            sample["failure"] = "Orphan processes in stopped unit"
+        try:
+            if members and members.read_text().strip():
+                sample["failure"] = "Orphan processes in stopped unit"
+        except FileNotFoundError:
+            pass  # systemd removes the empty cgroup after stopping the unit.
         sample["stderr"] = [line for line in log.read_text(errors="replace").splitlines()
                             if " WARN " in line or " ERROR" in line] if log.exists() else []
     return sample
@@ -121,10 +124,9 @@ def check_lifecycle(pid, members):
         else:
             raise RuntimeError(f"Screen count mismatch after {cmd}: {scales}")
         screens.append(scales)
-    if len(set(screens[1].values())) != 2:
+    if screens[1] != {"HEADLESS-1": 1.0, "HEADLESS-2": 1.5} or screens[-1] != screens[1]:
         raise RuntimeError(f"Mixed scale missing: {screens}")
     return dict(reloads=2, screens=screens, workers=list(current.values()))
-
 
 
 if __name__ == "__main__":
@@ -137,7 +139,7 @@ if __name__ == "__main__":
     samples = []
     for number in range(1, args.runs + 1):
         for cold in (True, False):
-            samples.append(measure(number, cold))
+            samples.append(measure(number, cold, not cold and number == args.runs))
             if "failure" in samples[-1]:
                 break
         if "failure" in samples[-1]:
