@@ -5,13 +5,10 @@ import os
 from pathlib import Path
 import time
 
-import sys
-
-TESTS = Path(__file__).resolve().parents[1] / "tests"
-sys.path.insert(0, str(TESTS))
 from test_audio_pipewire import AudioPipeWireTests
 from media_queue_provider import PATH
 
+TESTS = Path(__file__).resolve().parent
 PLAYER = "org.mpris.MediaPlayer2.RiceEndurance"
 
 

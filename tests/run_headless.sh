@@ -43,6 +43,6 @@ for _ in {1..100}; do [[ -S "$XDG_RUNTIME_DIR/wayland-1" ]] && break; sleep .05;
 [[ -S "$XDG_RUNTIME_DIR/wayland-1" ]] || { tail -12 "$XDG_RUNTIME_DIR/sway.log"; exit 1; }
 export SWAYSOCK
 SWAYSOCK=$(echo "$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
-if [[ "${1:-}" == startup ]]; then shift; python3 tools/rice-startup-benchmark.py "$@"; exit; fi
+if [[ "${1:-}" == startup ]]; then shift; python3 tests/benchmark_startup.py "$@"; exit; fi
 python3 tests/run_tests.py "$@"
 ' lab "$@"

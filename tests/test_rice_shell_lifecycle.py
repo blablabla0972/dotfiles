@@ -18,7 +18,7 @@ class RiceShellLifecycleTests(unittest.TestCase):
                         "RestartMode=direct"):
             self.assertIn(setting, text)
 
-    def run_script(self, mode, *, compat=0, ipc=0, pid=None):
+    def run_script(self, mode, *, compat=0, first_ipc=":", pid=None):
         with tempfile.TemporaryDirectory(prefix="rice-lifecycle-") as directory:
             base = Path(directory)
             stub = base / "bin"
@@ -29,7 +29,10 @@ class RiceShellLifecycleTests(unittest.TestCase):
                 "#!/bin/sh\n"
                 "printf '%s\\n' \"$*\" >> \"$TRACE\"\n"
                 f"if [ \"$1\" = --private-check-compat ]; then exit {compat}; fi\n"
-                f"if [ \"$1\" = ipc ]; then printf 'ok\\n'; exit {ipc}; fi\n"
+                'if [ "$1" = ipc ]; then\n'
+                '    printf "ok\\n"\n'
+                f'    if [ "$(wc -l < "$TRACE")" = 1 ]; then {first_ipc}; fi\n'
+                'fi\n'
             )
             quickshell.chmod(0o700)
             env = dict(os.environ, HOME=directory, XDG_CONFIG_HOME=str(base / "config"),
@@ -46,19 +49,26 @@ class RiceShellLifecycleTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(trace, ["--private-check-compat"])
 
-    def test_readiness_timeout_returns_failure(self):
-        child = subprocess.Popen(["sleep", "0.25"])
-        self.addCleanup(lambda: child.poll() is None and child.kill())
-        result, trace = self.run_script("ready", ipc=1, pid=child.pid)
+    def test_readiness_retries_failed_or_timed_out_ipc_even_after_ok(self):
+        pid = os.getpid()
+        for action in ("exit 1", "sleep 3"):
+            with self.subTest(action=action):
+                result, trace = self.run_script("ready", first_ipc=action, pid=pid)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(trace, [f"ipc --pid {pid} prop get rice status"] * 2)
+
+    def test_readiness_fails_when_shell_has_exited(self):
+        child = subprocess.Popen(["true"])
+        child.wait()
+        result, trace = self.run_script("ready", pid=child.pid)
         self.assertEqual(result.returncode, 1)
-        self.assertTrue(any("ipc --pid" in line and "prop get rice status" in line for line in trace))
+        self.assertEqual(trace, [])
 
     def test_run_uses_the_duplicate_guard(self):
         result, trace = self.run_script("run")
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = trace
-        self.assertEqual(calls[0], "--private-check-compat")
-        self.assertEqual(sum("--no-duplicate" in call for call in calls), 1)
+        self.assertEqual(trace[0], "--private-check-compat")
+        self.assertEqual(sum("--no-duplicate" in call for call in trace), 1)
 
 
 if __name__ == "__main__":
