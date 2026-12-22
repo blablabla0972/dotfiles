@@ -203,10 +203,10 @@ hl.layer_rule({
     blur_popups = true,
 })
 
--- Launcher results can also contain clipboard history.
+-- Keep notification text out of screen sharing.
 hl.layer_rule({
     name = "rice-private-surfaces",
-    match = { namespace = "^(rice-launcher|clipboard-history|rice-notifications)$" },
+    match = { namespace = "^rice-notifications$" },
     no_screen_share = true,
 })
 
