@@ -10,6 +10,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 START = ROOT / "config/hypr/scripts/start-rice-shell.sh"
+BACKENDS = ROOT / "rust/target/release"
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
 
 
@@ -28,7 +29,8 @@ def measure(index, cold, lifecycle):
     env = {k: os.environ[k] for k in ("HOME", "PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
            "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "WAYLAND_DISPLAY")}
     env.update(XDG_CACHE_HOME=str(cache), XDG_CURRENT_DESKTOP="sway", QT_QPA_PLATFORM="wayland",
-               PIPEWIRE_RUNTIME_DIR=str(RUNTIME), QS_DISABLE_CRASH_HANDLER="1")
+               PIPEWIRE_RUNTIME_DIR=str(RUNTIME), QS_DISABLE_CRASH_HANDLER="1",
+               RICE_BACKEND_DIR=str(BACKENDS), RICE_RUST_BACKENDS="1")
     sample = dict(mode=label, iteration=index)
     members = None
     try:
@@ -82,8 +84,10 @@ def check_lifecycle(pid, members):
             try:
                 args = Path(f"/proc/{member}/cmdline").read_bytes().split(b"\0")
                 if b"--watch-summary" in args:
+                    if Path(f"/proc/{member}/exe").readlink() != BACKENDS / "rice-telemetry":
+                        raise RuntimeError("Expected the release telemetry binary")
                     found[int(member)] = "telemetry"
-                elif any(word.endswith((b"hotspot_backend.py", b"rice-hotspot.bin")) for word in args):
+                elif any(word.endswith((b"hotspot_backend.py", b"rice-hotspot")) for word in args):
                     found[int(member)] = "hotspot"
                 elif b"--no-duplicate" in args and int(member) != pid:
                     raise RuntimeError("Second Quickshell in managed unit")
@@ -135,6 +139,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.runs < 1 or not RUNTIME.name.startswith("rice-lab.") or not os.environ.get("RICE_MANAGER_RUNTIME"):
         parser.error("run via tests/run_headless.sh startup --runs N")
+    for unit in ("telemetry", "clipboard", "launcher", "hotspot"):
+        if not os.access(BACKENDS / f"rice-{unit}", os.X_OK):
+            parser.error("build the four native backends in rust/ with cargo build --locked --release")
     (Path(os.environ["XDG_CONFIG_HOME"]) / "quickshell").symlink_to(ROOT / "config/quickshell")
     samples = []
     for number in range(1, args.runs + 1):
