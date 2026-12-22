@@ -1,7 +1,7 @@
 # Rust migration map
 
 Workspace: `/home/admin/Projects/dotfiles-live` with evidence in `/home/admin/.t3/scratch/rice-live-phase0-20261220`
-Audit resumed on 2026-12-22. The four native binaries are present in the live checkout and installed runtime. The published live configuration moved to `main` at `adb97a0`.
+Audit resumed on 2026-12-22. The four native binaries are present in the live checkout and installed runtime. The published live configuration is `main` at the final commit recorded on GitHub.
 
 ## Scope
 
