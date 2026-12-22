@@ -1,43 +1,37 @@
-"""Keep modal focus, labels and reduced-motion contracts explicit."""
+"""Guard accessible modal names and the escape, focus and motion wiring between components."""
 from pathlib import Path
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-CONTRACT = {
-    "launcher/Launcher.qml": ("Accessible.name", "forceActiveFocus", "Keys.onPressed", "reducedMotion"),
-    "dashboard/Dashboard.qml": ("Accessible.name", "forceActiveFocus", "Keys.onEscapePressed", "reduceMotion"),
-    "settings/SettingsWindow.qml": ("Accessible.name", "forceActiveFocus", "Keys.onEscapePressed", "reducedMotion"),
-    "overlays/ClipboardHistory.qml": ("Accessible.name", "forceActiveFocus", "Shortcut", "reducedMotion"),
-    "dashboard/PowerMenu.qml": ("Accessible.name", "forceActiveFocus", "Keys.onPressed", "reduceMotion"),
-}
+SHELL = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell"
 
 
 class RiceAccessibilityContractTests(unittest.TestCase):
-    def test_modal_contracts_have_focus_labels_keyboard_escape_and_motion_switch(self):
-        for relative, markers in CONTRACT.items():
-            text = (ROOT / "config/quickshell/rice-shell" / relative).read_text()
-            with self.subTest(relative=relative):
-                for marker in markers:
-                    self.assertIn(marker, text)
+    def test_modal_roles_and_names(self):
+        for path, role, name in (
+            ("launcher/Launcher.qml", "Pane", 'qsTr("Application launcher")'),
+            ("dashboard/Dashboard.qml", "Pane", 'qsTr("Dashboard")'),
+            ("dashboard/PowerMenu.qml", "Pane", 'qsTr("Power menu")'),
+            ("overlays/ClipboardHistory.qml", "Dialog", 'qsTr("Lịch sử clipboard")'),
+            ("settings/SettingsWindow.qml", "Dialog", "root.title"),
+        ):
+            with self.subTest(path=path):
+                source = " ".join((SHELL / path).read_text().split())
+                self.assertIn(f"Accessible.role: Accessible.{role} Accessible.name: {name}", source)
 
     def test_clipboard_close_control_is_named(self):
-        text = (ROOT / "config/quickshell/rice-shell/overlays/ClipboardHistory.qml").read_text()
-        self.assertIn('Accessible.name: qsTr("Đóng lịch sử clipboard")', text)
+        source = (SHELL / "overlays/ClipboardHistory.qml").read_text()
+        self.assertIn('Accessible.name: qsTr("Đóng lịch sử clipboard")', source)
 
-    def test_modal_contracts_restore_focus_and_disable_motion(self):
-        files = {
-            "launcher/Launcher.qml": ("searchInput.forceActiveFocus()", "reducedMotion ? 0 :"),
-            "dashboard/Dashboard.qml": ("dashboardWindow.forceActiveFocus()", "!dashboardWindow.reduceMotion"),
-            "settings/SettingsWindow.qml": ("currentPage.heading.forceActiveFocus()", "!root.reducedMotion"),
-            "overlays/ClipboardHistory.qml": ("search.forceActiveFocus()", "!root.reducedMotion"),
-            "dashboard/PowerMenu.qml": ("keyTarget.forceActiveFocus", "property bool reduceMotion"),
-        }
-        for relative, markers in files.items():
-            text = (ROOT / "config/quickshell/rice-shell" / relative).read_text()
-            with self.subTest(relative=relative):
-                for marker in markers:
-                    self.assertIn(marker, text)
-
-
-if __name__ == "__main__":
-    raise SystemExit(unittest.main())
+    def test_modal_focus_escape_and_motion(self):
+        for path, focus, escape, motion in (
+            ("launcher/Launcher.qml", "searchInput.forceActiveFocus()", "case Qt.Key_Escape:", "reducedMotion ? 0 :"),
+            ("dashboard/Dashboard.qml", "dashboardWindow.forceActiveFocus()", "onActivated: dashboardWindow.handleEscape()", "tabEntrance.stop()"),
+            ("settings/SettingsWindow.qml", "currentPage.heading.forceActiveFocus()", "Keys.onEscapePressed", "!root.reducedMotion"),
+            ("overlays/ClipboardHistory.qml", "search.forceActiveFocus()", 'sequence: "Escape"', "!root.reducedMotion"),
+            ("dashboard/PowerMenu.qml", "keyTarget.forceActiveFocus", "function handleEscape()", "property bool reduceMotion"),
+            ("island/Island.qml", "sessionMenu.opened", "sessionMenu.handleEscape()", "reduceMotion: islandWindow.reduceMotion"),
+        ):
+            with self.subTest(path=path):
+                source = (SHELL / path).read_text()
+                for binding in (focus, escape, motion):
+                    self.assertIn(binding, source)

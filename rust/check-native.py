@@ -11,7 +11,7 @@ import threading
 from hotspot import parity
 
 RUST = Path(__file__).resolve().parent
-TOOL = os.environ.get("RUST_ANYTHING", "rust-anything")
+GATE = os.environ.get("RUST_ANYTHING", "rust-anything")
 
 
 def verify(unit, home, system_bus=None):
@@ -44,15 +44,20 @@ def verify(unit, home, system_bus=None):
             run("cliphist", "store", input=payload)
     if unit in ("clipboard", "launcher"):
         name = "clipboard" if unit == "clipboard" else "launcher-run"
-        run(TOOL, "app", "record", repo, "--name", name, "--inputs", repo / "inputs.jsonl",
+        run("rust-anything", "app", "record", repo, "--name", name, "--inputs", repo / "inputs.jsonl",
             "--", "python3", manifest["unit"], stdout=subprocess.DEVNULL)
         recorded = json.loads((repo / "rust/app-cases/rust-anything.cases.json").read_text())["cases"]
         expected = json.loads((repo / "expected.json").read_text())["cases"]
         if recorded != expected:
             raise ValueError(f"{unit} case drift: " + ", ".join(sorted(
                 k for k in recorded.keys() | expected.keys() if recorded.get(k) != expected.get(k))))
-    run(TOOL, "app", "replay", repo)
-    run(TOOL, "gate", crate)
+    run("rust-anything", "app", "replay", repo)
+    # Exercise the locked release with the stock CLI as well as the standalone gate.
+    binary = RUST / "target/release" / manifest["crate_name"]
+    run("cargo", "build", "--locked", "--release", "--quiet", "--manifest-path", crate / "Cargo.toml",
+        "--target-dir", RUST / "target")
+    run("rust-anything", "app", "replay", repo, "--build", str(binary))
+    run(GATE, "gate", crate)
 
 
 def verify_hotspot(home):

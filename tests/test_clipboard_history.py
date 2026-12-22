@@ -563,10 +563,10 @@ ShellRoot {
         command: ["wtype", "-s", "150", "-k", "Escape", "-s", "50"]
         onExited: code => { if (code) root.fail("Escape injection failed"); }
     }
-    function control(name, item = clip.contentItem) {
-        if (item.objectName === name || item.Accessible.name === name) return item;
+    function control(name, item = clip.contentItem, accessible = false) {
+        if ((accessible ? item.Accessible.name : item.objectName) === name) return item;
         for (const child of item.children) {
-            const object = control(name, child);
+            const object = control(name, child, accessible);
             if (object) return object;
         }
         return null;
@@ -604,8 +604,8 @@ ShellRoot {
             if (phase === 0) {
                 if (!clip.fresh || clip.target === null || !paste) return;
                 if (clip.entries.length !== 2) return root.fail("history not loaded");
-                const list = root.control("Các mục clipboard");
-                if (!root.control("Tìm kiếm clipboard")?.activeFocus || !root.control("Đóng lịch sử clipboard")
+                const list = root.control("Các mục clipboard", clip.contentItem, true);
+                if (!root.control("Tìm kiếm clipboard", clip.contentItem, true)?.activeFocus || !root.control("Đóng lịch sử clipboard", clip.contentItem, true)
                         || !list?.currentItem?.Accessible.selected || clip.reveal !== 1)
                     return root.fail("missing focus, accessible controls or initial selection");
                 const first = list.currentItem;
