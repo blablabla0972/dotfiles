@@ -62,6 +62,14 @@ hl.bind(mainMod .. " + SHIFT + Space", hl.dsp.window.center())
 hl.bind(mainMod .. " + SHIFT + F",   hl.dsp.window.fullscreen({ mode = 1 }))
 hl.bind(mainMod .. " + F",           hl.dsp.window.fullscreen())
 hl.bind(mainMod .. " + J",           hl.dsp.layout("togglesplit"))
+for key, step in pairs({ bracketleft = "-conf", bracketright = "+conf" }) do
+    hl.bind(mainMod .. " + " .. key, function()
+        local workspace = hl.get_active_workspace()
+        if workspace and workspace.id == 5 and not hl.get_active_special_workspace() then
+            hl.dispatch(hl.dsp.layout("colresize " .. step))
+        end
+    end, { description = step == "+conf" and "Next column width (workspace 5)" or "Previous column width (workspace 5)" })
+end
 -- Show Desktop: hide all windows on the current workspace (jump to an empty workspace)
 hl.bind(mainMod .. " + M",           hl.dsp.exec_cmd("~/.local/bin/toggle-desktop"))
 
@@ -136,8 +144,8 @@ local function switchWindow(shortcut)
         hl.dispatch(hl.dsp.global("rice:" .. shortcut))
     end
 end
-hl.bind(mainMod .. " + Tab",         switchWindow("window-switcher-next"))
-hl.bind(mainMod .. " + SHIFT + Tab", switchWindow("window-switcher-prev"))
+hl.bind(mainMod .. " + Tab",         switchWindow("window-switcher-next"), { description = "Switch to next window" })
+hl.bind(mainMod .. " + SHIFT + Tab", switchWindow("window-switcher-prev"), { description = "Switch to previous window" })
 -- XKB codes for both Super keys. Keep modifier events available to other shortcuts.
 hl.bind("code:133", hl.dsp.global("rice:window-switcher-super-left"), { ignore_mods = true, non_consuming = true })
 hl.bind("code:134", hl.dsp.global("rice:window-switcher-super-right"), { ignore_mods = true, non_consuming = true })
@@ -251,11 +259,11 @@ local clipboardFallback = hl.dsp.exec_cmd(
 hl.bind(mainMod .. " + V", function()
     hl.dispatch(hl.dsp.global("rice:clipboard"))
     hl.dispatch(clipboardFallback)
-end)
+end, { description = "Clipboard history" })
 
 
 -- Notifications
-hl.bind(mainMod .. " + A", hl.dsp.exec_cmd(qsRice .. "toggleNotifications 2>/dev/null"))
+hl.bind(mainMod .. " + A", hl.dsp.exec_cmd(qsRice .. "toggleNotifications 2>/dev/null"), { description = "Notifications" })
 
 -------------------------------
 ---- WORKSPACES & MONITORS ----

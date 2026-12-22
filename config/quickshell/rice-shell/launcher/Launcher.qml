@@ -54,6 +54,7 @@ PanelWindow {
     property alias searchText: searchInput.text
     readonly property string query: searchText.trim()
     readonly property var modes: ({
+        "?": [qsTr("Shortcuts"), qsTr("Search shortcuts by name or key")],
         ":": ["Quick Actions", qsTr("Search system actions")],
         "=": ["Calculator", qsTr("Enter an expression")],
         ">": ["Terminal command", qsTr("Enter a command")]
@@ -180,7 +181,8 @@ PanelWindow {
         // Keep the current result identities through a reversal. File previews close separately.
         active: launcherWindow.visible && launcherWindow.universalMode
         warm: launcherWindow.visible && !launcherWindow.closing
-        search: launcherWindow.activeRequest
+        search: launcherWindow.mode === "?" ? {scope: "shortcuts", query: launcherWindow.query.slice(1).trim()}
+            : launcherWindow.activeRequest
         store: launcherWindow.store
         statuses: launcherWindow.actionStatuses
         availability: launcherWindow.actionAvailability
@@ -301,6 +303,7 @@ PanelWindow {
             }));
             return [calculationRow];
         }
+        if (mode === "?") return sources.shortcutRows;
         if (actionsMode) return QuickActions.findActions(query.slice(1), actionStatuses, actionAvailability);
         const focusActions = !mode && QuickActions.focusActions(query);
         if (focusActions) return focusActions;
@@ -557,6 +560,7 @@ PanelWindow {
     }
 
     function actionLabel(item): string {
+        if (item.route === "keyboard#shortcuts") return qsTr("↵ Open settings");
         if (item.kind === "history") return "↵ Reuse";
         if (calculatorMode) return "↵ Copy";
         if (item.confirm) return pendingConfirmation === confirmationKey(resultKey(item)) ? "↵ Confirm" : "↵ Review";
@@ -870,7 +874,7 @@ PanelWindow {
             readonly property bool previewIsPrimary: ["packages", "system"].includes(launcherWindow.selectedResult?.kind)
             readonly property bool splitPreview: resultsBody.page.preview && width >= 536
             readonly property bool searching: launcherWindow.contextApp ? !!universalActions.actionLoading
-                : launcherWindow.universalMode && sources.loading
+                : (launcherWindow.universalMode || launcherWindow.mode === "?") && sources.loading
             property bool slowSearch: false
             readonly property bool showEmpty: !launcherWindow.filteredApps.length
                 && (!!launcherWindow.contextApp || !!launcherWindow.query || !!sources.error || searching)

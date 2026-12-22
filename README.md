@@ -26,7 +26,9 @@ profiles và quy tắc preview; [AGENTS.md](AGENTS.md) cho giới hạn an toàn
 ## Sử dụng
 
 - Super+Space mở Launcher. Super+. mở bộ chọn emoji và ký hiệu. Gõ tên, nhấn Enter để dán vào cửa sổ trước hoặc sao chép khi không có cửa sổ đích.
-  Vào Settings → Keyboard để tìm và cập nhật danh sách phím tắt.
+  Gõ `?` để tra phím tắt, ví dụ `? terminal` hoặc `? Super+V`. Enter mở danh sách đầy đủ trong Settings → Keyboard.
+  Workspace 5 dùng bố cục cột cuộn. Super+[ và Super+] chuyển độ rộng cột giữa ⅓, ½, ⅔ và toàn màn hình.
+  Hyprland ẩn launcher, lịch sử clipboard và thông báo nổi khỏi luồng chia sẻ màn hình. Nội dung đã dán vào ứng dụng và trung tâm thông báo vẫn có thể xuất hiện.
   Super+F10 chuyển focus đến khay hệ thống. Dùng Enter để kích hoạt, Menu hoặc Shift+F10 để mở menu.
   Super+Escape hủy chuyển cửa sổ nếu đang chọn, nếu không sẽ vào chế độ buộc đóng cửa sổ.
 - Super+Alt+C hoặc nút nguồn trong Control Center (Super+X) mở menu nguồn trên Island.

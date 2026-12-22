@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import "../settings/Registry.js" as Registry
 import "LauncherSearch.js" as Match
 import "UniversalSearch.js" as Search
@@ -26,9 +27,32 @@ Item {
     readonly property var windowResults: queryWindows ? windowItems() : []
     readonly property var queryRows: searchJob.result.rows || []
     readonly property var score: Match.textScorer(search.query)
-    readonly property bool loading: searchJob.loading
-    readonly property string error: searchJob.result.error
+    readonly property var shortcutRows: Search.filterActions(shortcuts.item?.rows ?? [], search.query)
+    readonly property bool loading: shortcuts.active ? !!shortcuts.item?.running : searchJob.loading
+    readonly property string error: shortcuts.active ? shortcuts.item?.error ?? "" : searchJob.result.error
         || (searchJob.result.errors?.length ? "Some search results are unavailable" : "")
+
+    Loader {
+        id: shortcuts
+        active: root.warm && root.search.scope === "shortcuts"
+        sourceComponent: Process {
+            command: ["timeout", "2s", "hyprctl", "-j", "binds"]
+            running: true
+            property var rows: []
+            property string error: ""
+            stdout: StdioCollector { id: bindings }
+            onExited: code => {
+                try {
+                    if (code !== 0 || bindings.text.length > 262144) throw Error();
+                    const data = JSON.parse(bindings.text);
+                    if (!Array.isArray(data)) throw Error();
+                    rows = Search.shortcutIndex(data);
+                } catch (_) {
+                    error = qsTr("Could not load keyboard shortcuts");
+                }
+            }
+        }
+    }
 
     function enabled(kind: string): bool {
         return (kind !== "clipboard" || clipboardAvailable)

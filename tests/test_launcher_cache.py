@@ -12,6 +12,27 @@ import unittest
 
 class LauncherSearchTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_shortcuts_group_chords_and_hide_command_arguments(self):
+        launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
+        universal = "\n".join(line for line in (launcher / "UniversalSearch.js").read_text().splitlines()
+                              if not line.startswith((".pragma", ".import")))
+        checks = r'''
+const assert = require("node:assert/strict");
+const Match = {textScorer};
+const bind = {description: "Open terminal", modmask: 64, arg: "private"};
+const rows = shortcutIndex([null, {...bind, key:"Return"}, {...bind, key:"T"}, {...bind, key:"T"},
+    {...bind, key:"Q", description:""}, {...bind, key:"B", submap:"other"},
+    {...bind, keycode:14, description:"Focus workspace 5"}, {...bind, key:"bracketright", description:"Next width"}]);
+assert.equal(rows.length, 3);
+assert.equal(filterActions(rows, "terminal")[0].comment, "Super+Enter  ·  Super+T");
+assert.equal(filterActions(rows, "super+5")[0].route, "keyboard#shortcuts");
+assert.equal(filterActions(rows, "Super+]")[0].name, "Next width");
+assert.ok(!JSON.stringify(rows).includes("private"));
+'''
+        subprocess.run(["node", "-e", "\n".join(((launcher / "LauncherSearch.js").read_text(), universal, checks))],
+                       check=True, timeout=5)
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
     def test_rank_vietnamese_queries_and_use_desktop_categories(self):
         search = (Path(__file__).resolve().parents[1]
                   / "config/quickshell/rice-shell/launcher/LauncherSearch.js")

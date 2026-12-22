@@ -91,6 +91,25 @@ function result(source, id, name, comment, extra = {}) {
                           icon: bySource[source]?.[3] || ""}, extra);
 }
 
+function shortcutIndex(bindings) {
+    const groups = new Map();
+    const modifiers = ["Shift", "Caps Lock", "Ctrl", "Alt", "Mod2", "Mod3", "Super", "Mod5"];
+    const symbols = new Map([["Return", "Enter"], ["bracketleft", "["], ["bracketright", "]"]]);
+    for (const bind of bindings) {
+        if (typeof bind?.description !== "string" || bind.submap || !Number.isInteger(bind.modmask)) continue;
+        const title = bind.description.trim().slice(0, 160);
+        const code = bind.keycode;
+        const key = typeof bind.key === "string" && bind.key ? symbols.get(bind.key) ?? bind.key
+            : Number.isInteger(code) && code >= 10 && code <= 19 ? String((code - 9) % 10) : "";
+        if (!title || !key) continue;
+        const keys = modifiers.filter((_, i) => bind.modmask & (1 << i));
+        if (!groups.has(title)) groups.set(title, new Set());
+        groups.get(title).add(keys.concat(key).join("+"));
+    }
+    return Array.from(groups, ([title, keys]) => result("settings", "shortcut:" + title,
+        title, Array.from(keys).join("  ·  "), {route: "keyboard#shortcuts", icon: "input-keyboard"}));
+}
+
 function filterActions(rows, query) {
     if (!query.trim()) return rows;
     const score = Match.textScorer(query);

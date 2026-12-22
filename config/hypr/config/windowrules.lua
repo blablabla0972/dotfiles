@@ -203,6 +203,13 @@ hl.layer_rule({
     blur_popups = true,
 })
 
+-- Launcher results can also contain clipboard history.
+hl.layer_rule({
+    name = "rice-private-surfaces",
+    match = { namespace = "^(rice-launcher|clipboard-history|rice-notifications)$" },
+    no_screen_share = true,
+})
+
 -- Exclude the workspace selector itself from its capture.
 hl.layer_rule({
     name = "cod29-workspace-capture",
