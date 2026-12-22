@@ -44,5 +44,6 @@ for _ in {1..100}; do [[ -S "$XDG_RUNTIME_DIR/wayland-1" ]] && break; sleep .05;
 export SWAYSOCK
 SWAYSOCK=$(echo "$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
 if [[ "${1:-}" == startup ]]; then shift; python3 tests/benchmark_startup.py "$@"; exit; fi
+if [[ "${1:-}" == focused ]]; then shift; PYTHONPATH=tests python3 -m unittest -q "$@"; exit; fi
 python3 tests/run_tests.py "$@"
 ' lab "$@"

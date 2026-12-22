@@ -540,6 +540,8 @@ else: raise SystemExit(1)
 ''')
             bindir = base / "bin"
             bindir.mkdir()
+            backend.chmod(0o700)
+            (bindir / "rice-clipboard").symlink_to(backend)
             cli = bindir / "cliphist"
             cli.write_text(f'#!{sys.executable}\nimport os, sys\n'
                            f'os.execv(sys.executable, [sys.executable, {str(backend)!r}, sys.argv[-1]])\n')
@@ -562,7 +564,7 @@ ShellRoot {
         onExited: code => { if (code) root.fail("Escape injection failed"); }
     }
     function control(name, item = clip.contentItem) {
-        if (item.objectName === name) return item;
+        if (item.objectName === name || item.Accessible.name === name) return item;
         for (const child of item.children) {
             const object = control(name, child);
             if (object) return object;
@@ -602,6 +604,15 @@ ShellRoot {
             if (phase === 0) {
                 if (!clip.fresh || clip.target === null || !paste) return;
                 if (clip.entries.length !== 2) return root.fail("history not loaded");
+                const list = root.control("Các mục clipboard");
+                if (!root.control("Tìm kiếm clipboard")?.activeFocus || !root.control("Đóng lịch sử clipboard")
+                        || !list?.currentItem?.Accessible.selected || clip.reveal !== 1)
+                    return root.fail("missing focus, accessible controls or initial selection");
+                const first = list.currentItem;
+                clip.move(1);
+                if (first.Accessible.selected || !list.currentItem?.Accessible.selected || clip.selectedId !== "2")
+                    return root.fail("accessible selection did not follow navigation");
+                clip.move(-1);
                 if (clip.target !== "" || paste.enabled || !status.visible
                         || !status.text.includes("Không có cửa sổ đích"))
                     return root.fail("paste did not explain missing destination");
@@ -654,7 +665,7 @@ ShellRoot {
     }
 }
 ''')
-            env = dict(isolated_qs_env(base), QT_QPA_PLATFORM="wayland",
+            env = dict(isolated_qs_env(base), QT_QPA_PLATFORM="wayland", RICE_BACKEND_DIR=str(bindir),
                        XDG_RUNTIME_DIR=str(RUNTIME), WAYLAND_DISPLAY="wayland-1", PATH=f"{bindir}:{os.environ['PATH']}")
             result = subprocess.run(["quickshell", "--path", str(script), "--no-color"],
                                     env=env, capture_output=True, text=True, timeout=8)

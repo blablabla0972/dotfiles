@@ -37,6 +37,7 @@ ShellRoot {
     property int layoutChecks: 0
     SettingsWindow {
         id: win
+        Item { id: disabledControl; enabled: false }
         implicitWidth: test.wide ? 1120 : 560
         implicitHeight: test.wide ? 760 : 420
         Component.onCompleted: open("appearance", null)
@@ -89,6 +90,10 @@ ShellRoot {
                 break;
             case 2:
                 if (page.draftMode || !page.findItem("color-mode-dark").checked) return Qt.exit(14);
+                search.forceActiveFocus();
+                win.beforeSearch = disabledControl;
+                win.endSearch();
+                if (!page.heading.focus) return Qt.exit(23);
                 search.text = "dynamic island";
                 break;
             case 3:
@@ -112,7 +117,10 @@ ShellRoot {
                 if (!win.wide) win.showCategories();
                 break;
             case 6:
-                if (!test.find(win.contentItem, "nav-appearance")?.visible) return Qt.exit(18);
+                const category = test.find(win.contentItem, "nav-appearance");
+                if (!category?.visible) return Qt.exit(18);
+                if (category.Accessible.name !== win.page.label || !category.Accessible.selected)
+                    return Qt.exit(24);
                 Qt.quit();
             }
             test.stage++;
