@@ -16,17 +16,20 @@ Item {
     property string nextTitle: ""
     property string inlineFeedback: ""
     property color foreground: Tokens.text_primary
+    property var focusDraft: null
+    readonly property bool editingFocusDuration: focusMenu.item?.editingDuration ?? false
+    readonly property bool focusRulerHovered: focusMenu.item?.rulerHovered ?? false
 
     signal opened()
     signal dismissed()
     signal nextRequested()
     signal controlRequested(string action)
+    signal focusDraftEdited(var value)
+    signal focusStartRequested(int minutes, bool isBreak)
 
     readonly property bool focusTimer: activity?.kind === "focus"
     readonly property bool stopwatch: activity?.kind === "stopwatch"
-    readonly property bool timerMode: focusTimer || stopwatch
     readonly property bool stopwatchReady: stopwatch && activity.status === "ready"
-    readonly property bool choosingDuration: focusTimer && activity.status === "ready"
     readonly property string status: {
         if (activity?.kind === "privacy") return qsTr("Live");
         switch (activity?.status) {
@@ -44,7 +47,10 @@ Item {
         case "failed": return qsTr("Failed");
         case "cancelled": return qsTr("Ended");
         case "expired": return qsTr("Expired");
-        default: return stopwatch ? qsTr("Running") : focusTimer ? qsTr("Focusing") : qsTr("In progress");
+        default:
+            if (stopwatch) return qsTr("Running");
+            if (focusTimer) return activity?.phase === "break" ? qsTr("On break") : qsTr("Focusing");
+            return qsTr("In progress");
         }
     }
     readonly property string glyph: {
@@ -66,7 +72,8 @@ Item {
         ? Tokens.danger : Tokens.accent
 
     function focusPrimaryControl(): void {
-        closeButton.forceActiveFocus(Qt.TabFocusReason);
+        if (focusTimer) focusMenu.item?.focusPrimaryControl();
+        else closeButton.forceActiveFocus(Qt.TabFocusReason);
     }
 
     component ActivityText: Text {
@@ -88,6 +95,7 @@ Item {
         required property string controlAction
         property string pressedIdentity: ""
         property string pressedAction: ""
+        restingFill: Qt.alpha(root.foreground, 0.08)
         onPressed: {
             pressedIdentity = root.identity;
             pressedAction = controlAction;
@@ -135,98 +143,72 @@ Item {
         HoverHandler { cursorShape: Qt.PointingHandCursor }
     }
 
+    Loader {
+        id: focusMenu
+        anchors.fill: parent
+        active: root.expanded && root.focusTimer
+        sourceComponent: FocusMenu {
+            activity: root.activity
+            draft: root.focusDraft
+            identity: root.identity
+            nextTitle: root.nextTitle
+            foreground: root.foreground
+            note: root.inlineFeedback || root.activity?.subtitle
+                || (["completed", "cancelled", "expired"].includes(root.activity?.status) ? root.status : "")
+            onDraftEdited: value => root.focusDraftEdited(value)
+            onStartRequested: (minutes, isBreak) => root.focusStartRequested(minutes, isBreak)
+            onControlRequested: action => root.controlRequested(action)
+            onNextRequested: root.nextRequested()
+            onDismissed: root.dismissed()
+        }
+    }
+
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.timerMode ? Tokens.spaceLg : 14
-        spacing: root.timerMode ? Tokens.spaceXs : 5
-        visible: root.expanded
+        anchors.margins: Math.min(20, root.width / 18)
+        spacing: Tokens.spaceSm
+        visible: root.expanded && !root.focusTimer
 
         RowLayout {
             Layout.fillWidth: true
-            ActivityIcon {}
+            Rectangle {
+                Layout.preferredWidth: 34
+                Layout.preferredHeight: 34
+                radius: 11
+                color: Qt.alpha(root.foreground, 0.08)
+                ActivityIcon { anchors.centerIn: parent }
+            }
             ActivityText {
                 Layout.fillWidth: true
                 text: root.activity?.title ?? ""
-                font.pixelSize: Tokens.textSection
+                font.pixelSize: 16
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
             }
             IslandButton {
-                visible: root.timerMode && root.nextTitle.length > 0
-                glyph: "󰒭"
+                visible: root.nextTitle.length > 0
+                Layout.maximumWidth: 116
+                glyph: root.width >= 340 ? root.nextTitle : qsTr("Next")
                 text: qsTr("Next activity: %1").arg(root.nextTitle)
+                font.family: Tokens.fontFamily
+                font.pixelSize: Tokens.textSmall
+                horizontalPadding: 10
+                restingFill: Qt.alpha(root.foreground, 0.08)
                 onClicked: root.nextRequested()
             }
             IslandButton {
                 id: closeButton
                 glyph: "󰅖"
                 text: qsTr("Dismiss activity")
+                restingFill: Qt.alpha(root.foreground, 0.08)
                 onClicked: root.dismissed()
             }
         }
 
-        Item { visible: root.timerMode; Layout.fillHeight: true }
-
-        ActivityText {
-            visible: root.choosingDuration
-            Layout.fillWidth: true
-            text: root.inlineFeedback || qsTr("Choose a duration")
-            color: Tokens.text_secondary
-        }
-
-        Rectangle {
-            visible: root.choosingDuration
-            Layout.fillWidth: true
-            Layout.preferredHeight: 54
-            radius: Tokens.cardRadius
-            color: Tokens.menuHover
-
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: Tokens.spaceXs
-                spacing: Tokens.spaceXs
-
-                Repeater {
-                    model: root.expanded && root.choosingDuration ? [15, 25, 45, 60] : []
-                    ActivityAction {
-                        id: duration
-                        required property int modelData
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        Layout.preferredWidth: 1
-                        objectName: "islandFocusStart" + modelData
-                        text: qsTr("Start %1 minutes").arg(modelData)
-                        prominent: modelData === 25
-                        controlAction: "start-focus:" + modelData
-
-                        contentItem: Column {
-                            spacing: 0
-                            ActivityText {
-                                width: parent.width
-                                horizontalAlignment: Text.AlignHCenter
-                                text: duration.modelData
-                                font.pixelSize: Tokens.textTitle
-                                font.weight: Font.DemiBold
-                                font.features: ({ tnum: 1 })
-                                color: duration.prominent ? Tokens.on_accent : root.foreground
-                                Accessible.ignored: true
-                            }
-                            ActivityText {
-                                width: parent.width
-                                horizontalAlignment: Text.AlignHCenter
-                                text: qsTr("min")
-                                font.pixelSize: Tokens.textSmall
-                                color: duration.prominent ? Tokens.on_accent : Tokens.text_secondary
-                                Accessible.ignored: true
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Item { visible: root.stopwatch; Layout.fillHeight: true }
 
         RowLayout {
-            visible: root.timerMode && !root.choosingDuration
+            visible: root.stopwatch
             Layout.fillWidth: true
             spacing: Tokens.spaceSm
 
@@ -234,12 +216,12 @@ Item {
                 Layout.fillWidth: true
                 text: root.stopwatchReady ? "00:00:00" : root.activity?.time ?? ""
                 font.pixelSize: 36
-                fontSizeMode: root.stopwatch ? Text.HorizontalFit : Text.FixedSize
+                fontSizeMode: Text.HorizontalFit
                 minimumPixelSize: Tokens.textSection
                 font.weight: Font.Medium
                 font.features: ({ tnum: 1 })
                 font.letterSpacing: -0.8
-                Accessible.name: root.stopwatch ? qsTr("Elapsed time: %1").arg(text) : qsTr("Time remaining: %1").arg(text)
+                Accessible.name: qsTr("Elapsed time: %1").arg(text)
             }
             ActivityAction {
                 visible: root.stopwatchReady
@@ -258,16 +240,22 @@ Item {
                 controlAction: paused ? "resume" : "pause"
             }
             ActivityAction {
+                visible: root.activity?.capabilities?.includes("split") || false
+                text: qsTr("Mark split")
+                glyph: "+"
+                controlAction: "split"
+            }
+            ActivityAction {
                 objectName: "islandActivityEnd"
                 visible: root.activity?.capabilities?.includes("end") || false
-                text: root.stopwatch ? qsTr("End stopwatch") : qsTr("End timer")
+                text: qsTr("End stopwatch")
                 glyph: root.width < 300 ? "󰓛" : qsTr("End")
                 controlAction: "end"
             }
         }
 
         RowLayout {
-            visible: !root.timerMode
+            visible: !root.stopwatch
             Layout.fillWidth: true
             ActivityText {
                 Layout.fillWidth: true
@@ -283,7 +271,7 @@ Item {
         }
         ActivityText {
             Layout.fillWidth: true
-            visible: !root.timerMode && text.length > 0
+            visible: !root.stopwatch && text.length > 0
             text: root.activity?.output ? qsTr("%1 · %2").arg(root.activity.output).arg(root.activity.file)
                 : root.activity?.subtitle || root.activity?.source || ""
             elide: root.activity?.output ? Text.ElideMiddle : Text.ElideRight
@@ -319,7 +307,7 @@ Item {
         }
 
         ActivityText {
-            visible: root.timerMode && !root.choosingDuration
+            visible: root.stopwatch
             Layout.fillWidth: true
             text: root.inlineFeedback || root.status
             font.pixelSize: Tokens.textSmall
@@ -328,14 +316,8 @@ Item {
 
         Item { Layout.fillHeight: true }
         RowLayout {
-            visible: !root.timerMode
+            visible: !root.stopwatch
             spacing: 4
-            IslandButton {
-                visible: root.nextTitle.length > 0
-                glyph: "󰒭"
-                text: qsTr("Next activity: %1").arg(root.nextTitle)
-                onClicked: root.nextRequested()
-            }
             Item { Layout.fillWidth: true }
             ActivityAction {
                 visible: root.activity?.kind === "media" && root.activity.status === "ready"

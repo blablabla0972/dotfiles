@@ -48,6 +48,13 @@ def main():
         layer, = [l for l in layers() if l["namespace"] == "rice-island"]
         return layer["x"], layer["w"], layer["h"]
 
+    def dashboard_input_active():
+        # One-screen dashboards use HyprlandFocusGrab instead of a dismiss layer.
+        return mapped("rice-island-dismiss") or geometry()[2] >= 500
+
+    def dashboard_closed():
+        return not mapped("rice-island-dismiss") and geometry()[2] <= settled[2]
+
     def call(name, *args):
         command(*ipc, "call", "rice", name, *args)
 
@@ -67,23 +74,23 @@ def main():
             start = time.monotonic()
             call("toggleDashboard", "Home")
             opened_by_test = True
-            wait(lambda: mapped("rice-island-dismiss"), "dashboard dismissal surface")
+            wait(dashboard_input_active, "dashboard input or focus grab")
             wait(lambda: geometry()[2] >= 500, "expanded buffer")
             assert geometry()[:2] == settled[:2], "initial horizontal shift"
             opened_ms = (time.monotonic() - start) * 1000
             start = time.monotonic()
             call("dismissDashboard")
-            wait(lambda: not mapped("rice-island-dismiss"), "dismissal input released")
-            release_ms = (time.monotonic() - start) * 1000
             time.sleep(.075)
             call("toggleDashboard", "Home")
-            wait(lambda: mapped("rice-island-dismiss"), "reverse close")
+            wait(dashboard_input_active, "reverse dashboard input or focus grab")
+            wait(lambda: geometry()[2] >= 500, "reopened buffer")
+            release_ms = (time.monotonic() - start) * 1000
             for _ in range(12):
                 assert geometry()[:2] == settled[:2], "horizontal shift during reversal"
                 time.sleep(.012)
             start = time.monotonic()
             call("dismissDashboard")
-            wait(lambda: not mapped("rice-island-dismiss"), "final dismissal input released")
+            wait(dashboard_closed, "final dashboard input released")
             wait(lambda: geometry() == settled, "compact buffer reclaimed")
             opened_by_test = False
             timings.append({"open_ms": round(opened_ms, 1), "release_ms": round(release_ms, 1),

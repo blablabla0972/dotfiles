@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from qml_fixture import SHELL, copy_component, isolated_qs_env
+from qml_fixture import SHELL, copy_component, isolated_qs_env, requires_quickshell
 
 PREFERENCES = SHELL / "settings/preferences.py"
 
@@ -64,6 +64,7 @@ class AdaptivePresentationTest(unittest.TestCase):
             self.assertIs(restored["values"]["reduceMotion"], True)
             self.assertIs(restored["values"]["liveActivities"], False)
 
+    @requires_quickshell
     def test_policy_and_toggle_survive_reload_without_changing_reduce_motion(self):
         with tempfile.TemporaryDirectory(prefix="rice-adaptive-qml-") as directory:
             base = Path(directory)
@@ -174,18 +175,21 @@ ShellRoot {
                 self.assertNotRegex(output, r"ReferenceError|TypeError|Binding loop")
 
 
+    @requires_quickshell
     def test_hot_reload_keeps_presentation_choices_and_binds_new_preferences(self):
         with tempfile.TemporaryDirectory(prefix="rice-presentation-hot-reload-") as directory:
             base = Path(directory)
             copy_component(base, "services/ShellPresentation.qml")
+            copy_component(base, "settings/SettingsPreferences.qml")
+            copy_component(base, "settings/preferences.py")
             (base / "shell.qml").write_text('''import QtQuick
 import Quickshell
 import "services"
+import "settings"
 ShellRoot {
-    QtObject {
+    SettingsPreferences {
         id: preferences
-        property bool adaptivePresentation: false
-        property var values: ({liveActivities: false, showFocusActivity: false, showExternalActivities: false})
+        watching: true
     }
     PersistentProperties {
         id: fixture
@@ -194,11 +198,12 @@ ShellRoot {
     }
     ShellPresentation { id: presentation; preferences: preferences }
     Timer {
-        interval: 100; running: true
+        interval: 25; repeat: true; running: true
         onTriggered: {
+            if (preferences.busy || preferences.status !== "ok") return;
             if (!fixture.reloading) {
-                presentation.dashboardTab = "System";
-                presentation.showTray = false;
+                if (presentation.dashboardTab !== "System") return preferences.propose("dashboardTab", "System");
+                if (presentation.showTray) return preferences.propose("showTray", false);
                 fixture.reloading = true;
                 Quickshell.reload(false);
             } else {
@@ -214,6 +219,12 @@ ShellRoot {
 ''')
             env = dict(isolated_qs_env(base), QS_NO_RELOAD_POPUP="1",
                        DBUS_SYSTEM_BUS_ADDRESS="unix:path=/no-bus")
+            preferences = Path(env["XDG_CONFIG_HOME"]) / "rice-settings"
+            preferences.mkdir(mode=0o700, parents=True)
+            preferences_file = preferences / "preferences.json"
+            preferences_file.write_text(json.dumps({"version": 1, "ui": {"liveActivities": False,
+                "showFocusActivity": False, "showExternalActivities": False}}))
+            preferences_file.chmod(0o600)
             result = subprocess.run(["quickshell", "-p", str(base / "shell.qml"), "--no-color"],
                                     env=env, capture_output=True, text=True, timeout=5)
             output = result.stdout + result.stderr
@@ -221,6 +232,7 @@ ShellRoot {
             self.assertNotIn("JSValue can't be reassigned", output)
 
 
+    @requires_quickshell
     def test_power_probe_timeout_falls_back_and_retries_on_service_return(self):
         with tempfile.TemporaryDirectory(prefix="rice-profile-recovery-") as directory:
             base = Path(directory)
@@ -295,10 +307,11 @@ class AutomaticDndTest(unittest.TestCase):
             preview = self.call(base, "inspect", {"revision": applied["revision"], "url": old.as_uri()})
             self.assertEqual([preview["values"][key] for key in keys], [False, False])
 
+    @requires_quickshell
     def test_automatic_dnd_owner_and_reload(self):
         with tempfile.TemporaryDirectory(prefix="rice-auto-dnd-") as directory:
             base = Path(directory)
-            for name in ("DesktopControls.qml", "DesktopControlTiming.js", "ShellPresentation.qml"):
+            for name in ("DesktopControls.qml", "DesktopControlTiming.js", "ActivityState.js", "ShellPresentation.qml"):
                 copy_component(base, "services/" + name)
             (base / "services/qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\nShellPresentation 1.0 ShellPresentation.qml\n")
             shell = (SHELL / "shell.qml").read_text()
@@ -356,7 +369,7 @@ ShellRoot {
                 check(DesktopControls.dndEnabled && DesktopControls.dndUntil === stage.manualDeadline
                     && DesktopControls.dndExpiry.running, "timed manual state/deadline lost on reload");
                 check(!DesktopControls.allowsNotification(true), "manual critical after reload");
-                DesktopControls.dndUntil = Date.now() - 1;
+                DesktopControls.dndUntil = DesktopControls.dndNow() - 1;
                 DesktopControls.expireTimedDnd();
                 check(!DesktopControls.dndEnabled && DesktopControls.automaticDnd === 1,
                     "timed expiry must preserve focus and fullscreen override after reload");
@@ -381,7 +394,7 @@ ShellRoot {
             presentation.focusedFullscreenMode = 3; sync();
             check(DesktopControls.doNotDisturb, "new fullscreen reason");
             DesktopControls.enableTimedDnd(1);
-            DesktopControls.dndUntil = Date.now() - 1;
+            DesktopControls.dndUntil = DesktopControls.dndNow() - 1;
             DesktopControls.expireTimedDnd();
             check(DesktopControls.doNotDisturb && !DesktopControls.dndEnabled, "timed expiry clears manual only");
             DesktopControls.setDndEnabled(false);
@@ -409,6 +422,7 @@ ShellRoot {
             self.assertEqual(result.returncode, 0, log)
             self.assertNotRegex(log, r"ReferenceError|TypeError|Binding loop|Unable to assign")
 
+    @requires_quickshell
     def test_native_hyprland_fullscreen_events(self):
         # Use the installed Hyprland QML plugin and isolated Unix IPC sockets.
         # No real compositor dispatch, focus change or fullscreen command.
@@ -473,11 +487,12 @@ ShellRoot {
             thread.start()
             stack.callback(lambda: (stop.set(), thread.join(1)))
             for name in ("DesktopControls.qml", "DesktopControlTiming.js", "ShellPresentation.qml",
-                         "ActivityState.js", "LiveActivities.qml"):
+                         "ActivityState.js", "LiveActivities.qml", "SystemTelemetry.qml"):
                 copy_component(base, "services/" + name)
             (base / "services/qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n"
                                                    "ShellPresentation 1.0 ShellPresentation.qml\n"
-                                                   "LiveActivities 1.0 LiveActivities.qml\n")
+                                                   "LiveActivities 1.0 LiveActivities.qml\n"
+                                                   "singleton SystemTelemetry 1.0 SystemTelemetry.qml\n")
             shell = (SHELL / "shell.qml").read_text()
             wiring = shell[shell.index("    ShellPresentation {"):shell.index("    readonly property var launcherIndex:")]
             wiring = wiring.replace("Quickshell.screens.map(screen => screen.name)", '["DP-1", "DP-2"]')
@@ -597,17 +612,19 @@ ShellRoot {
             expect(0, "2345", 0)
             self.assertEqual(active_window(), (None, None))
 
+    @requires_quickshell
     def test_focus_lifecycle_with_production_shell_wiring(self):
         with tempfile.TemporaryDirectory(prefix="rice-context-focus-") as directory:
             base = Path(directory)
             for name in ("DesktopControls.qml", "DesktopControlTiming.js", "ShellPresentation.qml",
-                         "ActivityState.js", "LiveActivities.qml"):
+                         "ActivityState.js", "LiveActivities.qml", "SystemTelemetry.qml"):
                 copy_component(base, "services/" + name)
             for name in ("SettingsPreferences.qml", "preferences.py"):
                 copy_component(base, "settings/" + name)
             (base / "services/qmldir").write_text("singleton DesktopControls 1.0 DesktopControls.qml\n"
                                                    "ShellPresentation 1.0 ShellPresentation.qml\n"
-                                                   "LiveActivities 1.0 LiveActivities.qml\n")
+                                                   "LiveActivities 1.0 LiveActivities.qml\n"
+                                                   "singleton SystemTelemetry 1.0 SystemTelemetry.qml\n")
             config = base / "config/rice-settings"
             config.mkdir(parents=True, mode=0o700)
             initial = config / "preferences.json"

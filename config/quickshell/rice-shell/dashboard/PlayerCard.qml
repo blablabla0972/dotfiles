@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as Controls
 import QtQuick.Window
 import QtQuick.Effects
 import "material"
@@ -10,9 +11,10 @@ import "../island" as Island
 
 Rectangle {
     id: root
+    signal requestSideDrawer(string type)
 
     implicitWidth: 340
-    implicitHeight: playerLayout.implicitHeight + 2 * Tokens.spaceLg
+    implicitHeight: playerLayout.implicitHeight + playerLayout.anchors.topMargin + playerLayout.anchors.bottomMargin
     radius: Tokens.cardRadius
     color: Tokens.dashboardCard
     border.width: 1
@@ -38,7 +40,16 @@ Rectangle {
     property int seekTrackId: -1
     readonly property int activeTrackId: Media.activePlayer?.uniqueId ?? -1
     onActiveTrackIdChanged: finishSeek(false)
+    readonly property var queueCapability: queueProbe.item?.capability ?? null
+    readonly property bool queueAvailable: visible && !!Media.activePlayer
+        && queueCapability?.player === Media.activePlayer && queueCapability.busName === Media.queueBusName
     onVisibleChanged: if (!visible) finishSeek(false)
+
+    Loader {
+        id: queueProbe
+        active: root.visible && !!Media.queueBusName
+        source: active ? "MediaQueueProbe.qml" : ""
+    }
 
     readonly property real displayedPosition: seeking || seekHold.running ? seekPreviewPosition : Media.position
     readonly property real displayedProgress: Media.length > 0
@@ -95,14 +106,59 @@ Rectangle {
 
     Connections {
         target: Media
-        function onActivePlayerChanged() { root.finishSeek(false); }
+        function onActivePlayerChanged() {
+            root.finishSeek(false);
+        }
     }
 
     ColumnLayout {
         id: playerLayout
         anchors.fill: parent
         anchors.margins: Tokens.spaceLg
-        spacing: Tokens.spaceMd
+        anchors.topMargin: sourceSelector.active ? Tokens.spaceMd : Tokens.spaceLg
+        anchors.bottomMargin: anchors.topMargin
+        spacing: sourceSelector.active ? Tokens.spaceSm : Tokens.spaceMd
+
+        Loader {
+            id: sourceSelector
+            active: (Media.players?.length ?? 0) > 1 || !!Media.excluded?.length || !!Media.pinnedPlayer
+            visible: active
+            Layout.fillWidth: true
+            sourceComponent: RowLayout {
+                Controls.ComboBox {
+                    id: playerChoice
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Accessible.name: qsTr("Media source")
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textSmall
+                    palette.button: Tokens.surface
+                    palette.buttonText: Tokens.text_primary
+                    palette.base: Tokens.panelFill
+                    palette.text: Tokens.text_primary
+                    palette.window: Tokens.panelFill
+                    palette.windowText: Tokens.text_primary
+                    palette.highlight: Tokens.accent
+                    palette.highlightedText: Tokens.on_accent
+                    model: [qsTr("Automatic")].concat((Media.players ?? []).map(player =>
+                        (player.identity || player.desktopEntry || qsTr("Media player"))
+                            + (Media.excluded.includes(player) ? qsTr(" · hidden") : "")))
+                    currentIndex: (Media.players ?? []).indexOf(Media.pinnedPlayer) + 1
+                    onActivated: index => {
+                        const player = Media.players[index - 1];
+                        if (player) Media.setExcluded(player, false);
+                        Media.choose(player);
+                    }
+                }
+                Island.IslandButton {
+                    themeColors: Tokens
+                    enabled: Media.hasPlayer
+                    text: qsTr("Hide")
+                    Accessible.name: qsTr("Hide %1 for this session").arg(root.playerIdentity)
+                    onClicked: Media.setExcluded(Media.activePlayer, true)
+                }
+            }
+        }
 
         GridLayout {
             id: mediaGrid
@@ -205,6 +261,23 @@ Rectangle {
                         font.weight: Font.DemiBold
                         color: Media.isPlaying ? Tokens.statusAccent : Tokens.text_secondary
                     }
+
+                    Island.IslandButton {
+                        themeColors: Tokens
+                        objectName: "player-queue"
+                        visible: root.queueAvailable
+                        enabled: visible
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        text: qsTr("Play queue")
+                        glyph: "󰲸"
+                        font.pixelSize: 18
+                        onClicked: {
+                            if (!root.queueAvailable) return;
+                            Media.queueSelection = root.queueCapability;
+                            root.requestSideDrawer("media-queue");
+                        }
+                    }
                 }
 
                 Text {
@@ -263,9 +336,17 @@ Rectangle {
                             enabled: seekHitArea.visible && !root.seeking && !Tokens.reduceMotion
                             onEnabledChanged: if (!enabled && animation?.running)
                                 seekHitArea.presentationProgress = Qt.binding(() => root.displayedProgress)
-                            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+                            NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
                         }
                         activeFocusOnTab: playerSeekArea.enabled
+                        readonly property real value: Math.max(0, Math.min(Media.length, Media.position))
+                        readonly property real minimumValue: 0
+                        readonly property real maximumValue: Math.max(0, Media.length)
+                        readonly property real stepSize: 5
+                        Accessible.focusable: playerSeekArea.enabled
+                        Accessible.focused: activeFocus
+                        Accessible.onIncreaseAction: if (playerSeekArea.enabled) Media.setPosition(Math.min(Media.length, Media.position + stepSize))
+                        Accessible.onDecreaseAction: if (playerSeekArea.enabled) Media.setPosition(Math.max(0, Media.position - stepSize))
                         Accessible.role: Accessible.Slider
                         Accessible.name: qsTr("Playback position")
                         Accessible.description: Media.formatTime(root.displayedPosition)

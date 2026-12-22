@@ -77,3 +77,38 @@
 | Dynamic Island 2026-11-13: Agent-parallel visual and input refinements | done in source; live reload pending | Dashboard tab entrance (fade/10px slide), stale drawer dismissal, coalesced brightness writes, consistent bar hover transitions, correct tray left/middle/right actions, stationary-pointer hover return, and negative notification timeout regressions. Full host suite 287/287, validator and diff check pass. Existing live Quickshell left running; multi-monitor, rounded-mask and visual/input acceptance remain outstanding. |
 | Dynamic Island 2026-11-13: Native Bluetooth lifecycle verification | done in source; hardware QA pending | BluetoothDrawer uses native Quickshell Bluetooth inventory, owns only the discovery it started, cancels pairing when hidden, and handles fragmented agent output. Offscreen Quickshell test instantiates production QML and exercises connected/paired changes, inventory add/remove, discovery ownership and close cleanup. Full suite 293/293, validator and diff check passed after implementation; subsequently expanded native inventory fixture passed its focused test. Actual device pairing and multi-monitor/live reload remain unverified. |
 | Dynamic Island 2026-11-13: Bluetooth identity and pairing output regression | done in source; hardware QA pending | Offscreen red/green QML tests confirmed distinct similarly named Bluetooth devices with adjacent addresses were wrongly collapsed and completed pairing prompts were replayed by the output overlap buffer. Removed approximate MAC deduplication and gate prompt/result recognition to matches containing fresh bytes. Focused native test passed; live hardware pairing and shell reload remain unverified. |
+| 2026-12-14 · Xác nhận source, đo bản gốc và checkpoint | done | Hyprland 0.57.2, Qt 6.12.1, Quickshell 0.3.2, eDP-1 144 Hz, snapshot before và 169 mẫu hình. |
+| Đối chiếu Apple và thiết kế chuyển động | done | Năm chuyển cảnh từ WWDC23 và SwiftPizza, phân biệt hành vi công bố, số đo và hệ số riêng của Rice. |
+| Triển khai Island, hoạt động, desktop | done | Tách và nhập, kéo và cuộn, Stopwatch, upload, thiết bị, quyền riêng tư, chuyển động QML, Hyprland và Hyprlock. |
+| Đo lại, kiểm thử, tích hợp và ghi cách khôi phục | done with hardware limits | 41 smoke, 43 performance, 586 × 2 full, Hyprland riêng 3 lần đảo chiều mỗi bản. PID 1200 không khởi động lại. eDP-1 tắt khi khóa, chưa xác nhận trực quan bản mới trên màn hình thật. [Kết quả và rollback](../audits/2026-12-14-apple-motion.md). |
+| Quickintosh T00 · Đóng băng đầu vào triển khai và chọn đợt | [x] | Giữ 433 đường dẫn từ bản làm việc, 311/311 hash khớp và 183 mục dirty/untracked. |
+| Quickintosh T01 · File Tray tham chiếu, local và bounded | [x] | 128 tham chiếu, 32 ghim. Kiểm pin, mất tệp, mở ứng dụng qua lần khởi động lại trong máy ảo. |
+| Quickintosh T02 · Native file drag với owner sống đủ lâu | [x] | Drop giữa hai tiến trình trên Sway và Hyprland riêng. Escape trên Hyprland, bỏ output trên Sway. |
+| Quickintosh T03 · Quick Look nhiều trang/nhiều file và local media | [x] | PDF nhiều trang, media từ bản sao, khóa bằng hyprlock riêng. Chưa nghe loa vật lý. |
+| Quickintosh T04 · Nhóm thông báo, mute theo app và inline reply | [x] | Nhóm, mute, dismiss và Reply với runtime riêng đã thử qua D-Bus. Quickshell gốc ẩn Reply. |
+| Quickintosh T05 · Awake có thời hạn và trạng thái xác nhận | [x] | 15/30/60 phút hoặc vô hạn, kiểm tra lại inhibitor và deadline trên logind trong máy ảo. |
+| Quickintosh T06 · Gắn tray và các tương tác mới vào Island hiện tại | [x] | Khay ngang, Quick Look, lịch tuần, đồng hồ và bìa khi nghe nhạc. Đã thử kéo, hủy, khóa và gỡ màn hình trong lab. Island shelf có thể tắt. Tự ẩn mặc định tắt. |
+| Quickintosh T07 · Editor thứ tự control và chọn card Home | [x] | 10 điều khiển, 7 thẻ, 3 preset, kiểm chuột, phím, hủy và xung đột. |
+| Quickintosh T08 · Capture result → preview/tray/pin | [x] | Ảnh vùng và video thật trong compositor riêng, Satty ghi bản riêng. Giữ luồng toàn màn hình. |
+| Quickintosh T09 · Media queue có capability, không ghép player sai | [x] | Mặc định tắt. VLC thử xem, mpv thiếu TrackList. Quyền sửa đã kiểm bằng provider thử. |
+| Quickintosh T10 · Dock nhỏ, tùy chọn | [x] | Mặc định tắt. Kiểm giao cửa sổ, fullscreen và input trên compositor riêng. |
+| Quickintosh T11 · Desktop widget layer tùy chọn, sau card editor | [x] | Đồng hồ, lịch và Focus mặc định tắt. Kiểm kéo, đổi cỡ, hủy và dỡ host. |
+| Quickintosh T12 · Material và motion polish trên renderer hiện tại | [x] | Sửa tương phản theo mẫu dark/light và giảm chuyển động. Không đổi shader. |
+| Quickintosh T13 · DDC capability cho tương lai có màn hình ngoài | [fixture] | 6 ca kiểm capability, chờ màn ngoài trước khi bật DDC. |
+| Quickintosh T14 · Các tích hợp bên ngoài: scope đã chốt | [deferred] | Các tích hợp ngoài giữ tắt theo điều kiện của từng nhánh. |
+| Quickintosh T15 · Native glass feasibility riêng | [spike] | Đã kiểm symbol và chữ ký renderLayer. Giữ shader Rice, chưa nạp plugin. |
+| Quickintosh T16 · Gate chung, nghiệm thu và rollout | [lab] | [Hướng dẫn, giới hạn và rollback](../audits/2026-12-15-quickintosh.md). Kiểm triển khai thật tách riêng. |
+| Island 16/12 · Đối chiếu Quickintosh và xác nhận thiết kế | done | Giữ Rice và ẩn thanh lối tắt, thêm màu bìa, xem trước mốc tua và phản hồi nút. Xem [thiết kế](2026-12-16-island-media-design.md) và [kế hoạch](2026-12-16-island-media.md). |
+| Island 16/12 · Màu bìa và nhịp phát | done | Lấy mẫu 8×8 trong bộ nhớ. Kiểm tra một lượt tải ảnh, chế độ sáng và tối, tạm dừng, giảm chuyển động và tiết kiệm. |
+| Island 16/12 · Tua và điều khiển | done | Thẻ giữa màn hình, bỏ lịch và giữ thanh lối tắt ẩn. Xem mốc tua, nhãn nút. Kiểm tra đổi bài và đổi qua lại giữa hai trình phát lúc kéo. |
+| Island 16/12 · Kiểm thử và áp dụng | done | 846 bài qua trong phiên headless, 3 bài còn lại qua khi chạy riêng. Hyprland xác nhận thẻ ghim nằm giữa, không lịch hoặc thanh lối tắt. Rice tự nạp lại, IPC trả về `ok`, cấu hình Hyprland không lỗi. |
+| Island 17/12 · Đối chiếu Supershell và Glyph | done | So sánh cách giữ trạng thái, điều hướng, thao tác phiên và phản hồi âm lượng. |
+| Island 17/12 · Ưu tiên và phương án | done | Người dùng chọn giữ Island thay cho màn hình toàn phần hoặc trung tâm phiên mở rộng. |
+| Island 17/12 · Thiết kế | done | Duyệt 5 tác vụ, phím chọn, cửa sổ mở, Control Center và tắt tiếng. |
+| Island 17/12 · Kế hoạch | done | 2026-12-17-island-session-design.md và 2026-12-17-island-session.md |
+| Island 17/12 · Phím và xác nhận | done | Qt xác nhận đổi lựa chọn, hết hạn, chống lặp phím, lỗi và cả 5 lệnh giả. Đã xem nền sáng, tối và 3 độ rộng. |
+| Island 17/12 · Control Center | done | Qt bấm nút, xác nhận Island nhận bàn phím và Esc trả quyền nhập. Đã kiểm tra cơ chế chọn màn hình và bảo vệ clipboard. |
+| Island 17/12 · Âm lượng | done | Đã phân biệt tắt loa, 0%, khuếch đại, độ sáng và micro trên Island, kể cả khi mở thẻ nhạc. |
+| Island 17/12 · Kiểm chứng | done | Hai lượt Wayland qua 881 bài mỗi lượt, 3 bài còn lại qua khi chạy riêng. Đã thử phím và chuột trong Hyprland lồng. Máy thật giữ khóa, IPC trả ok, Island thu từ 211 về 46 và Hyprland không báo lỗi. |
+| Power menu 19/12 · Impeccable refresh | done | One-row monochrome session rail, semantic danger confirmation, research note, 59 motion tests + 800 integration tests, validator and rendered screenshots pass. |
+| Launcher 20/12 · Nghiên cứu và tối ưu cân bằng | done | So sánh Rofi/Ulauncher/Wofi, giữ MRU zero-state, viền chọn theo accent focus, self-check Node pass, qmllint chỉ còn 2 cảnh báo static có sẵn, runtime IPC + screenshot pass |

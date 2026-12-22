@@ -8,6 +8,8 @@ var State = {
     EXPANDED: "expanded",
     ACTIVITY: "activity",
     ACTIVITY_EXPANDED: "activity-expanded",
+    TRAY: "tray",
+    POWER_MENU: "power-menu",
     DASHBOARD: "dashboard"
 };
 
@@ -30,7 +32,11 @@ function normalizeDashboardTab(tab) {
 function normalizeSideDrawer(type) {
     if (typeof type !== "string") return "";
     var drawer = type.trim().toLowerCase();
-    return ["wifi", "bluetooth", "hotspot", "audio", "dnd", "night-light"].includes(drawer) ? drawer : "";
+    return ["wifi", "bluetooth", "hotspot", "audio", "dnd", "night-light", "file-tray", "awake", "edit-home", "capture-results", "media-queue"].includes(drawer) ? drawer : "";
+}
+
+function showIdleHandle(autoHide, mode, hovered, held, dashboardShowing, moving) {
+    return autoHide && mode === State.IDLE && !hovered && !held && !dashboardShowing && !moving;
 }
 
 function resolveState(currentAlert, hasMedia, isHovered, isPinned, dashboardOpen, hasActivity, activityPinned) {
@@ -66,14 +72,35 @@ function dashboardGeometry(screenWidth, screenHeight, antiCornerRadius) {
     };
 }
 
-function targetDimensions(state, details) {
+function shelfGeometry(width, height) {
+    const available = Math.max(1, width - 16);
+    return {main: Math.min(420, available),
+        tray: Math.min(720, available), look: Math.max(1, Math.min(478, height - 70))};
+}
+
+// A wheel can report a pixel distance alongside a complete 120-unit detent.
+function wheelSteps(angle, pixels, discrete, extent) {
+    return pixels && (!angle || !discrete) ? pixels / Math.max(1, extent) : angle / 120;
+}
+
+function weekOf(now) {
+    const monday = now.getDate() - (now.getDay() + 6) % 7;
+    return Array.from({length: 7}, (_, i) =>
+        new Date(now.getFullYear(), now.getMonth(), monday + i, 12));
+}
+
+function isBrowserPlayer(id) {
+    return /^(?:.*\.)?(?:firefox(?:-esr)?|zen|chromium(?:-browser)?|chrome|google-chrome(?:-stable)?|brave(?:-browser)?|microsoft-edge|vivaldi|opera)$/i.test(id || "");
+}
+
+function targetDimensions(state, details, shelf) {
     switch (state) {
         case State.ACTIVITY:
             return { width: 256, height: 32, radius: 16 };
         case State.ACTIVITY_EXPANDED:
             return { width: 420, height: 176, radius: 26 };
         case State.MEDIA:
-            return { width: 232, height: 32, radius: 16 };
+            return { width: shelf ? 148 : 232, height: 32, radius: 16 };
         case State.OSD:
             return { width: 244, height: 48, radius: 24 };
         case State.NOTIFICATION:
@@ -87,7 +114,7 @@ function targetDimensions(state, details) {
         case State.EXPANDED:
             return { width: 420, height: 160, radius: 26 };
         default:
-            return { width: 138, height: 32, radius: 16 };
+            return { width: shelf ? 108 : 138, height: 32, radius: 16 };
     }
 }
 

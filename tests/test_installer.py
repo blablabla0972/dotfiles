@@ -14,13 +14,60 @@ class InstallerSafetyTest(unittest.TestCase):
         self.repo = Path(__file__).resolve().parent.parent
         self.install_script = self.repo / 'install.sh'
         self.env = os.environ.copy()
-        self.env['HOME'] = str(self.home)
+        self.env.update(HOME=str(self.home), XDG_CONFIG_HOME='', XDG_STATE_HOME='',
+                        XDG_RUNTIME_DIR=self.temp_dir)
         stub = Path(self.temp_dir) / 'stub'
         stub.mkdir()
         # --all must not reload the host's daemon, even with an isolated HOME.
         (stub / 'systemctl').write_text('#!/bin/sh\nexit 0\n')
         (stub / 'systemctl').chmod(0o700)
         self.env['PATH'] = str(stub) + os.pathsep + self.env['PATH']
+
+    def test_prior_checkout_systemd_symlink_refused_before_any_change(self):
+        old = self.make_installer_repo('old')
+        config = self.home / '.config'
+        config.mkdir()
+        units = old / 'config/systemd/user'
+        units.mkdir(parents=True)
+        (config / 'systemd').symlink_to(units.parent)
+        for name in ('rice-shell.service', 'sentinel'):
+            (units / name).write_text('old')
+        result = subprocess.run(['bash', self.install_script, 'hypr'], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('systemd', result.stderr)
+        self.assertEqual(list(config.iterdir()), [config / 'systemd'])
+        for name in ('rice-shell.service', 'sentinel'):
+            self.assertEqual((units / name).read_text(), 'old')
+
+    def test_absolute_xdg_roots_reload_failure_and_retry(self):
+        base = Path(self.temp_dir)
+        config, state = base / 'config root', base / 'state root'
+        (base / 'systemd').mkdir()
+        (config / 'hypr').mkdir(parents=True)
+        state.mkdir()
+        (state / 'sentinel').write_text('old')
+        env = dict(self.env, XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(state))
+        stub = base / 'stub/systemctl'
+        command = ['bash', self.install_script, '--no-state', 'hypr']
+        preview = subprocess.run(command + ['--dry-run'], capture_output=True, text=True, env=env, check=True)
+        self.assertIn(str(config / 'hypr'), preview.stdout)
+        self.assertFalse((config / 'hypr').is_symlink())
+        stub.write_text('#!/bin/sh\nexit 1\n')
+        result = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
+        self.assertIn('systemctl --user daemon-reload', result.stdout)
+        self.assertNotIn('Đã reload', result.stdout)
+        self.assertIn(str(config / 'backups'), result.stdout)
+        link = config / 'systemd/user/rice-shell.service'
+        self.assertTrue(link.is_symlink())
+        inode = link.lstat().st_ino
+        stub.write_text('#!/bin/sh\nexit 0\n')
+        result = subprocess.run(command, capture_output=True, text=True, env=env, check=True)
+        self.assertIn('Đã reload', result.stdout)
+        self.assertEqual(link.lstat().st_ino, inode)
+        self.assertEqual(list(state.iterdir()), [state / 'sentinel'])
+        repo = self.make_installer_repo('state-test')
+        subprocess.run(['bash', repo / 'install.sh', 'noctalia'], env=env, check=True, capture_output=True)
+        self.assertTrue((state / 'noctalia/settings.toml').is_symlink())
 
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
@@ -63,6 +110,41 @@ class InstallerSafetyTest(unittest.TestCase):
         self.assertFalse(target.is_symlink())
         self.assertEqual((target / 'user.conf').read_text(), 'USER_CONFIG')
         self.assertEqual((repo / 'config/btop/btop.conf').read_text(), 'BTOP_CONFIG')
+
+    def test_late_failure_rolls_back_prior_replacements_and_new_links(self):
+        repo = self.make_installer_repo('partial-install')
+        config = self.home / '.config'
+        config.mkdir()
+        old = config / 'starship.toml'
+        old.write_text('USER_CONFIG')
+        stub = Path(self.temp_dir) / 'stub/ln'
+        stub.write_text('#!/bin/sh\ncase "$3" in */kdeglobals) exit 42;; esac\n'
+                        'exec "$INSTALLER_TEST_REAL_LN" "$@"\n')
+        stub.chmod(0o700)
+        result = subprocess.run(
+            ['bash', str(repo / 'install.sh'), 'btop', 'starship.toml', 'kdeglobals'],
+            env={**self.env, 'INSTALLER_TEST_REAL_LN': shutil.which('ln')},
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 42)
+        self.assertFalse(old.is_symlink())
+        self.assertEqual(old.read_text(), 'USER_CONFIG')
+        self.assertFalse(os.path.lexists(config / 'btop'))
+        self.assertFalse(os.path.lexists(config / 'kdeglobals'))
+
+    def test_interruption_after_backup_retains_original(self):
+        repo = self.make_installer_repo("interrupted")
+        dest = self.home / ".config/starship.toml"
+        dest.parent.mkdir()
+        dest.write_text("user config")
+        mover = Path(self.temp_dir, "stub/mv")
+        mover.write_text('#!/bin/sh\n"$REAL_MV" "$@" || exit $?\n'
+                         'if test "$1" = -T; then kill -TERM "$PPID"; fi\n')
+        mover.chmod(0o700)
+        result = subprocess.run(["bash", repo / "install.sh", "starship.toml"],
+                                env=dict(self.env, REAL_MV=shutil.which("mv")), capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(dest.is_file(), "backup moved but not restored on termination")
+        self.assertEqual(dest.read_text(), "user config")
 
     def test_checkout_reached_through_destination_alias_keeps_valid_source(self):
         repo = self.make_installer_repo('checkout-parent/dotfiles')
@@ -400,6 +482,8 @@ class InstallerSafetyTest(unittest.TestCase):
             'rice-shell-safe.service',
             'swww-daemon.service',
             'graphical-session.target.wants/rice-shell.service',
+            'graphical-session.target.wants/hypridle.service',
+            'hypridle.service.d/rice-session.conf',
             'graphical-session.target.wants/swww-daemon.service',
             'wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf',
             'xdg-document-portal.service.d/90-restart-on-failure.conf',

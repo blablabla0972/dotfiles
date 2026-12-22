@@ -53,6 +53,32 @@ assert.equal(start("build", {generation}).error, "stale-generation");
 assert(start("build").ok);
 """)
 
+    def test_civil_time_changes_do_not_change_lease_or_replay_window(self):
+        self.run_state("""
+const job = {id:"job", generation:now, kind:"task", title:"build", ttlMs:5000};
+function admit(job, boot, wall) {
+    const result = state.request(registry, "start", JSON.stringify(job), boot, monitors, "DP-2", wall);
+    registry = result.registry;
+    return result.response;
+}
+assert.equal(admit(job, 1000, now).expiresAt, now + 5000);
+const back = now - 300000;
+registry = state.restoreExternal(JSON.stringify(registry), 5999, back);
+assert.equal(registry.rows[0].status, "running");
+registry = state.sweep(registry, 6000);
+assert.equal(registry.rows[0].status, "expired");
+assert.equal(state.sweep(registry, 9999).rows.length, 1);
+registry = state.sweep(registry, 10000);
+assert.equal(registry.rows.length, 0);
+assert.equal(admit(job, 10001, now).error, "stale-generation");
+assert(admit({...job, generation:back}, 10002, back).ok);
+assert.equal(state.restoreExternal(JSON.stringify(registry), 10003, now + 300000).rows[0].status, "running");
+assert.equal(state.sweep(registry, 15002).rows[0].status, "expired");
+registry = state.restoreExternal(JSON.stringify(registry), 71001, now);
+assert.equal(admit(job, 71002, now).error, "stale-generation");
+assert(admit({...job, generation:back + 1}, 71003, back + 1).ok);
+""")
+
     def test_validation_capacity_bursts_and_expiry(self):
         self.run_state("""
 assert.equal(request("start", "[").error, "invalid-json");
@@ -115,7 +141,7 @@ assert.equal(state.restoreFocus('{"status":"paused","remaining":99}', 1000), nul
 
     def test_at_least_100_complete_cleanup_cycles(self):
         self.run_state("""
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 300; i++) {
     const generation = now;
     assert(start("job" + i).ok);
     assert(request("end", {id: "job" + i, generation, revision: 1, status: "completed"}).ok);
@@ -123,6 +149,7 @@ for (let i = 0; i < 120; i++) {
     registry = state.sweep(registry, now);
     assert.equal(registry.rows.length, 0);
     assert.equal(Object.keys(registry.closed).length, 0);
+    assert.equal(registry.recent.length, Math.min(i + 1, 256));
 }
 """)
 

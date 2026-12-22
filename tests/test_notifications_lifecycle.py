@@ -14,7 +14,6 @@ SOURCE = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/ove
 def _write_harness(directory):
     source = SOURCE.read_text()
     for dependency in (
-        "import Quickshell\n",
         "import Quickshell.Wayland\n",
         "import Quickshell.Services.Notifications\n",
         'import "../services"\n',
@@ -43,11 +42,13 @@ def _write_harness(directory):
         property bool doNotDisturb: false
         function allowsNotification(critical) { return !doNotDisturb; }
         property var notificationHistory: []
+        property var notificationMutes: ({})
         signal notificationActionRequested(int notificationId, string actionId)
         signal notificationActivationRequested(int notificationId)
-        signal notificationDismissRequested(int notificationId)
+        signal notificationDismissRequested(int notificationId, int generation)
+        signal notificationReplyRequested(int notificationId, int generation, string text)
         function deactivateNotification(id) {}
-        function recordNotification(id, summary, body, appName, appIcon, lastGeneration, actions) {
+        function recordNotification(id, summary, body, appName, appIcon, lastGeneration, actions, desktopEntry, generation, hasInlineReply) {
             notificationHistory = [{ id: id, summary: summary, body: body, appName: appName }].concat(notificationHistory);
         }
     }
@@ -56,7 +57,11 @@ def _write_harness(directory):
         1,
     )
     source = source.replace('import "../launcher/LaunchCommand.js"', 'import "./LaunchCommand.js"')
+    source = source.replace('import "../services/ActivityState.js"', 'import "./ActivityState.js"')
     shutil.copyfile(SOURCE.parent.parent / "launcher/LaunchCommand.js", directory / "LaunchCommand.js")
+    shutil.copyfile(SOURCE.parent.parent / "services/ActivityState.js", directory / "ActivityState.js")
+    source = source.replace('import "../services/NotificationPolicy.js"', 'import "./NotificationPolicy.js"')
+    shutil.copyfile(SOURCE.parent.parent / "services/NotificationPolicy.js", directory / "NotificationPolicy.js")
     (directory / "Instrumented.qml").write_text(source)
     (directory / "MockState.js").write_text(".pragma library\nvar lastNotification = null;\n")
     (directory / "MockNotificationServer.qml").write_text(
@@ -97,6 +102,12 @@ QtObject {
     property string appName: "App"
     property string appIcon: "icon"
     property string desktopEntry: ""
+    property bool hasInlineReply: true
+    property string inlineReplyPlaceholder: ""
+    property string image: ""
+    property var hints: ({})
+    property int replies: 0
+    function sendInlineReply(text) { replies++; }
     property var actions: []
     property int expireCalls: 0
     function expire() { expireCalls++; tracked = false; closed(); }
@@ -106,7 +117,7 @@ QtObject {
     )
 
 
-@unittest.skipUnless(shutil.which("qml6"), "qml6 required")
+@unittest.skipUnless(shutil.which("quickshell"), "Quickshell required")
 class NotificationLifecycleTest(unittest.TestCase):
     def _run_qml(self, scenario):
         with tempfile.TemporaryDirectory(prefix="notification-qml-") as tmp:
@@ -147,7 +158,7 @@ Item {
             env = os.environ.copy()
             env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
             run = subprocess.run(
-                ["qml6", "-f", str(directory / "Main.qml"), "--quit-after", "4000"],
+                ["quickshell", "--path", str(directory / "Main.qml"), "--no-color"],
                 env=env,
                 text=True,
                 capture_output=True,
@@ -194,6 +205,61 @@ Item {
         later(1300, () => {
             check(notification.expireCalls === 0, "closed notification expired again");
             check(view.destroyCalls === 1, "closed timer must be destroyed once");
+            pass();
+        });
+""")
+
+    def test_reply_draft_lifetime_and_capacity(self):
+        self._run_qml("""
+        view = openView();
+        view.dashboardOpen = true;
+        view.safeToPresent = true;
+        view.notificationServer.inlineReplySupported = true;
+        let generations = [];
+        for (let id = 1; id <= 11; id++) {
+            const incoming = newNotification(0);
+            incoming.id = id;
+            view.inject(incoming);
+            generations.push(view.liveNotifications[id].generation);
+        }
+        for (let id = 1; id <= 10; id++) {
+            view.openReply(id, generations[id - 1]);
+            view.saveDraft("draft " + id);
+        }
+        view.openReply(11, generations[10]);
+        check(!view.editorUsable && view.replyStatus.includes("10 drafts"), "capacity was not shown");
+        view.saveDraft("overflow");
+        check(Object.keys(view.drafts).length === 10, "draft limit not enforced");
+        view.suspendReply();
+        check(view.replyOpen, "tab switch stopped monitoring drafts");
+        view.openReply(1, generations[0]);
+        check(view.editorText === "draft 1", "tab switch discarded text");
+        view.cancelReply();
+        view.openReply(1, generations[0]);
+        check(view.editorText === "", "cancel retained text");
+        view.suspendReply();
+        view.safeToPresent = false;
+        check(Object.keys(view.drafts).length === 9, "fresh lock check discarded unrelated drafts");
+        view.safeToPresent = true;
+        view.openReply(2, generations[1]);
+        check(view.editorText === "draft 2", "fresh unlocked result lost text");
+        view.suspendReply();
+        view.safeToPresent = false;
+        view.revokeDrafts();
+        check(Object.keys(view.drafts).length === 0, "lock on another tab retained text");
+
+        view.safeToPresent = true;
+        view.openReply(2, generations[1]);
+        view.saveDraft("closing Dashboard");
+        view.dashboardOpen = false;
+        check(Object.keys(view.drafts).length === 0 && !view.replyOpen, "close retained drafts");
+        view.dashboardOpen = true;
+        view.openReply(2, generations[1]);
+        view.saveDraft("reload Dashboard");
+        view.destroy();
+        later(60, () => {
+            view = openView();
+            check(Object.keys(view.drafts).length === 0 && !view.replyOpen, "reload retained drafts");
             pass();
         });
 """)

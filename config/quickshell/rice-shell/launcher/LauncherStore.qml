@@ -32,6 +32,7 @@ FileView {
     property bool writable: true
     property bool saveFailed: false
     property bool saving: false
+    property int calculationRevision: 0
     property bool dirty: false
     property var beforeLoad: []
 
@@ -166,6 +167,7 @@ FileView {
     }
 
     function clearHistory(calculator: bool): void {
+        if (calculator) calculationRevision++;
         update(next => Object.assign(next, calculator ? {calculations: []} : {recents: [], frequency: {}}));
     }
 

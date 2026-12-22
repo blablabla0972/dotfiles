@@ -2,25 +2,142 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Services.Notifications
 import "../services"
+import "../services/ActivityState.js" as ActivityState
+import "../services/NotificationPolicy.js" as Policy
 import "../launcher/LaunchCommand.js" as LaunchCommand
 
 Item {
     id: root
 
     property var liveNotifications: ({})
+    property int nextGeneration: 0
+    property bool dashboardOpen: false
+    property bool safeToPresent: false
+    property var drafts: ({})
+    property var editor: null
+    property string replyStatus: ""
+    readonly property bool replyOpen: dashboardOpen && (!!editor || Object.keys(drafts).length > 0)
+    readonly property bool editorUsable: !!editor && safeToPresent
+        && canReply(editor.id, editor.generation) && (drafts[editor.key] !== undefined || Object.keys(drafts).length < 10)
+    readonly property string editorText: editor ? drafts[editor.key] ?? "" : ""
+
+    onDashboardOpenChanged: if (!dashboardOpen) {
+        drafts = {};
+        suspendReply();
+    }
+    // A second private surface requests a fresh check even while drafts are watched.
+    // Freeze editing during that check. A lock, failure or timeout revokes all drafts.
+    function revokeDrafts(): void {
+        drafts = {};
+        if (editor) replyStatus = qsTr("Reply unavailable while the session is locked or its state is unknown.");
+    }
+    onSafeToPresentChanged: if (editorUsable) replyStatus = ""
+
+    function canReply(notificationId: int, generation: int): bool {
+        const live = liveNotifications[notificationId];
+        return server.inlineReplySupported && !!live && live.generation === generation
+            && live.delivery === live.notification["deliveryRevision"]
+            && !live.replied && live.notification.tracked && live.notification.hasInlineReply;
+    }
+
+    function openReply(notificationId: int, generation: int): void {
+        if (!dashboardOpen) return;
+        const key = notificationId + ":" + generation;
+        editor = { id: notificationId, generation, key };
+        if (!canReply(notificationId, generation)) replyStatus = qsTr("This notification changed or is unavailable.");
+        else if (drafts[key] === undefined && Object.keys(drafts).length >= 10)
+            replyStatus = qsTr("You have 10 drafts. Cancel or send one to start another.");
+        else replyStatus = "";
+    }
+
+    function suspendReply(): void {
+        editor = null;
+        replyStatus = "";
+    }
+
+    function saveDraft(text: string): void {
+        if (!editorUsable || text.length > 4096) return;
+        drafts = Object.assign({}, drafts, { [editor.key]: text });
+    }
+
+    function removeDraft(notificationId: int, generation: int): void {
+        const key = notificationId + ":" + generation;
+        if (drafts[key] === undefined) return;
+        const remaining = Object.assign({}, drafts);
+        delete remaining[key];
+        drafts = remaining;
+    }
+
+    function cancelReply(): void {
+        if (editor) removeDraft(editor.id, editor.generation);
+        suspendReply();
+    }
+
+    function invalidateReply(notificationId: int, generation: int): void {
+        removeDraft(notificationId, generation);
+        if (editor?.id === notificationId && editor.generation === generation)
+            replyStatus = qsTr("This notification changed or is unavailable.");
+    }
+
+    function replyNotification(notificationId: int, generation: int, text: string): bool {
+        if (!dashboardOpen || !safeToPresent || !Policy.validReply(text) || !canReply(notificationId, generation))
+            return false;
+        const live = liveNotifications[notificationId];
+        live.replied = true;
+        removeDraft(notificationId, generation);
+        if (editor?.id === notificationId && editor.generation === generation) suspendReply();
+        live.notification.sendInlineReply(text);
+        if (liveNotifications[notificationId] === live) publishNotification(live.notification, true);
+        return true;
+    }
+
+    Connections {
+        target: DesktopControls
+        function onNotificationMutesChanged() {
+            for (const [id, live] of Object.entries(root.liveNotifications))
+                if (Policy.isMuted(DesktopControls.notificationMutes, live.notification))
+                    root.notificationRetired(Number(id));
+        }
+    }
     signal notificationReceived(int notificationId, string summary, string body,
                                 string appName, string appIcon, string actionsJson)
     signal notificationRetired(int notificationId)
+
+    property QtObject expiryState: QtObject { property string deadlinesJson: "{}" }
+
+    FileView {
+        id: bootClock
+        path: "/proc/uptime"
+        preload: false
+        printErrors: false
+        blockAllReads: true
+    }
+
+    function bootTime(): double {
+        bootClock.reload();
+        return ActivityState.bootTime(bootClock.text());
+    }
+
+    function deadlineFor(notificationId: int, duration: real, keep: bool): double {
+        const deadlines = JSON.parse(expiryState.deadlinesJson);
+        if (keep && deadlines[notificationId] !== undefined) return deadlines[notificationId];
+        const now = duration > 0 ? bootTime() : -1;
+        if (now >= 0) deadlines[notificationId] = now + duration;
+        else delete deadlines[notificationId];
+        expiryState.deadlinesJson = JSON.stringify(deadlines);
+        return deadlines[notificationId] ?? -1;
+    }
 
     function actionMetadata(notification): var {
         var result = [];
         var actions = notification.actions || [];
         for (var i = 0; i < actions.length; i++) {
             var action = actions[i];
-            if (!action || !action.identifier || !action.text) continue;
+            if (!action || !action.identifier || action.identifier === "inline-reply" || !action.text) continue;
             result.push({
                 id: action.identifier,
                 text: action.text,
@@ -31,20 +148,26 @@ Item {
     }
 
     function registerNotification(notification): void {
-        liveNotifications[notification.id] = {
-            notification: notification,
-            invokedActions: ({})
-        };
+        liveNotifications = Object.assign({}, liveNotifications, {
+            [notification.id]: { notification, invokedActions: Object.create(null),
+                generation: ++nextGeneration, delivery: notification["deliveryRevision"], replied: false }
+        });
     }
 
     function unregisterNotification(notificationId: int): void {
-        if (!liveNotifications[notificationId]) return;
-        delete liveNotifications[notificationId];
-        DesktopControls.deactivateNotification(notificationId);
+        const live = liveNotifications[notificationId];
+        if (!live) return;
+        const remaining = Object.assign({}, liveNotifications);
+        delete remaining[notificationId];
+        liveNotifications = remaining;
+        invalidateReply(notificationId, live.generation);
+        deadlineFor(notificationId, 0, false);
+        DesktopControls.deactivateNotification(notificationId, live.generation);
         root.notificationRetired(notificationId);
     }
 
     function invokeNotificationAction(notificationId: int, actionId: string): bool {
+        if (actionId === "inline-reply") return false;
         var live = liveNotifications[notificationId];
         if (!live || !live.notification || !live.notification.tracked) return false;
         if (live.invokedActions[actionId]) return true;
@@ -93,23 +216,37 @@ Item {
         function onNotificationActivationRequested(notificationId) {
             root.activateNotification(notificationId);
         }
-        function onNotificationDismissRequested(notificationId) {
-            var live = root.liveNotifications[notificationId];
-            if (live && live.notification && live.notification.tracked)
+        function onNotificationDismissRequested(notificationId, generation) {
+            const live = root.liveNotifications[notificationId];
+            if (live?.notification.tracked && live.generation === generation)
                 live.notification.dismiss();
+        }
+        function onNotificationReplyRequested(notificationId, generation, text) {
+            if (!root.replyNotification(notificationId, generation, text)
+                    && root.editor?.id === notificationId && root.editor.generation === generation)
+                root.replyStatus = qsTr("Reply unavailable.");
         }
     }
 
-    function publishNotification(notif): void {
+    function publishNotification(notif, restored: bool): void {
         DesktopControls.lastSummary = notif.summary || "Notification";
         DesktopControls.lastBody = notif.body || "";
+        const generation = liveNotifications[notif.id].generation;
+        const reply = canReply(notif.id, generation);
+        const actions = root.actionMetadata(notif);
         DesktopControls.recordNotification(notif.id, DesktopControls.lastSummary,
             DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-            notif.lastGeneration, root.actionMetadata(notif), notif.desktopEntry);
-        if (!notif.lastGeneration && DesktopControls.allowsNotification(notif.urgency === NotificationUrgency.Critical))
-            root.notificationReceived(notif.id, DesktopControls.lastSummary,
-                DesktopControls.lastBody, notif.appName || "", notif.appIcon || "",
-                JSON.stringify(root.actionMetadata(notif)));
+            restored, actions, notif.desktopEntry, generation, reply);
+        if (restored) return;
+        if (!DesktopControls.allowsNotification(notif.urgency === NotificationUrgency.Critical)
+                || Policy.isMuted(DesktopControls.notificationMutes, notif)) {
+            root.notificationRetired(notif.id);
+            return;
+        }
+        const bannerActions = reply ? actions.concat({ id: "inline-reply", text: qsTr("Reply"), isReply: true, generation })
+            : actions;
+        root.notificationReceived(notif.id, DesktopControls.lastSummary,
+            DesktopControls.lastBody, notif.appName || "", notif.appIcon || "", JSON.stringify(bannerActions));
     }
 
     Component {
@@ -121,26 +258,37 @@ Item {
             property int notificationId: -1
             property bool disposed: false
             property bool updateQueued: false
+            readonly property var actionData: notification ? root.actionMetadata(notification) : []
+            onActionDataChanged: scheduleUpdate()
 
-            function restartTimer(): void {
+            function restartTimer(keepDeadline: bool): void {
                 timer.stop();
-                if (disposed || !notification || notification.expireTimeout === 0)
-                    return;
-                timer.interval = notification.expireTimeout < 0 ? 5000 : notification.expireTimeout;
+                if (disposed || !notification) return;
+                const duration = notification.expireTimeout < 0 ? 5000 : notification.expireTimeout;
+                const deadline = root.deadlineFor(notification.id, duration, keepDeadline);
+                if (!duration) return;
+                const now = keepDeadline ? root.bootTime() : -1;
+                timer.interval = deadline >= 0 && now >= 0 ? Math.max(0, deadline - now) : duration;
                 timer.start();
             }
 
             function scheduleUpdate(): void {
-                if (updateQueued) return;
+                const live = root.liveNotifications[notificationId];
+                if (disposed || !live) return;
+                if (server.inlineReplySupported && notification["deliveryRevision"] !== undefined) {
+                    if (live.delivery === notification["deliveryRevision"]) return;
+                } else if (updateQueued) return;
                 updateQueued = true;
+                root.invalidateReply(notificationId, live.generation);
+                root.registerNotification(notification);
                 updateTimer.restart();
             }
 
             function publishUpdate(): void {
                 updateQueued = false;
                 if (disposed || !notification) return;
-                restartTimer();
-                root.publishNotification(notification);
+                restartTimer(false);
+                root.publishNotification(notification, false);
             }
 
             function dispose() {
@@ -156,7 +304,8 @@ Item {
 
             Component.onCompleted: {
                 notificationId = notification.id;
-                restartTimer();
+                if (notification.lastGeneration) Qt.callLater(() => expiration.restartTimer(true));
+                else restartTimer(false);
             }
 
             Timer {
@@ -184,6 +333,8 @@ Item {
 
             Connections {
                 target: expiration.notification
+                ignoreUnknownSignals: true
+                function onDeliveryRevisionChanged() { expiration.scheduleUpdate(); }
                 function onClosed() {
                     expiration.dispose();
                 }
@@ -193,6 +344,11 @@ Item {
                 function onAppIconChanged() { expiration.scheduleUpdate(); }
                 function onExpireTimeoutChanged() { expiration.scheduleUpdate(); }
                 function onUrgencyChanged() { expiration.scheduleUpdate(); }
+                function onHintsChanged() { expiration.scheduleUpdate(); }
+                function onImageChanged() { expiration.scheduleUpdate(); }
+                function onDesktopEntryChanged() { expiration.scheduleUpdate(); }
+                function onHasInlineReplyChanged() { expiration.scheduleUpdate(); }
+                function onInlineReplyPlaceholderChanged() { expiration.scheduleUpdate(); }
             }
         }
     }
@@ -205,14 +361,15 @@ Item {
         bodyImagesSupported: false
         bodyHyperlinksSupported: false
         actionIconsSupported: false
-        inlineReplySupported: false
+        // Vanilla 0.3.2 cannot distinguish two identical deliveries to the same object.
+        inlineReplySupported: server["notificationRevisions"] === true
         actionsSupported: true
 
         onNotification: (notif) => {
             notif.tracked = true;
             root.registerNotification(notif);
             expirationTimer.createObject(root, { notification: notif });
-            root.publishNotification(notif);
+            root.publishNotification(notif, notif.lastGeneration);
         }
     }
 }

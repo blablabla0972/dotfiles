@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 from pathlib import Path
 import tempfile
 from time import sleep as real_sleep
@@ -61,9 +62,9 @@ class AdaptiveTransactionTest(unittest.TestCase):
         self.addCleanup(p.stop)
 
     def render(self, wallpaper, config, mode, backend=None):
-        self.raw.write_text(json.dumps(self.palette, sort_keys=True))
+        theme.atomic_write(self.raw, json.dumps(self.palette, sort_keys=True).encode())
         for name in ('hypr/colors.conf', 'micro/colorschemes/adaptive.micro'):
-            (self.config / name).write_text(mode)
+            theme.atomic_write(self.config / name, mode.encode())
         if self.failure == 'matugen':
             raise RuntimeError('injected matugen failure after partial output')
 
@@ -179,13 +180,13 @@ class AdaptiveTransactionTest(unittest.TestCase):
         prefs = self.write_preferences(preferences)
         original = theme.atomic_write
         failed = False
-        def write(path, data):
+        def write(path, data, **kwargs):
             nonlocal failed
             if path == self.tokens and not failed:
                 self.assertEqual(self.link.resolve(), self.wallpaper)
                 failed = True
                 raise PermissionError('injected adaptive output permission error')
-            return original(path, data)
+            return original(path, data, **kwargs)
         before = self.raw.read_bytes()
         with patch.object(theme, 'atomic_write', side_effect=write):
             code, record = self.invoke()
@@ -214,6 +215,8 @@ class AdaptiveTransactionTest(unittest.TestCase):
             code, record = self.invoke()
         self.assertEqual((code, record['status'], record['error_code']), (1, 'failed', 'rollback_incomplete'))
         self.assertIsNone(record['palette_revision'])
+        self.assertIn(['swww', 'img', str(self.old), '--transition-type', 'none'], self.calls)
+        self.assertIn('restore denied', self.diagnostics)
 
     def test_unknown_previous_wallpaper_cannot_claim_complete_rollback(self):
         self.old.unlink()
@@ -221,6 +224,165 @@ class AdaptiveTransactionTest(unittest.TestCase):
         code, record = self.invoke()
         self.assertEqual((code, record['status'], record['error_code']), (1, 'failed', 'rollback_incomplete'))
         self.assertEqual(self.tokens.read_text(), 'old adaptive')
+
+    def test_missing_wallpaper_does_not_block_an_explicit_replacement(self):
+        self.link.unlink()
+        self.failure = 'matugen'
+        self.assertEqual(self.invoke()[1]['error_code'], 'rollback_incomplete')
+        pending = self.tokens.parent / 'pending.json'
+        marker = pending.read_bytes()
+        invalid = self.root / 'bad\nname.png'
+        invalid.write_bytes(b'image')
+        self.assertEqual(self.invoke(wallpaper=invalid)[1]['error_code'], 'invalid_wallpaper')
+        self.assertEqual(pending.read_bytes(), marker)
+        self.failure = None
+        self.assertEqual(self.invoke()[1]['status'], 'applied')
+        self.assertEqual(self.link.resolve(), self.wallpaper)
+
+    def test_rollback_preserves_external_changes_and_identifies_conflict(self):
+        config = self.config / 'hypr/hyprland.lua'
+        unused = self.config / 'btop/btop.conf'
+        unused.parent.mkdir()
+        config.write_bytes(b'original Hyprland configuration')
+        before = self.raw.read_bytes()
+        changed = self.config / 'hypr/colors.conf'
+
+        def external_edit(*_args):
+            config.write_bytes(b'user changed Hyprland configuration')
+            unused.write_bytes(b'user created btop configuration')
+            changed.write_bytes(b'user changed generated palette')
+            raise RuntimeError('injected error after colors were published')
+
+        with patch.object(theme, 'stage_adaptive_theme', side_effect=external_edit):
+            code, record = self.invoke()
+        self.assertEqual((code, record['status'], record['error_code']), (1, 'failed', 'rollback_incomplete'))
+        self.assertIsNone(record['palette_revision'])
+        self.assertIn('Changed by another process', self.diagnostics)
+        self.assertEqual(changed.read_bytes(), b'user changed generated palette')
+        self.assertEqual(config.read_bytes(), b'user changed Hyprland configuration')
+        self.assertEqual(unused.read_bytes(), b'user created btop configuration')
+        self.assertEqual(self.raw.read_bytes(), before)
+
+    def test_transaction_interruption_rolls_back_published_outputs(self):
+        before = self.raw.read_bytes()
+        with patch.object(theme, 'stage_adaptive_theme', side_effect=lambda *_args: theme.terminate(signal.SIGTERM, None)):
+            code, record = self.invoke()
+        self.assertEqual((code, record['status']), (1, 'rolled_back'))
+        self.assertEqual(self.raw.read_bytes(), before)
+        self.assertEqual(self.link.resolve(), self.old)
+
+    def test_killed_theme_transaction_recovers_before_the_next_snapshot(self):
+        self.raw.write_bytes(self.raw.read_bytes() + b'\n')
+        initial = self.raw.read_bytes()
+        pid = os.fork()
+        if pid == 0:
+            with patch.object(theme, 'stage_adaptive_theme', side_effect=lambda *_args: os.kill(os.getpid(), signal.SIGKILL)):
+                self.invoke()
+            os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+        pending = self.state / 'desktop-wallpaper/pending.json'
+        original = pending.read_text()
+        backup = Path(json.loads(original)['snapshot'])
+        self.assertTrue((backup / 'manifest.json').is_file())
+        config = self.config / 'hypr/hyprland.lua'
+        config.write_text('external edit after interruption')
+        self.assertNotEqual(initial, self.raw.read_bytes())
+        def retry(*args):
+            self.assertEqual(self.raw.read_bytes(), initial)
+            self.assertEqual(self.link.resolve(), self.old)
+            self.assertEqual(self.tokens.read_text(), 'old adaptive')
+            new = Path(json.loads(pending.read_bytes())['snapshot'])
+            manifest = json.loads((new / 'manifest.json').read_bytes())
+            self.assertEqual(Path(manifest[str(self.raw)]['copy']).read_bytes(), initial)
+            self.render(*args)
+        with patch.object(theme, 'render_matugen', side_effect=retry):
+            code, record = self.invoke()
+        self.assertEqual((code, record['status']), (0, 'applied'))
+        self.assertFalse(pending.exists())
+        self.assertEqual(config.read_text(), 'external edit after interruption')
+        archived = list(backup.parent.glob('*/previous-pending.json'))
+        self.assertEqual([item.read_text() for item in archived], [original])
+
+    def test_interrupted_theme_refuses_conflicts_and_damaged_backups(self):
+        pending = self.tokens.parent / 'pending.json'
+        for damage in ('outside', 'backup', 'unknown-version'):
+            with self.subTest(damage=damage):
+                snap = theme.Snapshot([self.raw], self.state, track_writes=True)
+                snap.mark_pending()
+                with snap.publishing():
+                    theme.atomic_write(self.raw, b'partial')
+                if damage == 'outside':
+                    self.raw.write_bytes(b'changed by user')
+                elif damage == 'backup':
+                    Path(snap.entries[str(self.raw)]['copy']).write_bytes(b'damaged')
+                else:
+                    pending.write_text(json.dumps({'snapshot': str(snap.directory)}))
+                before = self.raw.read_bytes(), pending.read_bytes()
+                code, ack = self.invoke()
+                self.assertEqual((code, ack['error_code']), (1, 'rollback_incomplete'))
+                self.assertEqual((self.raw.read_bytes(), pending.read_bytes()), before)
+                self.assertFalse(any(c[0] == 'swww' for c in self.calls))
+                pending.unlink()
+
+    def test_interrupted_publish_before_rename_is_safe_for_the_mode_hook(self):
+        snap = theme.Snapshot([self.raw], self.state, track_writes=True)
+        snap.mark_pending()
+        before = self.raw.read_bytes()
+        with snap.publishing(), patch.object(theme, 'replace_known', side_effect=theme.Interrupted()):
+            with self.assertRaises(theme.Interrupted):
+                theme.atomic_write(self.raw, b'unpublished')
+        with patch.object(theme, 'render_matugen', side_effect=self.render) as render:
+            theme.wallpaper_changed(self.config, self.state, self.runtime, mode_changed=True)
+        self.assertEqual(render.call_args.args[0], self.old)
+        self.assertEqual(Path(snap.entries[str(self.raw)]['copy']).read_bytes(), before)
+        self.assertTrue((snap.directory / 'previous-pending.json').exists())
+        self.assertFalse(snap.pending.exists())
+
+    def test_interrupted_second_write_recognizes_previous_publication(self):
+        original = self.raw.read_bytes()
+        snap = theme.Snapshot([self.raw], self.state, track_writes=True)
+        snap.mark_pending()
+        with snap.publishing():
+            theme.atomic_write(self.raw, b'first')
+            with patch.object(theme, 'replace_known', side_effect=theme.Interrupted()):
+                with self.assertRaises(theme.Interrupted):
+                    theme.atomic_write(self.raw, b'second')
+        theme.Snapshot.recover_pending(self.config, self.state)
+        self.assertEqual(self.raw.read_bytes(), original)
+        self.assertFalse(snap.pending.exists())
+
+    def test_mode_hook_resolves_wallpaper_while_holding_transaction_lock(self):
+        original = theme.acquire_request_lock
+
+        def concurrent_apply(lock):
+            theme.atomic_link(self.link, str(self.wallpaper))
+            original(lock)
+
+        with patch.object(theme, 'acquire_request_lock', side_effect=concurrent_apply), \
+             patch.object(theme, 'palette_for', wraps=theme.palette_for) as palette_for:
+            theme.wallpaper_changed(self.config, self.state, self.runtime, mode_changed=True)
+        self.assertEqual(palette_for.call_args.args[0], self.wallpaper)
+
+    def test_partial_palette_is_rejected_and_rolled_back(self):
+        before = self.raw.read_bytes()
+
+        def partial_palette(*_args):
+            theme.atomic_write(self.raw, b'{"light":{}}')
+
+        with patch.object(theme, 'render_matugen', side_effect=partial_palette):
+            code, record = self.invoke('--mode', 'light')
+        self.assertEqual((code, record['status']), (1, 'rolled_back'))
+        self.assertEqual(self.raw.read_bytes(), before)
+
+    def test_malformed_saved_mode_falls_back_to_toolkit_setting(self):
+        for mode in ([], {}):
+            with self.subTest(mode=mode):
+                self.mode = 'light'
+                self.tokens.write_text(json.dumps({'mode': mode}))
+                code, record = self.invoke()
+                self.assertEqual((code, record['status']), (0, 'applied'))
+                self.assertEqual(json.loads(self.tokens.read_text())['mode'], 'light')
 
     def test_invalid_request_id_is_rejected_before_transaction(self):
         code, record = self.invoke('--request-id', '../bad\nrequest')
@@ -259,8 +421,8 @@ class AdaptiveTransactionTest(unittest.TestCase):
             event('start')
             self.render(*args, **kwargs)
             real_sleep(.03)  # Force overlap if the actual main() lock is removed.
-        def write(path, data):
-            original_write(path, data)
+        def write(path, data, **kwargs):
+            original_write(path, data, **kwargs)
             if path == self.tokens:
                 event('commit')
         children = []

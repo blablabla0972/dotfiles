@@ -77,8 +77,13 @@ ShellRoot {
     Timer {
         interval: 500; running: true
         onTriggered: {
-            if (calc.result.value !== "-15") Qt.exit(2);
-            else { console.log("CALC_PASS"); Qt.quit(); }
+            if (calc.result.value !== "-15") { Qt.exit(2); return; }
+            calc.available = false;
+            for (const expr of ["9007199254740993", "1e20+1-1e20", "1.0000000000000001", "1e-324", "1/3"]) {
+                calc.expression = expr;
+                if (!calc.result.error || calc.result.value !== undefined) { Qt.exit(3); return; }
+            }
+            console.log("CALC_PASS"); Qt.quit();
         }
     }
 }

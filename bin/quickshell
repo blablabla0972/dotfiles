@@ -5,8 +5,11 @@ packaged=/usr/bin/quickshell
 repo="$(dirname "$(realpath -- "${BASH_SOURCE[0]}")")/.."
 rebuilt="$repo/.runtime/quickshell/current/bin/quickshell"
 
-if [[ -x "$rebuilt" ]] && ! "$packaged" --private-check-compat >/dev/null 2>&1 \
-    && "$rebuilt" --private-check-compat >/dev/null 2>&1; then
-    exec "$rebuilt" "$@"
-fi
-exec "$packaged" "$@"
+for binary in "$packaged" "$rebuilt"; do
+    if [[ -x "$binary" ]] && "$binary" --private-check-compat >/dev/null 2>&1; then
+        [[ $# == 1 && $1 == --private-check-compat ]] && exit 0
+        exec "$binary" "$@"
+    fi
+done
+printf '%s\n' 'Quickshell: no compatible Qt build. Rebuild the system or local package.' >&2
+exit 1

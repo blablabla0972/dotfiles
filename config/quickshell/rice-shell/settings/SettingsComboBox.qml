@@ -8,7 +8,9 @@ import "Registry.js" as Registry
 
 ComboBox {
     id: combo
-    implicitHeight: 42
+    // Avoid a disabled-state flash while a preference update is followed by a read.
+    property bool pending: false
+    implicitHeight: Tokens.rowHeight + 2
     leftPadding: 13
     rightPadding: 33
     hoverEnabled: true
@@ -37,7 +39,7 @@ ComboBox {
         elide: Text.ElideMiddle
         verticalAlignment: Text.AlignVCenter
         color: Registry.readable(Tokens.text_primary, Tokens.surface, 4.5)
-        opacity: combo.enabled ? 1 : 0.55
+        opacity: combo.enabled || combo.pending ? 1 : 0.55
     }
 
     indicator: SettingsIcon {

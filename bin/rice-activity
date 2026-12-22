@@ -163,6 +163,7 @@ def run(args):
     else:
         os.close(fd)
         separate = False
+    owns_tty_group = not separate and os.getpgrp() == os.getpid()
     child = None
     interrupted = None
     cancelled_at = None
@@ -182,7 +183,7 @@ def run(args):
         if interrupted is not None:
             return
         interrupted, cancelled_at = sig, time.monotonic()
-        if not separate and os.getpgrp() == os.getpid() and sig in (signal.SIGTERM, signal.SIGHUP):
+        if owns_tty_group:
             # A shell-owned foreground job group also contains command descendants.
             os.killpg(os.getpgrp(), sig)
         else:
@@ -246,6 +247,10 @@ def run(args):
             except subprocess.TimeoutExpired:
                 pass
         drain_tty_signals()
+        if interrupted is not None and owns_tty_group:
+            # The direct child can exit before a grandchild that ignores INT.
+            # TERM is handled here, so this never kills the publishing wrapper.
+            os.killpg(os.getpgrp(), signal.SIGTERM)
         if (interrupted is not None or rc < 0) and separate:
             # The leader may have exited before its descendants.
             try:

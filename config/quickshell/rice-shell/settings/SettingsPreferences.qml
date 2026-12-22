@@ -3,6 +3,8 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import "../dashboard/WidgetRegistry.js" as Cards
+import "../widgets/WidgetPlacement.js" as Placement
 
 QtObject {
     id: root
@@ -12,7 +14,12 @@ QtObject {
     readonly property string path: configHome + "/rice-settings/preferences.json"
     property var values: ({ reduceMotion: false, compactRows: false, automaticSessionRestore: false,
         liveActivities: true, showFocusActivity: true, showExternalActivities: true, adaptivePresentation: false,
-        autoDndWhileFocusing: false, autoDndWhileFullscreen: false })
+        autoDndWhileFocusing: false, autoDndWhileFullscreen: false,
+        showTray: true, showConnectivity: true, showBattery: true, showClockSeconds: false,
+        showMediaPreview: true, volumeOsd: true, brightnessOsd: true, microphoneOsd: true,
+        showMediaQueue: false, showDock: false, showDesktopWidgets: false, widgetPlacements: [],
+        islandShelf: true, idleIslandAutoHide: false, notificationMutes: {}, dashboardLayout: Cards.preset("balanced"), dashboardTab: "Home" })
+    readonly property var dashboardTabs: ["Home", "Notifications", "System", "Power", "Config"]
     property var draft: null
     property var importPreview: null
     property string revision: ""
@@ -24,6 +31,7 @@ QtObject {
     property var request: null
     readonly property bool busy: action.length > 0 || runner.running
     readonly property bool writable: status === "ok" && !busy
+    readonly property bool editable: writable && !draft
     readonly property bool reduceMotion: values.reduceMotion
     readonly property bool compactRows: values.compactRows
     readonly property bool adaptivePresentation: values.adaptivePresentation
@@ -35,8 +43,8 @@ QtObject {
         else start("read", null);
     }
 
-    function propose(key: string, value: bool): void {
-        if (!writable || !Object.prototype.hasOwnProperty.call(values, key)) return;
+    function propose(key: string, value): void {
+        if (!editable || !Object.prototype.hasOwnProperty.call(values, key)) return;
         draft = { [key]: value };
         retry();
     }
@@ -63,7 +71,7 @@ QtObject {
     }
 
     function confirmImport(): void {
-        if (!writable || !importPreview) return;
+        if (!editable || !importPreview) return;
         const approved = importPreview;
         importPreview = null;
         draft = approved.values;
@@ -76,6 +84,20 @@ QtObject {
         request = payload;
         failTimer.restart();
         runner.exec(["python3", Quickshell.shellDir + "/settings/preferences.py", operation]);
+    }
+
+    function validValue(key, value): bool {
+        if (key === "dashboardTab") return dashboardTabs.includes(value);
+        if (key === "widgetPlacements") return Placement.valid(value);
+        if (key === "dashboardLayout") return Cards.valid(value);
+        if (key === "notificationMutes") {
+            if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+            const keys = Object.keys(value);
+            return keys.length <= 128 && keys.every(app => app.length > 0 && app.length <= 256
+                && app.trim() === app && !/[\x00-\x1f\x7f-\x9f]/.test(app)
+                && !["__proto__", "constructor", "prototype"].includes(app) && value[app] === true);
+        }
+        return typeof value === "boolean";
     }
 
     function complete(result): void {
@@ -93,21 +115,14 @@ QtObject {
                 : operation === "inspect" ? qsTr("Could not open a valid Rice Settings preferences file.")
                 : qsTr("Could not save the preferences copy.");
         } else if (result && ["ok", "applied"].includes(result.status)
-                && typeof result.values?.reduceMotion === "boolean"
-                && typeof result.values?.compactRows === "boolean"
-                && typeof result.values?.automaticSessionRestore === "boolean"
-                && typeof result.values?.liveActivities === "boolean"
-                && typeof result.values?.showFocusActivity === "boolean"
-                && typeof result.values?.showExternalActivities === "boolean"
-                && typeof result.values?.adaptivePresentation === "boolean"
-                && typeof result.values?.autoDndWhileFocusing === "boolean"
-                && typeof result.values?.autoDndWhileFullscreen === "boolean") {
+                && Object.keys(values).every(key => validValue(key, result.values?.[key]))) {
             values = result.values;
             revision = result.revision;
             status = "ok";
             recoverable = result.canRestore === true;
             if (result.status === "applied") draft = null;
-            issue = draft ? qsTr("Review the saved values, then retry or discard your change.") : "";
+            issue = result.backupWarning ? qsTr("Preferences saved. The previous copy could not be updated.")
+                : draft ? qsTr("Review the saved values, then retry or discard your change.") : "";
         } else if (result?.status === "conflict") {
             status = "loading";
             refreshQueued = true;

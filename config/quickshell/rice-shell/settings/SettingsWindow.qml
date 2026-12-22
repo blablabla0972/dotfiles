@@ -13,9 +13,9 @@ FloatingWindow {
     id: root
     title: qsTr("Rice Settings")
     visible: false
-    color: Tokens.background
-    implicitWidth: Math.min(1120, screen ? Math.max(1, screen.width - 48) : 1120)
-    implicitHeight: Math.min(760, screen ? Math.max(1, screen.height - 48) : 760)
+    color: Qt.alpha(Tokens.scrim, Tokens.dark ? 0.92 : 0.84)
+    implicitWidth: Math.min(1200, screen ? Math.max(1, screen.width - 32) : 1200)
+    implicitHeight: Math.min(780, screen ? Math.max(1, screen.height - 32) : 780)
     minimumSize: Qt.size(Math.min(560, implicitWidth), Math.min(420, implicitHeight))
 
     property string route: ""
@@ -31,17 +31,20 @@ FloatingWindow {
     property WindowLayoutStore layoutState: null
     readonly property bool reducedMotion: !!preferences?.reduceMotion
     readonly property bool compact: !!preferences?.compactRows
-    readonly property int sidebarWidth: 244
-    // Leave room for two-column controls and their labels beside the sidebar.
-    readonly property bool wide: contentItem.width >= sidebarWidth + 2 * Tokens.spaceXl + 600
+    readonly property int sidebarWidth: 240
+    // Match Pentad's 720px breakpoint before switching to the compact category view.
+    readonly property bool wide: contentItem.width >= 720
     readonly property int pageGutter: wide ? Tokens.spaceXl : Tokens.spaceLg
     readonly property int pageLimit: 820
+    readonly property real contentMargin: Math.max(pageGutter,
+        (contentItem.width - (wide ? sidebarWidth + 1 : 0) - pageLimit) / 2)
     readonly property var page: Registry.pageFor(route || "appearance")
     readonly property bool showingResults: Registry.normalize(searchField.text).length > 0
     readonly property var matchingRoutes: showingResults ? Registry.search(searchField.text) : []
     readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.background, 4.5)
     readonly property color subdued: Registry.readable(Tokens.text_secondary, Tokens.cardFill, 4.5)
     readonly property color divider: Tokens.panelLine
+    readonly property color sidebar: Tokens.dark ? Tokens.cardFill : Tokens.surface_low
 
     signal dismissed()
     signal openWallpaper()
@@ -83,6 +86,7 @@ FloatingWindow {
                 route: route, scroll: view.contentY, focus: focus ? focus.objectName : ""
             }]);
         }
+        view.linkedRow = null;
         restore = saved || null;
         searchField.clear();
         routeMessage = "";
@@ -128,7 +132,7 @@ FloatingWindow {
         if (result) navigate(result.route);
     }
 
-    function revealFocusedControl(item: Item): void {
+    function revealControl(item: Item): void {
         if (!view.visible || !item || item === currentPage.heading) return;
         for (let owner = item.parent; owner; owner = owner.parent) {
             if (owner !== currentPage) continue;
@@ -157,10 +161,13 @@ FloatingWindow {
                 || (target && currentPage.findItem(target));
             if (!restore && target && !row)
                 root.routeMessage = qsTr("The requested setting is no longer available.");
-            view.contentY = Math.max(0, Math.min(
-                restore ? restore.scroll : row ? row.mapToItem(view.contentItem, 0, 0).y - 8 : 0,
-                view.contentHeight - view.height));
             (row || currentPage.heading).forceActiveFocus(Qt.TabFocusReason);
+            if (!restore && row) {
+                view.linkedRow = row;
+                view.positionLinkedRow();
+            } else {
+                view.contentY = Math.max(0, Math.min(restore?.scroll ?? 0, view.contentHeight - view.height));
+            }
             restore = null;
         });
     }
@@ -175,17 +182,44 @@ FloatingWindow {
         target: root.contentItem.Window.window
         function onActiveFocusItemChanged(): void {
             const focusItem = target.activeFocusItem;
+            if (view.linkedRow && focusItem !== view.linkedRow) view.linkedRow = null;
             if (focusItem && !searchField.activeFocus && !results.activeFocus)
                 root.beforeSearch = focusItem;
             if (focusItem?.focusReason === Qt.TabFocusReason || focusItem?.focusReason === Qt.BacktabFocusReason)
-                root.revealFocusedControl(focusItem);
+                root.revealControl(focusItem);
         }
     }
 
     Control {
-        anchors.fill: parent
+        anchors.centerIn: parent
+        width: Math.max(1, parent.width - 32)
+        height: Math.max(1, parent.height - 32)
+        focus: true
+        clip: true
         font.family: Tokens.fontFamily
         font.pixelSize: Tokens.textSection
+        background: Rectangle {
+            color: Tokens.background
+            radius: Tokens.panelRadius
+            border.width: 1
+            border.color: Qt.alpha(Tokens.outline, 0.34)
+            antialiasing: true
+            Rectangle {
+                visible: root.wide
+                width: root.sidebarWidth
+                height: parent.height
+                color: root.sidebar
+                topLeftRadius: Tokens.panelRadius
+                bottomLeftRadius: Tokens.panelRadius
+            }
+            Rectangle {
+                visible: root.wide
+                x: root.sidebarWidth
+                width: 1
+                height: parent.height
+                color: root.divider
+            }
+        }
         palette.window: Tokens.background
         palette.windowText: root.ink
         palette.base: Tokens.surface_low
@@ -204,67 +238,56 @@ FloatingWindow {
             else root.visible = false;
         }
 
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Slash && !searchField.activeFocus) {
+                searchField.forceActiveFocus(Qt.ShortcutFocusReason);
+                event.accepted = true;
+            }
+        }
+
         contentItem: ColumnLayout {
             spacing: 0
 
-            RowLayout {
-                id: header
+            GridLayout {
                 Layout.fillWidth: true
-                Layout.leftMargin: Tokens.spaceLg
+                Layout.leftMargin: Tokens.spaceMd
                 Layout.rightMargin: Tokens.spaceLg
-                Layout.topMargin: Tokens.spaceMd
-                Layout.bottomMargin: Tokens.spaceMd
-                spacing: Tokens.spaceMd
+                Layout.topMargin: root.wide ? Tokens.spaceLg : Tokens.spaceSm
+                Layout.bottomMargin: root.wide ? Tokens.spaceXs : Tokens.spaceSm
+                columnSpacing: root.wide ? Tokens.spaceLg : Tokens.spaceSm
 
                 Choice {
-                    id: backButton
+                    Layout.leftMargin: root.wide ? root.contentMargin - Tokens.spaceLg : 0
+                    Layout.row: 0
+                    Layout.column: root.wide ? 1 : 0
                     symbol: "back"
                     opacity: enabled ? 1 : 0.35
                     enabled: root.showingResults || root.history.length > 0 || (!root.wide && !root.categories)
-                    Accessible.name: root.wide ? qsTr("Back") : qsTr("Back to categories")
+                    Accessible.name: root.wide || root.history.length ? qsTr("Back") : qsTr("Back to categories")
                     onClicked: root.back()
                 }
-                Label {
-                    visible: root.wide
-                    Layout.preferredWidth: root.sidebarWidth + 1 + root.pageGutter
-                        - header.Layout.leftMargin - backButton.implicitWidth - 2 * header.spacing
-                    text: qsTr("Settings")
-                    elide: Text.ElideRight
-                    font.pixelSize: Tokens.textTitle
-                    font.weight: Font.DemiBold
-                    color: root.ink
-                    Accessible.role: Accessible.Heading
-                }
-                TextField {
+                SettingsField {
                     id: searchField
+                    search: true
                     objectName: "settings-search"
-                    Layout.fillWidth: true
-                    Layout.preferredWidth: 400
-                    Layout.minimumWidth: 130
-                    Layout.maximumWidth: root.wide ? 480 : Infinity
-                    implicitHeight: 40
-                    leftPadding: 40
-                    rightPadding: searchField.text.length ? 44 : (root.wide ? 80 : 14)
+                    Layout.row: 0
+                    Layout.column: root.wide ? 0 : 1
+                    Layout.fillWidth: !root.wide
+                    Layout.preferredWidth: root.sidebarWidth - 2 * Tokens.spaceMd
+                    Layout.minimumWidth: 100
+                    rightPadding: clearSearch.visible ? 38 : shortcut.visible ? shortcut.width + 14 : 10
                     placeholderText: qsTr("Search settings")
-                    placeholderTextColor: root.subdued
                     Accessible.name: placeholderText
-                    selectByMouse: true
                     maximumLength: 128
-                    background: Rectangle {
-                        radius: Tokens.controlRadius
-                        color: Tokens.panelFill
-                        border.width: searchField.activeFocus ? 2 : 1
-                        border.color: searchField.activeFocus ? Registry.readable(Tokens.focus_ring, color, 3) : root.divider
-                        SettingsIcon {
-                            anchors.left: parent.left
-                            anchors.leftMargin: 13
-                            anchors.verticalCenter: parent.verticalCenter
-                            name: "search"
-                            color: root.subdued
-                        }
-                    }
                     Rectangle {
+                        id: shortcut
                         visible: root.wide && !searchField.text.length && !searchField.activeFocus
+                            && searchField.width > placeholderMetrics.advanceWidth + width + 48
+                        TextMetrics {
+                            id: placeholderMetrics
+                            text: searchField.placeholderText
+                            font: searchField.font
+                        }
                         anchors.right: parent.right
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
@@ -277,18 +300,19 @@ FloatingWindow {
                         Label {
                             id: shortcutHint
                             anchors.centerIn: parent
-                            text: "Ctrl + K"
+                            text: "/"
                             font.pixelSize: 11
                             color: root.subdued
                             Accessible.ignored: true
                         }
                     }
                     Choice {
+                        id: clearSearch
                         anchors.right: parent.right
-                        anchors.rightMargin: 4
+                        anchors.rightMargin: 3
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 38
-                        height: 36
+                        width: 32
+                        height: 32
                         visible: searchField.text.length > 0
                         symbol: "close"
                         Accessible.name: qsTr("Clear search")
@@ -310,8 +334,35 @@ FloatingWindow {
                             results.currentIndex = Math.max(0, results.currentIndex - 1);
                     }
                 }
-                Item { Layout.fillWidth: root.wide; visible: root.wide }
+                ColumnLayout {
+                    visible: root.wide
+                    Layout.row: 0
+                    Layout.column: 2
+                    Layout.fillWidth: true
+                    Layout.rightMargin: Math.max(0, root.contentMargin - closeButton.implicitWidth - 2 * Tokens.spaceLg)
+                    spacing: 2
+                    Label {
+                        id: pageTitle
+                        Layout.fillWidth: true
+                        text: root.showingResults ? qsTr("Search results") : root.page.label
+                        font.pixelSize: Tokens.textTitle + 2
+                        font.weight: Font.DemiBold
+                        color: root.ink
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: root.showingResults ? resultCount.text : root.page.summary
+                        color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
+                        font.pixelSize: Tokens.textBody
+                        wrapMode: Text.Wrap
+                    }
+                }
                 Choice {
+                    Layout.row: 0
+                    Layout.column: root.wide ? 3 : 2
+                    id: closeButton
                     objectName: "settings-close"
                     symbol: "close"
                     Accessible.name: qsTr("Close Settings")
@@ -319,10 +370,38 @@ FloatingWindow {
                 }
             }
 
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.divider }
+            Rectangle { visible: !root.wide; Layout.fillWidth: true; implicitHeight: 1; color: root.divider }
+
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: Tokens.spaceMd
+                Layout.leftMargin: root.wide ? root.sidebarWidth + root.contentMargin : Tokens.spaceLg
+                Layout.rightMargin: root.contentMargin
+                // A pending draft is a normal save. Only persistent messages need a row.
+                visible: !!root.preferences?.issue
+                Label {
+                    Layout.fillWidth: true
+                    text: root.preferences?.issue ?? ""
+                    wrapMode: Text.Wrap
+                }
+                SettingsActionButton {
+                    visible: !!root.preferences?.draft
+                    text: qsTr("Retry")
+                    enabled: !!root.preferences?.writable
+                    onClicked: root.preferences.retry()
+                }
+                SettingsActionButton {
+                    visible: !!root.preferences?.draft
+                    text: qsTr("Discard")
+                    enabled: !root.preferences?.busy
+                    onClicked: root.preferences.discard()
+                }
+            }
             Label {
                 Layout.fillWidth: true
-                Layout.margins: root.wide ? 24 : 16
+                Layout.margins: Tokens.spaceMd
+                Layout.leftMargin: root.wide ? root.sidebarWidth + root.contentMargin : Tokens.spaceLg
+                Layout.rightMargin: root.contentMargin
                 visible: root.routeMessage.length > 0 && !root.showingResults
                 text: root.routeMessage
                 wrapMode: Text.Wrap
@@ -334,18 +413,20 @@ FloatingWindow {
                 spacing: 0
 
                 Rectangle {
-                    visible: root.wide || (!root.showingResults && root.categories)
-                    Layout.preferredWidth: root.sidebarWidth
-                    Layout.fillWidth: !root.wide
+                    visible: !root.showingResults
+                    Layout.preferredWidth: root.wide ? root.sidebarWidth : 56
+                    Layout.rightMargin: root.wide ? 1 : 0
+                    Layout.fillWidth: false
                     Layout.fillHeight: true
-                    color: Tokens.cardFill
+                    color: root.sidebar
 
                     ListView {
                         id: nav
                         anchors.fill: parent
-                        anchors.margins: Tokens.spaceMd
-                        anchors.topMargin: Tokens.spaceLg
-                        spacing: Tokens.spaceXs
+                        anchors.margins: root.wide ? Tokens.spaceMd : Tokens.spaceSm
+                        anchors.topMargin: root.wide ? (root.compact ? Tokens.spaceSm : Tokens.spaceLg) : Tokens.spaceSm
+                        spacing: root.compact ? 0 : 2
+                        boundsBehavior: Flickable.StopAtBounds
                         clip: true
                         activeFocusOnTab: visible
                         keyNavigationEnabled: true
@@ -359,14 +440,15 @@ FloatingWindow {
                             required property int index
                             required property var modelData
                             width: ListView.view.width
-                            spacing: 3
+                            spacing: 2
 
                             Label {
-                                Layout.leftMargin: 12
-                                Layout.topMargin: navRow.index === 0 ? Tokens.spaceXs : Tokens.spaceMd
+                                Layout.leftMargin: Tokens.spaceSm
+                                Layout.topMargin: navRow.index === 0 ? 0 : root.compact ? Tokens.spaceSm : Tokens.spaceMd
                                 Layout.bottomMargin: Tokens.spaceXs
-                                visible: navRow.index === 0
+                                visible: root.wide && (navRow.index === 0
                                     || Registry.pages[navRow.index - 1].group !== navRow.modelData.group
+                                )
                                 text: navRow.modelData.group
                                 font.pixelSize: Tokens.textSmall
                                 font.weight: Font.DemiBold
@@ -377,7 +459,7 @@ FloatingWindow {
                             Choice {
                                 Layout.fillWidth: true
                                 objectName: "nav-" + navRow.modelData.id
-                                text: navRow.modelData.label
+                                text: root.wide ? navRow.modelData.label : ""
                                 symbol: navRow.modelData.icon
                                 Accessible.name: text
                                 selectedPage: !root.showingResults && navRow.modelData.id === root.page.id
@@ -391,25 +473,35 @@ FloatingWindow {
                         ScrollBar.vertical: ScrollBar {}
                     }
                 }
-                Rectangle { visible: root.wide; Layout.fillHeight: true; implicitWidth: 1; color: root.divider }
 
                 Flickable {
                     id: view
-                    visible: !root.showingResults && (root.wide || !root.categories)
+                    visible: !root.showingResults
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
+                    // Repeater delegates can change the target's position after Loader.Ready.
+                    // Follow the link through layout changes until the user takes over.
+                    property Item linkedRow
+                    function positionLinkedRow(): void {
+                        if (!linkedRow || !visible) return;
+                        const y = linkedRow.mapToItem(contentItem, 0, 0).y - Tokens.rowHeight;
+                        contentY = Math.max(0, Math.min(y, contentHeight - height));
+                    }
+                    onContentHeightChanged: if (linkedRow) Qt.callLater(positionLinkedRow)
+                    onMovementStarted: linkedRow = null
                     contentHeight: currentPage.height + 2 * currentPage.y
                     ScrollBar.vertical: ScrollBar {}
 
                     SettingsPage {
                         id: currentPage
                         objectName: "settings-page"
-                        x: Math.max(root.pageGutter, (view.width - width) / 2)
-                        y: root.wide ? Tokens.spaceXl : Tokens.spaceLg
+                        x: root.contentMargin
+                        y: root.compact ? Tokens.spaceMd : Tokens.spaceLg
                         width: Math.max(0, Math.min(root.pageLimit, view.width - 2 * root.pageGutter))
                         page: root.page
+                        headerItem: root.wide ? pageTitle : null
                         detailRoute: root.route.split("#")[1] || ""
                         windowActive: root.contentItem.Window.window?.active ?? false
                         onRequestRoute: route => root.navigate(route)
@@ -419,11 +511,12 @@ FloatingWindow {
                         layoutState: root.layoutState
                         onOpenWallpaper: root.openWallpaper()
                         onReady: root.scheduleFocus()
+                        onRevealRequested: item => root.revealControl(item)
                         opacity: loaded ? 1 : 0
                         Behavior on opacity {
                             enabled: !root.reducedMotion
                             onEnabledChanged: if (!enabled && pageFade?.running) pageFade.complete()
-                            NumberAnimation { id: pageFade; duration: Tokens.surfaceMotion; easing.type: Easing.OutCubic }
+                            NumberAnimation { id: pageFade; duration: Tokens.popupEnterMotion; easing.type: Easing.OutCubic }
                         }
                     }
 
@@ -438,10 +531,13 @@ FloatingWindow {
                     visible: root.showingResults
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.margins: root.pageGutter
+                    Layout.margins: Tokens.spaceLg
+                    Layout.leftMargin: root.contentMargin
+                    Layout.rightMargin: root.contentMargin
                     spacing: 10
 
                     RowLayout {
+                        visible: !root.wide
                         Layout.fillWidth: true
                         spacing: Tokens.spaceMd
                         Label {
@@ -452,6 +548,7 @@ FloatingWindow {
                             Accessible.role: Accessible.Heading
                         }
                         Label {
+                            id: resultCount
                             visible: results.count > 0
                             text: results.count === 1 ? qsTr("1 match") : qsTr("%1 matches").arg(results.count)
                             font.pixelSize: Tokens.textSmall
@@ -530,27 +627,36 @@ FloatingWindow {
         property bool selectedPage: false
         property bool keyboardCurrent: false
         property string subtitle
-        readonly property color textBase: fill.color.a ? fill.color : Tokens.cardFill
+        // Category hues are stable between the sidebar and search results.
+        readonly property color categoryColor: ({
+            appearance: "#a45adc", windows: "#5375d6", shell: "#477e93", launcher: "#c95678",
+            wifi: "#187ed7", bluetooth: "#5266d7", display: "#11889a", sound: "#d34655",
+            keyboard: "#647184", power: "#308451", notifications: "#c45e21", maintenance: "#697286"
+        })[symbol] || Tokens.accent
+        readonly property color textBase: fill.color.a ? fill.color : root.sidebar
         readonly property color foreground: Registry.readable(Tokens.text_primary, textBase, 4.5)
         implicitWidth: text ? contentItem.implicitWidth + leftPadding + rightPadding : Tokens.rowHeight + 2
-        implicitHeight: subtitle ? 56 : root.compact ? Tokens.rowHeight - 4 : Tokens.rowHeight
-        leftPadding: text ? Tokens.spaceMd : 0
+        implicitHeight: subtitle ? 56 : root.compact ? 32 : Tokens.rowHeight + 2
+        hoverEnabled: true
+        leftPadding: text ? Tokens.spaceSm : 0
         rightPadding: text ? Tokens.spaceSm : 0
         contentItem: RowLayout {
-            spacing: Tokens.spaceMd
-            Item {
+            spacing: 10
+            Rectangle {
                 visible: choice.symbol.length > 0
-                implicitWidth: 20
-                implicitHeight: 20
+                implicitWidth: choice.text ? 24 : 20
+                implicitHeight: implicitWidth
                 Layout.fillWidth: !choice.text
+                radius: 7
+                color: "transparent"
+                border.color: "transparent"
 
                 SettingsIcon {
                     anchors.centerIn: parent
                     name: choice.symbol
-                    width: 19
-                    height: 19
-                    color: Registry.readable(choice.highlighted ? Tokens.accent : Tokens.text_secondary,
-                        choice.textBase, 4.5)
+                    width: choice.text ? 17 : 19
+                    height: width
+                    color: choice.foreground
                 }
             }
             ColumnLayout {
@@ -564,6 +670,9 @@ FloatingWindow {
                     font.pixelSize: choice.subtitle ? Tokens.textSection : Tokens.textBody
                     font.weight: choice.highlighted ? Font.DemiBold : Font.Medium
                     color: choice.foreground
+                    ToolTip.visible: truncated && choice.hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: choice.text
                 }
                 Label {
                     visible: choice.subtitle.length > 0
@@ -577,21 +686,12 @@ FloatingWindow {
         }
         background: Rectangle {
             id: fill
-            radius: Tokens.controlRadius
-            color: choice.down ? Tokens.pressedFill : choice.highlighted ? Tokens.selectedFill
-                : choice.hovered ? Tokens.hoverFill : "transparent"
+            radius: 18
+            color: choice.highlighted
+                ? Qt.alpha(Tokens.accent, choice.down ? 0.9 : Tokens.dark ? 0.78 : 0.68)
+                : choice.down ? Tokens.pressedFill : choice.hovered ? Tokens.hoverFill : "transparent"
             border.width: choice.visualFocus || choice.keyboardCurrent ? 2 : 0
             border.color: Registry.readable(Tokens.focus_ring, choice.textBase, 3)
-            Rectangle {
-                anchors.left: parent.left
-                anchors.leftMargin: 2
-                anchors.verticalCenter: parent.verticalCenter
-                width: 3
-                height: 16
-                radius: 2
-                visible: choice.selectedPage
-                color: Registry.readable(Tokens.accent, Tokens.selectedFill, 3)
-            }
             Behavior on color {
                 enabled: !root.reducedMotion
                 ColorAnimation { duration: Tokens.fastMotion }

@@ -91,6 +91,24 @@ QtObject {
             revision += 1;
         }
 
+        function consume(objects): void {
+            for (const object of objects) {
+                if (object.props?.["metadata.name"] === "default") {
+                    metadataWatch.metadataId = object.id;
+                    metadataWatch.revision += 1;
+                    metadataRefresh.restart();
+                } else if (object.id === metadataWatch.metadataId && object.info === null) {
+                    metadataWatch.metadataId = -1;
+                    metadataWatch.revision += 1;
+                    metadataWatch.defaults = {};
+                } else if (object.id === metadataWatch.metadataId && object.metadata !== undefined) {
+                    // pw-dump metadata deltas can omit the object's props/name.
+                    metadataWatch.revision += 1;
+                    metadataRefresh.restart();
+                }
+            }
+        }
+
         onExited: {
             clear();
             if (root.ready && restarts < 2) {
@@ -109,17 +127,7 @@ QtObject {
                 } catch (e) {
                     return;
                 }
-                for (const object of objects) {
-                    if (object.props?.["metadata.name"] === "default") {
-                        metadataWatch.metadataId = object.id;
-                        metadataWatch.revision += 1;
-                        metadataRefresh.restart();
-                    } else if (object.id === metadataWatch.metadataId && object.info === null) {
-                        metadataWatch.metadataId = -1;
-                        metadataWatch.revision += 1;
-                        metadataWatch.defaults = {};
-                    }
-                }
+                metadataWatch.consume(objects);
             }
         }
     }

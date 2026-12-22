@@ -62,7 +62,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        TextField {
+        SettingsField {
             id: exclusion
             objectName: "launcher-exclusions"
             Layout.fillWidth: true
@@ -111,7 +111,7 @@ ColumnLayout {
     }
     RowLayout {
         Layout.fillWidth: true
-        TextField {
+        SettingsField {
             id: linkName
             objectName: "launcher-quicklinks"
             Layout.preferredWidth: 133
@@ -120,7 +120,7 @@ ColumnLayout {
             maximumLength: 96
             enabled: root.writable
         }
-        TextField {
+        SettingsField {
             id: linkTarget
             Layout.fillWidth: true
             placeholderText: qsTr("https:// or absolute path")

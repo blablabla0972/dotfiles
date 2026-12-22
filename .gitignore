@@ -37,3 +37,7 @@ Thumbs.db
 # Generated Graphify reports and caches stay local
 /graphify-out/
 
+
+# Rust build artifacts
+rust/target/
+rust/*/target/

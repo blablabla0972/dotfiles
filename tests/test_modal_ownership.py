@@ -36,10 +36,14 @@ class ModalOwnershipTest(unittest.TestCase):
 import "./IslandState.js" as IslandState
 Item {
     id: root
+    property int modalGeneration: 0
+    property QtObject widgetEditor: null
     property var islandInstances: [left, right]
+    property var barInstances: [tray]
+    QtObject { id: tray; property bool trayFocused: false; function releaseTray() { trayFocused = false; } }
     property var fakeScreens: [screenA, screenB]
     property var launcherInstances: [launcher]
-    property var powerMenuInstances: [power]
+    readonly property var power: right.powerMenu
     property var switcherInstances: [switcherA, switcherB]
     property var connectivityMenuInstances: [networkMenu]
     QtObject {
@@ -70,38 +74,32 @@ Item {
         property bool visible: false
         function dismiss() { visible = false; }
     }
-    QtObject {
-        id: left
-        property var targetScreen: screenA
+    component FakeIsland: QtObject {
+        required property var targetScreen
+        property QtObject powerMenu: QtObject {
+            property bool opened: false
+            function showMenu() { opened = true; }
+            function dismissMenu() { opened = false; }
+        }
+        readonly property bool modalOpen: isPinned || activityExpanded || dashboardExpanded || powerMenu.opened
         property bool dashboardExpanded: false
         property bool isPinned: false
         property bool activityExpanded: false
         property string dashboardCurrentTab: "Home"
         property string drawer: ""
         function dismissDashboard() { dashboardExpanded = false; }
-        function collapse() { isPinned = false; activityExpanded = false; }
+        function collapse() { isPinned = false; activityExpanded = false; powerMenu.dismissMenu(); }
         function toggleDashboard(tab) {
             if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
             else { dashboardExpanded = true; dashboardCurrentTab = tab; }
         }
-        function toggleSideDrawer(type) { drawer = drawer === type ? "" : type; }
-    }
-    QtObject {
-        id: right
-        property var targetScreen: screenB
-        property bool dashboardExpanded: false
-        property bool isPinned: false
-        property bool activityExpanded: false
-        property string dashboardCurrentTab: "Home"
-        property string drawer: ""
-        function dismissDashboard() { dashboardExpanded = false; }
-        function collapse() { isPinned = false; activityExpanded = false; }
-        function toggleDashboard(tab) {
-            if (dashboardExpanded && dashboardCurrentTab === tab) dashboardExpanded = false;
-            else { dashboardExpanded = true; dashboardCurrentTab = tab; }
+        function toggleSideDrawer(type) {
+            if (!dashboardExpanded || dashboardCurrentTab !== "Home") toggleDashboard("Home");
+            drawer = drawer === type ? "" : type;
         }
-        function toggleSideDrawer(type) { drawer = drawer === type ? "" : type; }
     }
+    FakeIsland { id: left; targetScreen: screenA }
+    FakeIsland { id: right; targetScreen: screenB }
     QtObject {
         id: launcher
         property bool closing: false
@@ -109,20 +107,6 @@ Item {
         property bool visible: false
         function dismiss() { visible = false; }
         function toggle() { visible = !visible; }
-    }
-    QtObject {
-        id: power
-        property var targetScreen: screenB
-        property bool opened: false
-        property bool visible: false
-        function dismissMenu(immediate) {
-            opened = false;
-            if (immediate) visible = false;
-        }
-        function toggle() {
-            if (opened) dismissMenu(false);
-            else { opened = true; visible = true; }
-        }
     }
 ''' + "\n".join(functions) + '''
     Timer {
@@ -134,6 +118,9 @@ Item {
             right.activityExpanded = true;
             if (!root.hasInteractiveModal()) throw new Error("Expanded activity must own the modal");
             root.toggleLauncher(screenA);
+            tray.trayFocused = true;
+            root.dismissOtherModals(launcher);
+            if (tray.trayFocused) throw Error("Launcher must release tray focus");
             if (right.activityExpanded || !launcher.visible)
                 throw new Error("Launcher must release activity focus and dismissal surface");
             root.toggleLauncher(screenA);
@@ -163,11 +150,11 @@ Item {
                 throw new Error("deferred paste lost ownership");
             clipboard.pastePending = false;
             root.togglePowerMenu(screenB);
-            if (left.dashboardExpanded || right.isPinned || launcher.visible || clipboard.presented || networkMenu.opened || !power.visible)
+            if (left.dashboardExpanded || right.isPinned || launcher.visible || clipboard.presented || networkMenu.opened || !power.opened)
                 throw new Error("opening Power did not dismiss the other modal owners");
             if (!root.hasInteractiveModal()) throw new Error("Power was not recognized as modal");
             root.togglePowerMenu(screenB);
-            if (power.opened || !power.visible || root.hasInteractiveModal())
+            if (power.opened || root.hasInteractiveModal())
                 throw new Error("Power exit did not release logical ownership");
             launcher.visible = true;
             launcher.closing = true;
@@ -176,17 +163,21 @@ Item {
             root.togglePowerMenu(screenB);
             if (!power.opened || launcher.visible)
                 throw new Error("Power did not reopen or take ownership during exit");
-            root.togglePowerMenu(screenB);
+            root.togglePowerMenu(null);
+            if (power.opened || !left.powerMenu.opened) throw new Error("Power did not move to focused screen");
+            root.toggleDashboard("Home", screenA);
+            if (left.powerMenu.opened || !left.dashboardExpanded) throw new Error("Power blocked Dashboard");
+            root.togglePowerMenu(screenA);
+            if (!left.powerMenu.opened || left.dashboardExpanded) throw new Error("Dashboard blocked Power");
             root.toggleDashboard("Home", screenA);
             root.toggleDashboard("System", screenA);
             if (!left.dashboardExpanded || left.dashboardCurrentTab !== "System")
                 throw new Error("Dashboard tab switch closed or lost the target");
             root.toggleDashboard("System", screenA);
             if (left.dashboardExpanded) throw new Error("same-tab Dashboard toggle did not close");
-            power.opened = true;
-            power.visible = true;
+            root.togglePowerMenu(screenB);
             root.toggleLauncher(screenA);
-            if (power.visible || !launcher.visible) throw new Error("Launcher did not take modal ownership");
+            if (power.opened || !launcher.visible) throw new Error("Launcher did not take modal ownership");
             root.toggleLauncher(screenA);
             if (launcher.visible) throw new Error("same-target Launcher toggle did not close");
             root.toggleSideDrawer("wifi", screenB);
@@ -227,3 +218,53 @@ Item {
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PresentationHoldTest(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("RICE_TEST_QUICKSHELL"), "requires compatible Quickshell")
+    def test_hold_pairs_are_idempotent_and_owner_scoped(self):
+        presentation = SHELL.parent / "services/ShellPresentation.qml"
+        with tempfile.TemporaryDirectory(prefix="rice-holds-") as directory:
+            base = Path(directory)
+            (base / presentation.name).symlink_to(presentation)
+            (base / "shell.qml").write_text("""
+import QtQuick
+import Quickshell
+ShellRoot {
+    ShellPresentation { id: presentation }
+    Timer {
+        running: true
+        interval: 5
+        onTriggered: {
+            presentation.acquireHold("tray", "trayEdit");
+            presentation.acquireHold("tray", "trayEdit");
+            presentation.acquireHold("tray", "fileDrag");
+            presentation.acquireHold("dialog", "trayEdit");
+            presentation.acquireHold("dialog", "unknown");
+            if (!presentation.hasHold("trayEdit") || !presentation.hasHold("fileDrag")
+                    || presentation.hasHold("unknown")) throw Error("Invalid hold registration");
+            presentation.releaseHold("tray", "fileDrag");
+            presentation.releaseHold("tray", "fileDrag");
+            if (presentation.hasHold("fileDrag")) throw Error("Release must be idempotent");
+            presentation.releaseHold("tray", "trayEdit");
+            if (!presentation.hasHold("trayEdit")) throw Error("Owners interfere with each other");
+            presentation.releaseOwner("dialog");
+            if (presentation.hasHold("trayEdit")) throw Error("Owner cleanup failed");
+            Qt.quit();
+        }
+    }
+}
+""")
+            process = subprocess.Popen(
+                [os.environ["RICE_TEST_QUICKSHELL"], "--path", str(base / "shell.qml"), "--no-color"],
+                env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            )
+            try:
+                output, _ = process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                output, _ = process.communicate()
+                self.fail(output[-2200:])
+            self.assertEqual(process.returncode, 0, output[-2200:])
+            self.assertNotIn("Error:", output)

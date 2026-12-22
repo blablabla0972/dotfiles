@@ -6,6 +6,8 @@ import QtCore
 import Quickshell
 import Quickshell.Io
 import "DesktopControlTiming.js" as Timing
+import "ActivityState.js" as ActivityState
+import "NotificationPolicy.js" as NotificationPolicy
 
 QtObject {
     id: root
@@ -25,7 +27,7 @@ QtObject {
     function describeDnd(withTime: bool): string {
         const reasons = [];
         if (dndEnabled) reasons.push(withTime && dndUntil
-            ? qsTr("Manual until %1").arg(Qt.formatTime(new Date(dndUntil), "hh:mm")) : qsTr("Manual"));
+            ? qsTr("Manual until %1").arg(Qt.formatTime(new Date(dndDisplayUntil), "hh:mm")) : qsTr("Manual"));
         if (automaticDnd & 1) reasons.push(qsTr("Focus"));
         if (automaticDnd & 2) reasons.push(qsTr("Fullscreen"));
         return reasons.join(" · ");
@@ -37,6 +39,19 @@ QtObject {
         activeDndReasons = reasons;
         dndOverrides = overrides;
         expireTimedDnd();
+    }
+
+    property double dndDisplayUntil: 0
+    property FileView monotonicClock: FileView {
+        path: "/proc/uptime"
+        preload: false
+        printErrors: false
+        blockAllReads: true
+    }
+
+    function dndNow(): double {
+        monotonicClock.reload();
+        return ActivityState.bootTime(monotonicClock.text());
     }
 
     function setAutomaticDnd(reasons: int): void {
@@ -57,7 +72,10 @@ QtObject {
 
     function enableTimedDnd(minutes: int): void {
         if (minutes < 1 || minutes > 240) return;
-        dndUntil = Date.now() + minutes * 60000;
+        const now = dndNow();
+        if (now < 0) return;
+        dndUntil = now + minutes * 60000;
+        dndDisplayUntil = Date.now() + minutes * 60000;
         dndEnabled = true;
         dndTimer.interval = minutes * 60000;
         dndTimer.restart();
@@ -65,13 +83,15 @@ QtObject {
 
     function expireTimedDnd(): void {
         if (!dndUntil) return;
-        const remaining = dndUntil - Date.now();
+        const now = dndNow();
+        const remaining = now < 0 ? 0 : dndUntil - now;
         if (remaining <= 0) {
             dndTimer.stop();
             dndUntil = 0;
             dndEnabled = false;
         }
         else if (!dndTimer.running) {
+            dndDisplayUntil = Date.now() + remaining;
             dndTimer.interval = Math.min(remaining, 240 * 60000);
             dndTimer.start();
         }
@@ -83,10 +103,17 @@ QtObject {
     }
 
     readonly property bool nightLightActive: nightLight.running
-    readonly property bool caffeineActive: caffeine.running
+    readonly property bool timedAwake: Quickshell.env("RICE_TIMED_AWAKE") !== "0"
+    readonly property bool caffeineActive: !!caffeineAttempt?.acquired && caffeineAttempt.running
+    readonly property bool caffeineRequested: caffeineAttempt !== null
+    readonly property int caffeineRemainingSeconds: caffeineActive
+        ? Timing.awakeRemaining(caffeineDeadline, caffeineBootTime) : 0
+    readonly property string caffeineBoot: caffeineBootIdentity.text().trim()
+    property double caffeineDeadline: -1
     property string lastSummary: "No recent notifications"
     property string lastBody: ""
     property var notificationHistory: []
+    property var notificationMutes: ({})
     property real brightnessLevel: 0.8
     property real confirmedBrightness: 0
     property bool brightnessAvailable: false
@@ -98,51 +125,80 @@ QtObject {
     signal brightnessRefreshed(real level, bool showOsd)
     signal notificationActionRequested(int notificationId, string actionId)
     signal notificationActivationRequested(int notificationId)
-    signal notificationDismissRequested(int notificationId)
+    signal notificationDismissRequested(int notificationId, int generation)
+    signal notificationReplyEditorRequested(int notificationId, int generation)
+    signal notificationReplyRequested(int notificationId, int generation, string text)
+    signal notificationMuteRequested(string appKey, bool muted)
     readonly property bool brightnessPending: brightnessWriter.running
         || brightnessWriteTimer.running || pendingBrightnessPercent >= 0
 
     function recordNotification(notificationId: int, summary: string, body: string,
-                                appName: string, appIcon: string, lastGeneration: bool, actions, desktopEntry): void {
-        var existingIndex = -1;
-        for (var i = 0; i < notificationHistory.length; i++) {
-            if (notificationHistory[i].id === notificationId) {
-                existingIndex = i;
-                break;
-            }
+                                appName: string, appIcon: string, lastGeneration: bool, actions, desktopEntry,
+                                generation, hasInlineReply): void {
+        const existingIndex = notificationHistory.findIndex(entry => entry.id === notificationId);
+        if (lastGeneration && existingIndex >= 0) {
+            const history = notificationHistory.slice();
+            history[existingIndex] = Object.assign({}, history[existingIndex], { generation,
+                hasInlineReply: !!hasInlineReply, actions: Array.isArray(actions) ? actions : [] });
+            notificationHistory = history;
+            return;
         }
-        if (lastGeneration && existingIndex >= 0) return;
 
         var entry = {
             id: notificationId,
             summary: summary, body: body, appName: appName, appIcon: appIcon,
             desktopEntry: desktopEntry || "",
+            appKey: NotificationPolicy.groupKey({ desktopEntry, appName }),
+            generation: generation ?? 0,
+            hasInlineReply: !!hasInlineReply,
             actions: Array.isArray(actions) ? actions : [],
             time: Qt.formatTime(new Date(), "hh:mm")
         };
         var history = notificationHistory.slice();
         if (existingIndex >= 0) history.splice(existingIndex, 1);
-        notificationHistory = [entry].concat(history).slice(0, 50);
+        history = [entry].concat(history);
+        notificationHistory = history.slice(0, 50);
+        for (const evicted of history.slice(50)) dismissEvictedNotification(evicted);
     }
 
     function restoreNotificationHistory(entries): void {
-        notificationHistory = Array.isArray(entries) ? entries.slice(0, 50) : [];
+        const live = notificationHistory;
+        notificationHistory = Array.isArray(entries) ? entries.slice(0, 50).map(entry => {
+            const current = live.find(item => item.id === entry.id);
+            return current ? Object.assign({}, entry, current, { time: entry.time })
+                : Object.assign({}, entry, { generation: 0, actions: [] });
+        }) : [];
     }
 
-    function deactivateNotification(notificationId: int): void {
-        notificationHistory = notificationHistory.map(entry => entry.id === notificationId
+    function deactivateNotification(notificationId: int, generation: int): void {
+        notificationHistory = notificationHistory.map(entry => entry.id === notificationId && entry.generation === generation
             ? Object.assign({}, entry, { actions: [] }) : entry);
     }
 
+    function dismissEvictedNotification(entry): void {
+        // History change handlers can synchronously replace an entry before dispatch.
+        if (!notificationHistory.some(item => item.id === entry.id))
+            notificationDismissRequested(entry.id, entry.generation ?? 0);
+    }
+
     function dismissNotification(notificationId: int): void {
-        notificationHistory = notificationHistory.filter(entry => entry.id !== notificationId);
-        notificationDismissRequested(notificationId);
+        const entries = notificationHistory.filter(entry => entry.id === notificationId);
+        if (entries.length) dismissNotifications(entries);
+        else notificationDismissRequested(notificationId, 0);
+    }
+
+    function dismissNotifications(entries): void {
+        for (const entry of entries) {
+            const current = notificationHistory.find(item => item.id === entry.id);
+            if (!current || current.generation !== entry.generation) continue;
+            notificationDismissRequested(entry.id, entry.generation ?? 0);
+            notificationHistory = notificationHistory.filter(item =>
+                item.id !== entry.id || item.generation !== entry.generation);
+        }
     }
 
     function clearNotificationHistory(): void {
-        var history = notificationHistory;
-        notificationHistory = [];
-        for (var entry of history) notificationDismissRequested(entry.id);
+        dismissNotifications(notificationHistory.slice());
     }
 
     function requestNotificationAction(notificationId: int, actionId: string): void {
@@ -249,13 +305,37 @@ QtObject {
     property bool manualNightLight: false
     property bool scheduledNightLight: false
     property double nightOverrideUntil: 0
+    property int nightOverrideOffset: 0
     readonly property bool nightLightRequested: nightScheduleEnabled && nightOverrideUntil === 0
         ? scheduledNightLight : manualNightLight
     property string nightLightError: ""
     property bool stoppingNightLight: false
-    property bool caffeineRequested: false
     property string caffeineError: ""
-    onCaffeineRequestedChanged: if (caffeineRequested) caffeineError = ""
+    property Process caffeineAttempt: null
+    property double caffeineBootTime: -1
+    property int caffeineMinutes: 0
+
+    property FileView caffeineBootIdentity: FileView {
+        path: "/proc/sys/kernel/random/boot_id"
+        blockAllReads: true
+        printErrors: false
+    }
+
+    property Timer caffeineReadyTimeout: Timer {
+        interval: 2000
+        onTriggered: root.failCaffeine(qsTr("Awake could not acquire the inhibitor."))
+    }
+
+    property Timer caffeineTick: Timer {
+        interval: 1000
+        running: root.caffeineRequested && root.caffeineDeadline > 0
+        repeat: true
+        onTriggered: {
+            root.caffeineBootTime = root.dndNow();
+            if (root.caffeineBootTime < 0) root.failCaffeine(qsTr("Awake clock unavailable."));
+            else if (root.caffeineBootTime >= root.caffeineDeadline) root.cancelCaffeine();
+        }
+    }
 
     property Settings nightLightSettings: Settings {
         id: nightSettings
@@ -279,10 +359,14 @@ QtObject {
 
     function refreshNightSchedule(now: date): void {
         const next = Timing.scheduled(now, nightSettings.start, nightSettings.end);
-        const expired = nightOverrideUntil > 0 && now.getTime() >= nightOverrideUntil;
+        const expired = nightOverrideUntil > 0 && (now.getTime() >= nightOverrideUntil || next !== scheduledNightLight);
         if (next !== scheduledNightLight || expired) nightLightError = "";
         scheduledNightLight = next;
         if (expired) nightOverrideUntil = 0;
+        else if (nightOverrideUntil > 0 && nightOverrideOffset !== now.getTimezoneOffset()) {
+            nightOverrideOffset = now.getTimezoneOffset();
+            nightOverrideUntil = Timing.nextBoundary(now, nightSettings.start, nightSettings.end);
+        }
         syncNightLight();
     }
 
@@ -290,7 +374,9 @@ QtObject {
         nightLightError = "";
         manualNightLight = enabled;
         if (nightScheduleEnabled) {
-            nightOverrideUntil = Timing.nextBoundary(new Date(), nightSettings.start, nightSettings.end);
+            const now = new Date();
+            nightOverrideOffset = now.getTimezoneOffset();
+            nightOverrideUntil = Timing.nextBoundary(now, nightSettings.start, nightSettings.end);
         }
         syncNightLight();
     }
@@ -333,7 +419,77 @@ QtObject {
         }
     }
 
-    function toggleCaffeine(): void { caffeineRequested = !caffeineRequested; }
+    function toggleCaffeine(): void {
+        if (caffeineRequested) cancelCaffeine();
+        else enableCaffeine();
+    }
+
+    function enableCaffeine(): void {
+        if (!caffeineRequested) setCaffeineFor(0);
+    }
+
+    function setCaffeineFor(minutes: int): void {
+        if (![0, 15, 30, 60].includes(minutes) || (minutes > 0 && !timedAwake)) return;
+        if (caffeineActive) {
+            caffeineBootTime = dndNow();
+            if (caffeineBootTime < 0) {
+                failCaffeine(qsTr("Awake clock unavailable."));
+                return;
+            }
+            caffeineDeadline = Timing.awakeDeadline(caffeineBootTime, minutes);
+        } else {
+            caffeineMinutes = minutes;
+            caffeineDeadline = -1;
+            if (!caffeineRequested) startCaffeine();
+        }
+    }
+
+    function restoreCaffeine(boot: string, deadline: double): void {
+        if (caffeineRequested || (deadline > 0 && !timedAwake)) return;
+        caffeineBootTime = dndNow();
+        caffeineDeadline = Timing.restoreAwakeDeadline(caffeineBoot, boot, deadline, caffeineBootTime);
+        if (caffeineDeadline >= 0) startCaffeine();
+    }
+
+    function startCaffeine(): void {
+        caffeineError = "";
+        caffeineAttempt = caffeineProcess.createObject(root);
+        caffeineReadyTimeout.restart();
+        caffeineAttempt.running = true;
+    }
+
+    function confirmCaffeine(attempt, line: string): void {
+        if (attempt !== caffeineAttempt || !attempt.running || attempt.acquired || line !== "RICE_AWAKE_READY") return;
+        caffeineBootTime = dndNow();
+        if (caffeineBootTime < 0) {
+            failCaffeine(qsTr("Awake clock unavailable."));
+            return;
+        }
+        if (caffeineDeadline > 0 && caffeineBootTime >= caffeineDeadline) {
+            cancelCaffeine();
+            return;
+        }
+        if (caffeineDeadline < 0) caffeineDeadline = Timing.awakeDeadline(caffeineBootTime, caffeineMinutes);
+        caffeineReadyTimeout.stop();
+        attempt.acquired = true;
+    }
+
+    function cancelCaffeine(): void {
+        caffeineReadyTimeout.stop();
+        const attempt = caffeineAttempt;
+        caffeineAttempt = null;
+        caffeineDeadline = -1;
+        if (attempt) {
+            attempt.running = false;
+            attempt.destroy();
+        }
+    }
+
+    function failCaffeine(message: string): void {
+        cancelCaffeine();
+        caffeineError = message;
+        errorOccurred(message);
+    }
 
     property Process nightLight: Process {
         onExited: {
@@ -347,15 +503,16 @@ QtObject {
         }
     }
 
-    property Process caffeine: Process {
-        command: ["systemd-inhibit", "--what=idle", "--mode=block",
-                  "--who=Rice Awake", "--why=Awake enabled in Control Center", "sleep", "infinity"]
-        running: root.caffeineRequested
-        onRunningChanged: {
-            if (running || !root.caffeineRequested) return;
-            root.caffeineRequested = false;
-            root.caffeineError = qsTr("Awake could not start.");
-            root.errorOccurred(root.caffeineError);
+    property Component caffeineProcess: Component {
+        Process {
+            id: attempt
+            property bool acquired: false
+            command: ["systemd-inhibit", "--what=idle", "--mode=block",
+                "--who=Rice Awake", "--why=Awake enabled in Control Center",
+                "sh", "-c", "printf 'RICE_AWAKE_READY\\n'; exec sleep infinity"]
+            stdout: SplitParser { onRead: line => root.confirmCaffeine(attempt, line) }
+            onExited: if (root.caffeineAttempt === attempt)
+                root.failCaffeine(acquired ? qsTr("Awake stopped.") : qsTr("Awake could not acquire the inhibitor."))
         }
     }
 }

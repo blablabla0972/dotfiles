@@ -31,6 +31,7 @@ PanelWindow {
     property bool reducedMotion: false
     onReducedMotionChanged: syncMotionPreference()
     property int highlightedWorkspaceId: -1
+    property string lastBounds: ""
     property string socketPath: {
         var runtime = Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000";
         var sig = Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE");
@@ -47,14 +48,14 @@ PanelWindow {
     readonly property int topInset: Math.max(0, targetMonitor?.lastIpcObject?.reserved?.[1] ?? 0)
     readonly property var activeWorkspace: targetMonitor ? targetMonitor.activeWorkspace : null
     readonly property int focusedWsId: activeWorkspace ? activeWorkspace.id : 0
-    onTopInsetChanged: syncBoundsTimer.restart()
-    onWidthChanged: syncBoundsTimer.restart()
-    onWorkspaceListChanged: syncBoundsTimer.restart()
+    onTopInsetChanged: stripWindow.queueBounds()
+    onWidthChanged: stripWindow.queueBounds()
+    onWorkspaceListChanged: stripWindow.queueBounds()
 
     Connections {
         target: stripWindow.targetMonitor
-        function onXChanged(): void { syncBoundsTimer.restart(); }
-        function onYChanged(): void { syncBoundsTimer.restart(); }
+        function onXChanged(): void { stripWindow.queueBounds(); }
+        function onYChanged(): void { stripWindow.queueBounds(); }
     }
 
     // Dynamic list of workspaces ensuring 1..5 exist plus any active ones
@@ -89,11 +90,15 @@ PanelWindow {
 
         switch (cmd) {
         case "SHOW_STRIP":
+            // The native drag controller clears its hitboxes on each new drag.
+            stripWindow.lastBounds = "";
+            stripWindow.highlightedWorkspaceId = -1;
             stripWindow.isStripVisible = true;
-            syncBoundsTimer.restart();
+            stripWindow.queueBounds();
             break;
         case "HIDE_STRIP":
         case "RESET":
+            syncBoundsTimer.stop();
             stripWindow.isStripVisible = false;
             stripWindow.highlightedWorkspaceId = -1;
             break;
@@ -114,15 +119,25 @@ PanelWindow {
             ipcSocket.write("STRIP_MOTION " + targetScreen.name + " " + Number(reducedMotion) + "\n");
     }
 
+    function queueBounds(): void {
+        if (isStripVisible && !syncBoundsTimer.running)
+            syncBoundsTimer.start();
+    }
+
     function syncCardBounds(): void {
         if (!ipcSocket.connected || !stripWindow.isStripVisible || !targetMonitor) return;
         var bounds = [];
         var list = stripWindow.workspaceList;
         for (var i = 0; i < cardsRepeater.count && i < list.length; i++) {
             var item = cardsRepeater.itemAt(i);
-            if (item && item.width > 0 && item.height > 0) {
+            if (!item) continue;
+            var viewport = item.preview.viewport;
+            // Do not publish the one-pixel delegate created during the first layout pass.
+            // Native previews should only receive a complete card and viewport geometry.
+            if (item.width <= 4 || item.height <= 4 || viewport.width <= 1 || viewport.height <= 1)
+                continue;
+            {
                 var point = item.mapToItem(null, 0, 0);
-                var viewport = item.preview.viewport;
                 var offset = item.preview.mapToItem(null, viewport.x, viewport.y);
                 bounds.push({
                     id: list[i].id,
@@ -135,7 +150,11 @@ PanelWindow {
                 });
             }
         }
-        ipcSocket.write("REGISTER_BOUNDS " + JSON.stringify(bounds) + "\n");
+        if (bounds.length === 0) return;
+        const payload = JSON.stringify(bounds);
+        if (payload === lastBounds) return;
+        ipcSocket.write("REGISTER_BOUNDS " + payload + "\n");
+        lastBounds = payload;
     }
 
     // UNIX Domain Socket IPC Connection
@@ -156,7 +175,7 @@ PanelWindow {
                 console.log("[COD-29 Strip] Connected to IPC socket: " + stripWindow.socketPath);
                 stripWindow.syncMotionPreference();
                 write("STRIP_READY\n");
-                syncBoundsTimer.restart();
+                stripWindow.queueBounds();
                 retryTimer.stop();
             } else {
                 stripWindow.handleIpcMessage("RESET");
@@ -197,10 +216,27 @@ PanelWindow {
         height: stripWindow.stripHeight - 2 * Tokens.spaceSm
         y: stripWindow.topInset + Tokens.spaceSm
         radius: Tokens.panelRadius
-        color: Qt.alpha(Tokens.panelFill, Math.max(0.92, Tokens.panelOpacity))
-        border.color: Tokens.panelLine
+        // The preview surround stays black in both shell themes.
+        readonly property var ink: Tokens.dark ? Tokens.colors : Tokens.fixedColors("dark")
+        readonly property color accent: ink.accent ?? Tokens.accent
+        readonly property color line: Tokens.dark ? Tokens.panelLine : Qt.alpha(accent, 0.2)
+        color: "#000000"
+        border.color: line
         border.width: 1
         clip: true
+
+        // Measure independently of the elided labels, whose width depends on the footer.
+        FontMetrics {
+            id: statusFont
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textSmall
+        }
+        FontMetrics {
+            id: labelFont
+            font.family: Tokens.fontFamily
+            font.pixelSize: Tokens.textSmall
+            font.weight: Font.DemiBold
+        }
 
         RowLayout {
             id: cardsLayout
@@ -209,35 +245,44 @@ PanelWindow {
 
             Repeater {
                 id: cardsRepeater
-                model: stripWindow.workspaceList
-                onCountChanged: syncBoundsTimer.restart()
+                // Keep the card and its animations alive when a workspace object is replaced.
+                model: stripWindow.workspaceList.length
+                onCountChanged: stripWindow.queueBounds()
 
                 delegate: Rectangle {
                     id: cardItem
                     property alias preview: workspacePreview
-                    required property var modelData
-                    readonly property int wsId: modelData.id
+                    required property int index
+                    readonly property var entry: stripWindow.workspaceList[index]
+                    readonly property int wsId: entry?.id ?? 0
                     readonly property bool isTarget: stripWindow.highlightedWorkspaceId === wsId
                     readonly property bool isCurrent: stripWindow.focusedWsId === wsId
-                    readonly property var workspace: modelData.workspace
-                    onWidthChanged: syncBoundsTimer.restart()
-                    onHeightChanged: syncBoundsTimer.restart()
+                    readonly property var workspace: entry?.workspace ?? null
+                    readonly property int windowCount: workspace?.lastIpcObject?.windows ?? 0
+                    onWidthChanged: stripWindow.queueBounds()
+                    onHeightChanged: stripWindow.queueBounds()
 
                     Layout.preferredWidth: Math.max(1, Math.min(366, (stripWindow.width - 2 * Tokens.spaceXl
                         - (cardsRepeater.count - 1) * cardsLayout.spacing) / Math.max(1, cardsRepeater.count)))
                     Layout.preferredHeight: containerBox.height - 2 * Tokens.spaceSm
                     radius: Tokens.cardRadius
 
-                    color: isTarget ? Tokens.selectedFill : isCurrent ? Tokens.surface_high : Tokens.cardFill
-                    border.color: isTarget ? Tokens.accent : Tokens.panelLine
-                    border.width: isTarget ? 2 : 1
-                    Behavior on color {
-                        enabled: !stripWindow.reducedMotion
-                        ColorAnimation { duration: Tokens.fastMotion }
-                    }
-                    Behavior on border.color {
-                        enabled: !stripWindow.reducedMotion
-                        ColorAnimation { duration: Tokens.fastMotion }
+                    color: "transparent"
+                    border.color: isCurrent ? Qt.alpha(containerBox.accent, 0.46) : containerBox.line
+                    border.width: 1
+
+                    // Native thumbnails paint above this layer. Keep feedback outside the image.
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: cardItem.radius
+                        color: "transparent"
+                        border.width: 2
+                        border.color: containerBox.accent
+                        opacity: cardItem.isTarget ? 1 : 0
+                        Behavior on opacity {
+                            enabled: stripWindow.isStripVisible && !stripWindow.reducedMotion
+                            NumberAnimation { duration: Tokens.pressMotion; easing.type: Easing.OutCubic }
+                        }
                     }
 
                     ColumnLayout {
@@ -251,23 +296,86 @@ PanelWindow {
                             Layout.fillHeight: true
                             workspace: cardItem.workspace
                             strip: stripWindow
-                            onViewportChanged: syncBoundsTimer.restart()
+                            onViewportChanged: stripWindow.queueBounds()
                         }
 
-                        Text {
+                        Item {
+                            id: footer
                             Layout.fillWidth: true
                             Layout.preferredHeight: 22
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            elide: Text.ElideRight
-                            text: cardItem.isTarget ? qsTr("Release to move to %1").arg(cardItem.modelData.name)
-                                : cardItem.isCurrent ? qsTr("%1 · Current").arg(cardItem.modelData.name)
-                                : cardItem.modelData.name
-                            font.family: Tokens.fontFamily
-                            font.pixelSize: Tokens.textSmall
-                            font.weight: Font.DemiBold
-                            color: cardItem.isTarget ? Tokens.accent
-                                : cardItem.isCurrent ? Tokens.text_primary : Tokens.text_secondary
+                            Layout.leftMargin: Tokens.spaceSm
+                            Layout.rightMargin: Tokens.spaceXs
+                            readonly property bool compact: width < 166
+                            readonly property bool showHint: width >= 84
+
+                            Rectangle {
+                                id: currentDot
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: visible ? 6 : 0
+                                height: width
+                                radius: width / 2
+                                color: containerBox.accent
+                                visible: cardItem.isCurrent && footer.width >= 40
+                            }
+
+                            Text {
+                                anchors.left: currentDot.right
+                                anchors.leftMargin: currentDot.visible ? Tokens.spaceSm : 0
+                                anchors.right: status.left
+                                anchors.rightMargin: footer.showHint ? Tokens.spaceXs : 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: footer.compact || cardItem.entry?.name !== String(cardItem.wsId)
+                                    ? (cardItem.entry?.name ?? "") : qsTr("Workspace %1").arg(cardItem.wsId)
+                                color: containerBox.ink.text_primary ?? Tokens.text_primary
+                                elide: Text.ElideRight
+                                font: labelFont.font
+                            }
+
+                            Item {
+                                id: status
+                                anchors.right: parent.right
+                                height: parent.height
+                                visible: footer.showHint
+                                readonly property real actionWidth: Math.ceil(labelFont.advanceWidth(action.text)) + 2 * Tokens.spaceSm
+                                width: visible ? Math.min(parent.width * 0.54, Math.max(actionWidth,
+                                    Math.ceil(statusFont.advanceWidth(info.text)) + Tokens.spaceXs)) : 0
+
+                                Text {
+                                    id: info
+                                    anchors.fill: parent
+                                    anchors.rightMargin: Tokens.spaceXs
+                                    visible: !cardItem.isTarget
+                                    horizontalAlignment: Text.AlignRight
+                                    verticalAlignment: Text.AlignVCenter
+                                    elide: Text.ElideRight
+                                    text: cardItem.isCurrent ? qsTr("Current") : footer.width < 128 && cardItem.windowCount > 0 ? String(cardItem.windowCount)
+                                        : !cardItem.windowCount ? qsTr("Empty")
+                                        : cardItem.windowCount === 1 ? qsTr("1 window") : qsTr("%1 windows").arg(cardItem.windowCount)
+                                    font: statusFont.font
+                                    color: containerBox.ink.text_secondary ?? Tokens.text_secondary
+                                }
+
+                                Rectangle {
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.min(parent.width, status.actionWidth)
+                                    height: parent.height
+                                    radius: height / 2
+                                    visible: cardItem.isTarget
+                                    color: containerBox.accent
+                                    Text {
+                                        id: action
+                                        anchors.fill: parent
+                                        horizontalAlignment: Text.AlignHCenter
+                                        verticalAlignment: Text.AlignVCenter
+                                        text: footer.compact ? qsTr("Drop") : qsTr("Drop here")
+                                        elide: Text.ElideRight
+                                        font: labelFont.font
+                                        color: containerBox.ink.on_accent ?? Tokens.on_accent
+                                    }
+                                }
+                            }
                         }
                     }
                 }

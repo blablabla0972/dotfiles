@@ -16,6 +16,7 @@ hl.config({
         middle_click_paste = false,
         enable_swallow = true,
         swallow_regex = "(kitty|ghostty|[Kk]onsole|Alacritty|gnome-terminal|xfce[0-9]?-terminal)",
+        -- eDP-1 has fixed refresh. Keep VRR available for capable external displays.
         vrr = 3,
     },
     render = {

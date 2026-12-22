@@ -12,6 +12,41 @@ import "."
 Item {
     id: dashboardWindow
     signal requestSettings()
+    signal requestRecording()
+    signal requestPowerMenu()
+
+    property var shellPresentation: null
+    property var dragSession: null
+    property bool dragEnabled: false
+    property var notificationController: null
+    property var previewRequest: null
+    readonly property var preferences: shellPresentation?.preferences ?? null
+    readonly property bool allowHomeLayout: shellPresentation?.allowHomeLayout !== false
+    readonly property var homeLayout: allowHomeLayout ? (editor.item?.draft ?? preferences?.values?.dashboardLayout ?? null) : null
+    readonly property string trayOwner: "tray:" + (Window.window?.screen?.name ?? "")
+    readonly property bool childWindowOpen: extraDrawer.item?.childWindowOpen === true
+    readonly property bool trayOpen: sideDrawerOpen && activeSideDrawer === "file-tray"
+    onTrayOpenChanged: {
+        if (trayOpen) shellPresentation?.acquireHold(trayOwner, "trayEdit");
+        else shellPresentation?.releaseOwner(trayOwner);
+    }
+    Component.onDestruction: shellPresentation?.releaseOwner(trayOwner)
+    function openReply(notificationId: int, generation: int): void {
+        if (!expanded || currentTab !== "Notifications") return;
+        notificationLoader.item?.openReply(notificationId, generation);
+    }
+
+    function previewFiles(rows, index): void {
+        if (!expanded || !rows?.length || !rows[index]) return;
+        previewRequest = { rows, index, back: activeSideDrawer };
+        activeSideDrawer = "";
+    }
+    function leavePreview(): void {
+        const back = previewRequest?.back;
+        previewRequest = null;
+        if (expanded && back) selectSideDrawer(back);
+    }
+    onSideDrawerOpenChanged: if (sideDrawerOpen) previewRequest = null
 
     required property Item surface
     required property Item shape
@@ -29,6 +64,7 @@ Item {
     property bool closing: false
     property int pendingNotificationId: 0
     onClosingChanged: {
+        if (closing) previewRequest = null;
         if (closing || pendingNotificationId <= 0) return;
         const notificationId = pendingNotificationId;
         pendingNotificationId = 0;
@@ -36,7 +72,7 @@ Item {
         if (!expanded) DesktopControls.notificationActivationRequested(notificationId);
     }
     property real revealProgress: 0
-    // Give the Island and dismissal layer two swaps before incubating Home.
+    // Give the Island two swaps before incubating Home.
     readonly property int homePreparationFrames: 2
     property int openingFrames: 0
     onVisibleChanged: if (!visible) openingFrames = 0
@@ -79,10 +115,12 @@ Item {
     property string renderedSideDrawer: ""
     property Item drawerReturnFocus: null
     onCurrentTabChanged: {
+        previewRequest = null;
         drawerReturnFocus = null;
         activeSideDrawer = "";
         tabScroll.contentY = 0;
-        if (expanded && !reduceMotion) tabEntrance.restart();
+        // Keep the current entrance moving when tabs change again mid-flight.
+        if (expanded && !reduceMotion && !tabEntrance.running) tabEntrance.restart();
     }
     onActiveSideDrawerChanged: {
         if (activeSideDrawer.length > 0) renderedSideDrawer = activeSideDrawer;
@@ -91,11 +129,15 @@ Item {
 
     function syncDrawerFocus(): void {
         if (sideDrawerOpen) {
-            if (connectivityLoader.item) connectivityLoader.item.focusPage();
+            if (editor.item) editor.item.forceActiveFocus(Qt.PopupFocusReason);
+            else if (extraDrawer.item?.initialFocus) extraDrawer.item.initialFocus();
+            else if (extraDrawer.item) extraDrawer.item.forceActiveFocus(Qt.PopupFocusReason);
+            else if (connectivityLoader.item) connectivityLoader.item.focusPage();
             else sideDrawerContainer.forceActiveFocus(Qt.PopupFocusReason);
             return;
         }
 
+        if (previewRequest) return;
         const previousFocus = drawerReturnFocus;
         drawerReturnFocus = null;
         if (expanded && previousFocus
@@ -144,7 +186,7 @@ Item {
     // TextInput can consume Escape before it reaches the parent Keys handler.
     Shortcut {
         sequence: "Escape"
-        enabled: dashboardWindow.expanded
+        enabled: dashboardWindow.expanded && !dashboardWindow.childWindowOpen
         context: Qt.WindowShortcut
         onActivated: dashboardWindow.handleEscape()
     }
@@ -187,6 +229,12 @@ Item {
     }
 
     function handleEscape(): void {
+        if (childWindowOpen) return;
+        if (previewRequest) { leavePreview(); return; }
+        if (currentTab === "Notifications" && notificationController?.editor) {
+            notificationController.cancelReply();
+            return;
+        }
         if (sideDrawerOpen) {
             if (connectivityLoader.item && typeof connectivityLoader.item.handleEscape === "function" && connectivityLoader.item.handleEscape()) return;
             activeSideDrawer = "";
@@ -203,6 +251,8 @@ Item {
     // Reveal a fixed-size header from the middle of the expanding capsule.
     Item {
         id: morphContainer
+        enabled: !dashboardWindow.previewRequest
+        opacity: dashboardWindow.previewRequest ? 0 : 1
         // Media, activity and OSD resizes must not lay out a hidden dashboard.
         x: visible ? dashboardWindow.surface.x + dashboardWindow.shape.a : 0
         y: visible ? dashboardWindow.surface.y : 0
@@ -246,6 +296,37 @@ Item {
                 }
 
                 Island.IslandButton {
+                    visible: dashboardWindow.currentTab === "Home" && FileTray.trayEnabled
+                    themeColors: Tokens
+                    text: qsTr("File Tray")
+                    glyph: "󰉋"
+                    onClicked: dashboardWindow.toggleSideDrawer("file-tray")
+                }
+                Island.IslandButton {
+                    objectName: "captureResultsButton"
+                    visible: dashboardWindow.currentTab === "Home" && CaptureResults.items.length > 0
+                    themeColors: Tokens
+                    text: qsTr("Capture results")
+                    glyph: "󰄀"
+                    onClicked: dashboardWindow.toggleSideDrawer("capture-results")
+                }
+                Island.IslandButton {
+                    objectName: "editHome"
+                    visible: dashboardWindow.currentTab === "Home" && dashboardWindow.allowHomeLayout
+                    enabled: !!dashboardWindow.preferences?.editable || editor.active
+                    themeColors: Tokens
+                    text: qsTr("Edit Home")
+                    glyph: "󰏫"
+                    onClicked: dashboardWindow.toggleSideDrawer("edit-home")
+                }
+                Island.IslandButton {
+                    objectName: "openPowerMenuButton"
+                    themeColors: Tokens
+                    text: qsTr("Power menu")
+                    glyph: "󰐥"
+                    onClicked: dashboardWindow.requestPowerMenu()
+                }
+                Island.IslandButton {
                     id: closeDashboardButton
                     opacity: Math.max(0, 1 - 3 * header.inset / Math.max(1, width))
                     themeColors: Tokens
@@ -262,7 +343,7 @@ Item {
             width: dashboardWindow.cardDimensions.width
             height: dashboardWindow.cardDimensions.height
             visible: dashboardWindow.bodyReveal > 0
-            enabled: dashboardWindow.expanded && dashboardWindow.revealProgress > 0.95
+            enabled: !editor.active && dashboardWindow.expanded && dashboardWindow.revealProgress > 0.95
                 && morphContainer.width >= width - 2
                 && !(dashboardWindow.sideDrawerOpen && dashboardWindow.drawerOverlay)
 
@@ -294,6 +375,35 @@ Item {
                         transform: Translate {
                             y: -14 * (1 - tabStage.reveal)
                                 + (dashboardWindow.reduceMotion ? 0 : 4) * (1 - dashboardWindow.tabEntranceProgress)
+                        }
+
+                        Connections {
+                            target: dashboardWindow.Window.window
+                            function onActiveFocusItemChanged(): void { focusReveal.reveal(); }
+                        }
+
+                        Connections {
+                            id: focusReveal
+                            target: tabScroll
+                            // Wait for responsive layouts to position the focused item.
+                            function onHeightChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function onWidthChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function onContentHeightChanged(): void { Qt.callLater(focusReveal.reveal); }
+                            function reveal(): void {
+                                if (!tabScroll.interactive) return;
+                                const item = dashboardWindow.Window.window?.activeFocusItem;
+                                for (let ancestor = item; ancestor; ancestor = ancestor.parent) {
+                                    if (ancestor !== tabContent) continue;
+                                    const top = item.mapToItem(tabContent, 0, 0).y;
+                                    const bottom = top + item.height;
+                                    if (top < tabScroll.contentY)
+                                        tabScroll.contentY = Math.max(0, top - Tokens.spaceXs);
+                                    else if (bottom > tabScroll.contentY + tabScroll.height)
+                                        tabScroll.contentY = Math.min(Math.max(0, tabScroll.contentHeight - tabScroll.height),
+                                            bottom - tabScroll.height + Tokens.spaceXs);
+                                    return;
+                                }
+                            }
                         }
 
                         Flickable {
@@ -331,9 +441,11 @@ Item {
                                         && (dashboardWindow.reduceMotion
                                             || dashboardWindow.openingFrames >= dashboardWindow.homePreparationFrames)
                                     sourceComponent: Home {
+                                        layout: dashboardWindow.homeLayout
                                         revealProgress: Math.min(dashboardWindow.revealProgress, homeLoader.presence)
                                         exposedWidth: bodyViewport.width
                                         onRequestSideDrawer: (type) => dashboardWindow.toggleSideDrawer(type)
+                                        onRequestRecording: dashboardWindow.requestRecording()
                                         onRequestTab: (tab) => dashboardWindow.currentTab = tab
                                     }
                                 }
@@ -357,6 +469,7 @@ Item {
                                     anchors.fill: parent
                                     active: dashboardWindow.visible && dashboardWindow.currentTab === "Notifications"
                                     sourceComponent: NotificationCenter {
+                                        notificationController: dashboardWindow.notificationController
                                         onOpenRequested: (notificationId) => {
                                             dashboardWindow.pendingNotificationId = notificationId;
                                             dashboardWindow.dismiss();
@@ -377,6 +490,28 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    Loader {
+        id: look
+        x: morphContainer.x
+        y: morphContainer.y
+        width: morphContainer.width
+        height: morphContainer.height
+        clip: true
+        focus: active
+        active: dashboardWindow.expanded && !!dashboardWindow.previewRequest
+        source: active ? "../overlays/QuickLook.qml" : ""
+        onLoaded: {
+            item.exclusions = Qt.binding(() => FileTray.exclusions);
+            item.canOpen = Qt.binding(() => !FileTray.busy);
+            item.openRequested.connect(row => FileTray.openReference(row));
+            item.active = Qt.binding(() => look.active);
+            item.closed.connect(dashboardWindow.leavePreview);
+            const selection = dashboardWindow.previewRequest;
+            item.setSelection(selection.rows, selection.index);
+            item.forceActiveFocus(Qt.PopupFocusReason);
         }
     }
 
@@ -411,6 +546,42 @@ Item {
                 active: sideDrawerContainer.visible && dashboardWindow.renderedSideDrawer === "audio"
                 sourceComponent: AudioDrawer {
                     onCloseRequested: dashboardWindow.activeSideDrawer = ""
+                }
+            }
+
+            Loader {
+                id: editor
+                anchors.fill: parent
+                active: dashboardWindow.sideDrawerOpen && dashboardWindow.activeSideDrawer === "edit-home"
+                source: active ? "ControlGallery.qml" : ""
+                onLoaded: {
+                    item.preferences = dashboardWindow.preferences;
+                    item.closeRequested.connect(() => dashboardWindow.activeSideDrawer = "");
+                    item.begin();
+                }
+            }
+
+            Loader {
+                id: extraDrawer
+                anchors.fill: parent
+                readonly property string drawer: dashboardWindow.activeSideDrawer
+                readonly property var paths: ({
+                    "file-tray": "FileTrayDrawer.qml", "awake": "AwakeDrawer.qml",
+                    "capture-results": "../overlays/CaptureResult.qml", "media-queue": "MediaQueueDrawer.qml"
+                })
+                active: dashboardWindow.sideDrawerOpen && !!paths[drawer]
+                source: active ? paths[drawer] : ""
+                onLoaded: {
+                    if (drawer === "file-tray") {
+                        item.dragSession = dashboardWindow.dragSession;
+                        item.dragEnabled = dashboardWindow.dragEnabled;
+                    }
+                    if (drawer === "capture-results" || drawer === "media-queue")
+                        item.active = Qt.binding(function() { return extraDrawer.active && extraDrawer.item === this; });
+                    if (drawer === "file-tray" || drawer === "capture-results")
+                        item.previewRequested.connect(dashboardWindow.previewFiles);
+                    item.closeRequested.connect(() => dashboardWindow.activeSideDrawer = "");
+                    Qt.callLater(dashboardWindow.syncDrawerFocus);
                 }
             }
 

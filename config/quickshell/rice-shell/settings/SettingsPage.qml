@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Widgets
 import Quickshell.Services.UPower
 import "../dashboard" as DashboardUi
 import "../services"
@@ -23,7 +24,8 @@ ColumnLayout {
     property WindowLayoutStore layoutState: null
     readonly property bool compact: !!preferences?.compactRows
     property bool windowActive: false
-    readonly property alias heading: heading
+    property Item headerItem
+    readonly property Item heading: headerItem || narrowTitle
     readonly property bool loaded: sections.status === Loader.Ready
     readonly property bool failed: sections.status === Loader.Error
     readonly property string configHome: ThemeCommandQueue.configHome
@@ -34,13 +36,13 @@ ColumnLayout {
     property string themeMessage: ""
 
     signal ready()
+    signal revealRequested(Item item)
     signal openWallpaper()
     signal requestRoute(string route)
 
     spacing: compact ? Tokens.spaceMd : Tokens.spaceXl
     readonly property color card: Tokens.cardFill
     readonly property color rule: Tokens.panelLine
-    readonly property color softAccent: Tokens.selectedFill
 
     function findItem(name: string): Item {
         function find(item) {
@@ -61,9 +63,10 @@ ColumnLayout {
 
     ColumnLayout {
         Layout.fillWidth: true
+        visible: !root.headerItem
         spacing: Tokens.spaceXs
         Label {
-            id: heading
+            id: narrowTitle
             Layout.fillWidth: true
             text: root.page.label
             font.pixelSize: Tokens.textTitle + 6
@@ -138,73 +141,74 @@ ColumnLayout {
                 target: Tokens
                 function onParsedDataChanged(): void { wallpaper.refresh(); }
             }
-            Label {
-                text: qsTr("Personalization")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
-            SettingRow {
-                id: wallpaperRow
-                objectName: "wallpaper"
-                stacked: true
-                showHeading: false
-                label: qsTr("Wallpaper")
-                description: typeof wallpaper.value === "string" ? wallpaper.value.split("/").pop()
-                    : picker.loaded ? qsTr("Choose a wallpaper for your desktop.") : qsTr("Wallpaper picker is unavailable.")
+            SettingsSectionTitle { text: qsTr("Personalization") }
+            SettingsGroup {
+                surface: root.card
+                rule: root.rule
+                SettingRow {
+                    id: wallpaperRow
+                    objectName: "wallpaper"
+                    grouped: true
+                    stacked: true
+                    showHeading: false
+                    Layout.topMargin: root.compact ? 2 : 6
+                    Layout.bottomMargin: root.compact ? 2 : 6
+                    label: qsTr("Wallpaper")
+                    description: typeof wallpaper.value === "string" ? wallpaper.value.split("/").pop()
+                        : picker.loaded ? qsTr("Choose a wallpaper for your desktop.") : qsTr("Wallpaper picker is unavailable.")
 
-                detail: GridLayout {
-                    id: wallpaperContent
-                    columns: preview.visible && width >= 515 ? 2 : 1
-                    columnSpacing: 18
-                    rowSpacing: 10
+                    detail: GridLayout {
+                        id: wallpaperContent
+                        readonly property bool inlineAction: width >= (preview.visible ? 580 : 365)
+                        columns: (preview.visible && width >= 398 ? 2 : 1) + (inlineAction ? 1 : 0)
+                        columnSpacing: Tokens.spaceLg
+                        rowSpacing: Tokens.spaceSm
+                        ClippingRectangle {
+                            id: preview
+                            visible: wallpaperImage.status === Image.Ready
+                            Layout.rowSpan: !wallpaperContent.inlineAction && wallpaperContent.columns === 2 ? 2 : 1
+                            Layout.preferredWidth: wallpaperContent.width >= 580 ? 204 : 152
+                            Layout.preferredHeight: wallpaperContent.width >= 580 ? 108 : 88
+                            Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
+                            radius: Tokens.controlRadius
+                            color: Tokens.surface
 
-                    Rectangle {
-                        id: preview
-                        visible: wallpaperImage.status === Image.Ready
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: 260
-                        Layout.preferredWidth: 260
-                        Layout.preferredHeight: 124
-                        Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-                        color: Tokens.surface
-                        clip: true
-
-                        Image {
-                            id: wallpaperImage
-                            objectName: "wallpaper-preview"
-                            anchors.fill: parent
-                            asynchronous: true
-                            fillMode: Image.PreserveAspectCrop
-                            sourceSize.width: 560
-                            source: typeof wallpaper.value === "string" && wallpaper.value.startsWith("/")
-                                ? "file://" + encodeURI(wallpaper.value).replace(/#/g, "%23").replace(/\?/g, "%3F")
-                                : ""
+                            Image {
+                                id: wallpaperImage
+                                // Software rendering has no shader mask, so draw the image directly.
+                                parent: preview.GraphicsInfo.api === GraphicsInfo.Software ? preview : preview.contentItem
+                                objectName: "wallpaper-preview"
+                                anchors.fill: parent
+                                asynchronous: true
+                                fillMode: Image.PreserveAspectCrop
+                                sourceSize.width: 560
+                                source: typeof wallpaper.value === "string" && wallpaper.value.startsWith("/")
+                                    ? "file://" + encodeURI(wallpaper.value).replace(/#/g, "%23").replace(/\?/g, "%3F")
+                                    : ""
+                            }
                         }
-                    }
-
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 5
-
-                        Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: wallpaperRow.label
-                            font.pixelSize: 15
-                            font.weight: Font.Bold
-                            wrapMode: Text.Wrap
-                            color: Registry.readable(Tokens.text_primary, root.card, 4.5)
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: wallpaperRow.description
-                            wrapMode: Text.Wrap
-                            color: Registry.readable(Tokens.text_secondary, root.card, 4.5)
+                            Layout.minimumWidth: 0
+                            spacing: Tokens.spaceXs
+                            Label {
+                                Layout.fillWidth: true
+                                text: wallpaperRow.label
+                                font.pixelSize: Tokens.textSection
+                                font.weight: Font.DemiBold
+                                wrapMode: Text.Wrap
+                                color: Registry.readable(Tokens.text_primary, root.card, 4.5)
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: wallpaperRow.description
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                font.pixelSize: Tokens.textBody
+                                color: Registry.readable(Tokens.text_secondary, root.card, 4.5)
+                            }
                         }
                         SettingsActionButton {
-                            Layout.topMargin: 5
                             objectName: "change-wallpaper"
                             text: qsTr("Change wallpaper")
                             iconName: "image"
@@ -214,13 +218,19 @@ ColumnLayout {
                         }
                     }
                 }
-            }
-            SettingsGroup {
-                surface: root.card
-                rule: root.rule
                 SettingRow {
+                    id: colorModeRow
                     objectName: "color-mode"
+                    // Wait for the group to lay out the actions before scrolling a short window.
+                    property bool revealActions: false
+                    onHeightChanged: {
+                        if (!revealActions) return;
+                        revealActions = false;
+                        Qt.callLater(() => root.revealRequested(modeActions));
+                    }
                     grouped: true
+                    showDivider: true
+                    stacked: width < 500 || (root.draftMode && root.expectedMode !== Tokens.mode && width < 600)
                     label: qsTr("Color mode")
                     description: !generator.loaded ? qsTr("Theme generator is unavailable.")
                         : matugen.error ? qsTr("Matugen is unavailable.")
@@ -230,48 +240,16 @@ ColumnLayout {
                         spacing: 8
                         RowLayout {
                             Layout.alignment: Qt.AlignRight
-                            spacing: 4
-
+                            spacing: Tokens.spaceSm
                             ButtonGroup { id: modes }
                             Repeater {
-                                model: [{ id: "light", label: qsTr("Light"), icon: "sun" },
-                                    { id: "dark", label: qsTr("Dark"), icon: "moon" }]
-                                delegate: RadioButton {
-                                    id: mode
+                                model: [{ id: "light", label: qsTr("Light") }, { id: "dark", label: qsTr("Dark") }]
+                                delegate: SettingsModePreview {
                                     required property var modelData
                                     objectName: "color-mode-" + modelData.id
                                     text: modelData.label
-                                    implicitHeight: 38
-                                    leftPadding: 10
-                                    rightPadding: 10
-                                    hoverEnabled: true
-                                    indicator: Item {}
-
-                                    background: Rectangle {
-                                        id: modeFill
-                                        radius: 7
-                                        color: mode.checked ? root.softAccent : mode.hovered ? Tokens.surface_high : Tokens.surface
-                                        border.width: mode.visualFocus ? 2 : 1
-                                        border.color: mode.visualFocus ? Registry.readable(Tokens.focus_ring, color, 3) : root.rule
-                                    }
-                                    contentItem: RowLayout {
-                                        spacing: 6
-                                        readonly property color ink: Registry.readable(mode.checked ? Tokens.accent : Tokens.text_primary,
-                                            modeFill.color, 4.5)
-
-                                        SettingsIcon {
-                                            name: mode.modelData.icon
-                                            color: parent.ink
-                                            Layout.preferredWidth: 16
-                                            Layout.preferredHeight: 16
-                                        }
-                                        Label {
-                                            text: mode.text
-                                            font.pixelSize: 14
-                                            font.weight: mode.checked ? Font.DemiBold : Font.Medium
-                                            color: parent.ink
-                                        }
-                                    }
+                                    scheme: modelData.id
+                                    wallpaper: wallpaperImage.status === Image.Ready ? wallpaperImage.source : ""
                                     checked: (root.draftMode || Tokens.mode) === modelData.id
                                     ButtonGroup.group: modes
                                     enabled: root.themeRequest === 0
@@ -279,22 +257,9 @@ ColumnLayout {
                                         if (!root.draftMode) root.expectedMode = Tokens.mode;
                                         root.draftMode = modelData.id === Tokens.mode ? "" : modelData.id;
                                         root.themeMessage = "";
+                                        colorModeRow.revealActions = !!root.draftMode;
                                     }
                                 }
-                            }
-                        }
-                        Rectangle {
-                            Layout.fillWidth: true
-                            visible: root.draftMode.length > 0
-                            implicitHeight: 30
-                            radius: 6
-                            color: Tokens.fixedColors(root.draftMode).surface ?? Tokens.surface
-
-                            Label {
-                                anchors.centerIn: parent
-                                text: root.draftMode === "dark" ? qsTr("Dark preview") : qsTr("Light preview")
-                                color: Tokens.fixedColors(root.draftMode).text_primary ?? Tokens.text_primary
-                                font.pixelSize: 12
                             }
                         }
                         Label {
@@ -307,6 +272,7 @@ ColumnLayout {
                                     : root.themeMessage
                         }
                         RowLayout {
+                            id: modeActions
                             Layout.alignment: Qt.AlignRight
                             visible: root.draftMode.length > 0
                             SettingsActionButton {
@@ -358,24 +324,22 @@ ColumnLayout {
                             ]
                             delegate: Rectangle {
                                 required property var modelData
-                                implicitWidth: 20
-                                implicitHeight: 20
-                                radius: 5
+                                implicitWidth: 24
+                                implicitHeight: 24
+                                radius: 12
                                 color: modelData.color
                                 border.color: Tokens.outline
-                                Accessible.name: modelData.label
+                                Accessible.name: modelData.label + " " + color.toString()
+                                HoverHandler { id: swatchHover }
+                                ToolTip.visible: swatchHover.hovered
+                                ToolTip.delay: 350
+                                ToolTip.text: Accessible.name
                             }
                         }
                     }
                 }
             }
-            Label {
-                text: qsTr("Interface & accessibility")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Interface & accessibility"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingsGroup {
                 surface: root.card
                 rule: root.rule
@@ -397,10 +361,10 @@ ColumnLayout {
                         description: modelData.detail
                         detail: SettingsToggle {
                             Accessible.name: preferenceRow.label
-                            enabled: !!root.preferences?.writable
-                            checked: root.preferences?.busy && root.preferences.draft?.[preferenceRow.modelData.key] !== undefined
-                                ? root.preferences.draft[preferenceRow.modelData.key]
-                                : root.preferences?.values?.[preferenceRow.modelData.key] === true
+                            enabled: !!root.preferences?.editable
+                            pending: !!root.preferences?.busy
+                            checked: (root.preferences?.draft?.[preferenceRow.modelData.key]
+                                ?? root.preferences?.values?.[preferenceRow.modelData.key]) === true
                             onToggled: root.preferences?.propose(preferenceRow.modelData.key, checked)
                         }
                     }
@@ -411,7 +375,7 @@ ColumnLayout {
                     showDivider: true
                     label: qsTr("Interface font")
                     description: qsTr("Font in use by Rice Settings.")
-                    detail: Label { text: heading.font.family; wrapMode: Text.Wrap }
+                    detail: Label { text: Tokens.fontFamily; horizontalAlignment: Text.AlignRight; wrapMode: Text.Wrap }
                 }
                 SettingRow {
                     objectName: "icons"
@@ -420,31 +384,11 @@ ColumnLayout {
                     label: qsTr("GTK icon theme")
                     description: qsTr("Current desktop application icon theme.")
                     detail: Label {
+                        horizontalAlignment: Text.AlignRight
                         text: typeof gtkIcons.value === "string" ? gtkIcons.value.replace(/^'|'$/g, "")
                             : gtkIcons.error ? qsTr("Unavailable") : qsTr("Reading…")
                         wrapMode: Text.Wrap
                     }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                visible: !!root.preferences?.issue || !!root.preferences?.draft
-                Label {
-                    Layout.fillWidth: true
-                    text: root.preferences?.issue || qsTr("Saving preferences…")
-                    wrapMode: Text.Wrap
-                }
-                SettingsActionButton {
-                    visible: !!root.preferences?.draft
-                    text: qsTr("Retry")
-                    enabled: !!root.preferences?.writable
-                    onClicked: root.preferences.retry()
-                }
-                SettingsActionButton {
-                    visible: !!root.preferences?.draft
-                    text: qsTr("Discard")
-                    enabled: !root.preferences?.busy
-                    onClicked: root.preferences.discard()
                 }
             }
         }
@@ -460,13 +404,7 @@ ColumnLayout {
             }
             ReadCommand { id: gammaTool; argv: ["gammastep", "-V"]; jsonResponse: false }
 
-            Label {
-                text: qsTr("Screen configuration")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Screen configuration") }
             SettingRow {
                 objectName: "displays"
                 stacked: true
@@ -478,13 +416,7 @@ ColumnLayout {
                     onRefreshRequested: Hyprland.refreshMonitors()
                 }
             }
-            Label {
-                text: qsTr("Brightness & color")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Brightness & color"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingRow {
                 objectName: "brightness"
                 label: qsTr("Brightness")
@@ -544,13 +476,7 @@ ColumnLayout {
                 printErrors: false
             }
 
-            Label {
-                text: qsTr("Window layout")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Window layout") }
             SettingRow {
                 objectName: "gaps"
                 stacked: true
@@ -593,23 +519,17 @@ ColumnLayout {
                     }
                 }
             }
-            Label {
-                text: qsTr("Workspaces")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Workspaces"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingRow {
                 objectName: "automatic-session-restore"
                 label: qsTr("Automatic Session Restore")
                 description: qsTr("Save windows and terminal folders after changes. Reopen them at login, or skip once in the power menu.")
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Automatic Session Restore")
-                    enabled: !!root.preferences?.writable
-                    checked: root.preferences?.busy && root.preferences.draft?.automaticSessionRestore !== undefined
-                        ? root.preferences.draft.automaticSessionRestore
-                        : root.preferences?.values?.automaticSessionRestore === true
+                    enabled: !!root.preferences?.editable
+                    pending: !!root.preferences?.busy
+                    checked: (root.preferences?.draft?.automaticSessionRestore
+                        ?? root.preferences?.values?.automaticSessionRestore) === true
                     onToggled: root.preferences?.propose("automaticSessionRestore", checked)
                 }
             }
@@ -657,13 +577,7 @@ ColumnLayout {
                     }
                 }
             }
-            Label {
-                text: qsTr("Advanced")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Advanced"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingRow {
                 id: rulesSection
                 objectName: "window-rules"
@@ -707,20 +621,32 @@ ColumnLayout {
     Component {
         id: shell
         ColumnLayout {
-            spacing: 18
+            spacing: root.compact ? Tokens.spaceSm : Tokens.spaceMd
 
-            Label { text: qsTr("Control Center"); font.pixelSize: 16; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
+            SettingsSectionTitle { text: qsTr("Control Center") }
             SettingRow {
                 objectName: "control-center"
                 label: qsTr("Opening tab")
                 description: qsTr("Choose what opens when you click the Control Center shortcut.")
-                detail: SettingsComboBox {
-                    readonly property var tabs: ["Home", "Notifications", "System", "Power", "Config"]
-                    Accessible.name: qsTr("Control Center opening tab")
-                    model: [qsTr("Home"), qsTr("Alerts"), qsTr("System"), qsTr("Power"), qsTr("Config")]
-                    enabled: !!root.shellPresentation
-                    currentIndex: Math.max(0, tabs.indexOf(root.shellPresentation?.dashboardTab))
-                    onActivated: index => root.shellPresentation.dashboardTab = tabs[index]
+                detail: RowLayout {
+                    spacing: Tokens.spaceSm
+                    SettingsActionButton {
+                        objectName: "shell-editHome"
+                        visible: root.shellPresentation?.allowHomeLayout !== false
+                        text: qsTr("Edit Home")
+                        enabled: !!root.preferences?.editable && !!root.shellPresentation
+                        onClicked: root.shellPresentation.editHome(root.Window.window?.screen)
+                    }
+                    SettingsComboBox {
+                        readonly property var tabs: ["Home", "Notifications", "System", "Power", "Config"]
+                        pending: !!root.preferences?.busy
+                        Accessible.name: qsTr("Control Center opening tab")
+                        model: [qsTr("Home"), qsTr("Alerts"), qsTr("System"), qsTr("Power"), qsTr("Config")]
+                        enabled: !!root.preferences?.editable
+                        currentIndex: Math.max(0, tabs.indexOf(root.preferences?.draft?.dashboardTab
+                            ?? root.shellPresentation?.dashboardTab))
+                        onActivated: index => root.preferences?.propose("dashboardTab", tabs[index])
+                    }
                 }
             }
 
@@ -730,11 +656,14 @@ ColumnLayout {
                     id: shellSection
                     required property var modelData
                     Layout.fillWidth: true
-                    spacing: 8
+                    Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm
+                    spacing: root.compact ? Tokens.spaceSm : Tokens.spaceMd
 
-                    Label { text: shellSection.modelData[1]; font.pixelSize: 16; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
+                    SettingsSectionTitle { text: shellSection.modelData[1] }
                     ShellPresentationSettings {
                         objectName: shellSection.modelData[0]
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: shellSection.modelData[1]
                         Layout.fillWidth: true
                         compact: root.compact
                         section: shellSection.modelData[0]
@@ -748,39 +677,77 @@ ColumnLayout {
     Component {
         id: notifications
         ColumnLayout {
-            spacing: 18
+            spacing: root.compact ? Tokens.spaceSm : Tokens.spaceLg
 
-            SettingRow {
-                objectName: "do-not-disturb"
-                label: qsTr("Do Not Disturb")
-                description: DesktopControls.dndStatus
-                detail: SettingsToggle {
-                    Accessible.name: qsTr("Do Not Disturb")
-                    checked: DesktopControls.doNotDisturb
-                    onToggled: DesktopControls.setDndEnabled(checked)
+            SettingsGroup {
+                surface: root.card
+                rule: root.rule
+                SettingRow {
+                    grouped: true
+                    objectName: "do-not-disturb"
+                    label: qsTr("Do Not Disturb")
+                    description: DesktopControls.dndStatus
+                    detail: SettingsToggle {
+                        Accessible.name: qsTr("Do Not Disturb")
+                        checked: DesktopControls.doNotDisturb
+                        onToggled: DesktopControls.setDndEnabled(checked)
+                    }
+                }
+
+                Repeater {
+                    model: [
+                        { key: "autoDndWhileFocusing", row: "auto-dnd-focus", label: qsTr("During Focus Timer"),
+                            description: qsTr("Quiet popups while the timer is running.") },
+                        { key: "autoDndWhileFullscreen", row: "auto-dnd-fullscreen", label: qsTr("During fullscreen"),
+                            description: qsTr("Quiet popups while the focused window is truly fullscreen.") }
+                    ]
+                    delegate: SettingRow {
+                        grouped: true
+                        showDivider: true
+                        id: autoDndRow
+                        required property var modelData
+                        objectName: modelData.row
+                        label: modelData.label
+                        description: modelData.description
+                        detail: SettingsToggle {
+                            Accessible.name: autoDndRow.label
+                            enabled: root.preferences?.editable ?? false
+                            pending: !!root.preferences?.busy
+                            checked: (root.preferences?.draft?.[autoDndRow.modelData.key]
+                                ?? root.preferences?.values?.[autoDndRow.modelData.key]) === true
+                            onToggled: root.preferences?.propose(autoDndRow.modelData.key, checked)
+                        }
+                    }
                 }
             }
-
-            Repeater {
-                model: [
-                    { key: "autoDndWhileFocusing", row: "auto-dnd-focus", label: qsTr("During Focus Timer"),
-                        description: qsTr("Quiet popups while the timer is running.") },
-                    { key: "autoDndWhileFullscreen", row: "auto-dnd-fullscreen", label: qsTr("During fullscreen"),
-                        description: qsTr("Quiet popups while the focused window is truly fullscreen.") }
-                ]
-                delegate: SettingRow {
-                    id: autoDndRow
-                    required property var modelData
-                    objectName: modelData.row
-                    label: modelData.label
-                    description: modelData.description
-                    detail: SettingsToggle {
-                        Accessible.name: autoDndRow.label
-                        enabled: root.preferences?.writable ?? false
-                        checked: root.preferences?.busy && root.preferences.draft?.[autoDndRow.modelData.key] !== undefined
-                            ? root.preferences.draft[autoDndRow.modelData.key]
-                            : root.preferences?.values?.[autoDndRow.modelData.key] === true
-                        onToggled: root.preferences?.propose(autoDndRow.modelData.key, checked)
+            SettingsGroup {
+                surface: root.card
+                rule: root.rule
+                SettingRow {
+                    grouped: true
+                    objectName: "muted-apps"
+                    label: qsTr("Muted apps")
+                    description: qsTr("Mute a group in Alerts to hide its banners and sound. Its history stays available.")
+                }
+                Repeater {
+                    model: Object.keys(root.preferences?.values?.notificationMutes ?? {}).sort()
+                    delegate: SettingRow {
+                        grouped: true
+                        showDivider: true
+                        id: mutedApp
+                        required property string modelData
+                        label: modelData
+                        detail: SettingsActionButton {
+                            text: qsTr("Unmute")
+                            Accessible.name: qsTr("Unmute %1").arg(mutedApp.modelData)
+                            enabled: root.preferences?.editable ?? false
+                            pending: !!root.preferences?.busy
+                            onClicked: {
+                                const next = Object.assign({}, root.preferences.values.notificationMutes);
+                                delete next[mutedApp.modelData];
+                                root.preferences.propose("notificationMutes", next);
+                            }
+                        }
                     }
                 }
             }
@@ -800,7 +767,7 @@ ColumnLayout {
         ColumnLayout {
             spacing: 10
 
-            Label { text: qsTr("Output"); font.pixelSize: 16; font.weight: Font.DemiBold; Accessible.role: Accessible.Heading }
+            SettingsSectionTitle { text: qsTr("Output") }
 
             SettingsGroup {
                 surface: root.card
@@ -845,22 +812,17 @@ ColumnLayout {
                     detail: DeviceChooser { output: true }
                 }
             }
-            Label {
-                font.pixelSize: 16
-                font.weight: Font.DemiBold
-                Accessible.role: Accessible.Heading
-                Layout.topMargin: 10
-                text: qsTr("Input")
-            }
-            SettingRow {
-                objectName: "microphone"
-                stacked: true
-                label: qsTr("Microphone")
-                description: Audio.error || (Audio.micAvailable ? (Audio.source.description || Audio.source.name)
-                    : qsTr("No microphone is available."))
-                detail: ColumnLayout {
-                    ValueControl {
-                        Layout.fillWidth: true
+            SettingsSectionTitle { text: qsTr("Input"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
+            SettingsGroup {
+                surface: root.card
+                rule: root.rule
+                SettingRow {
+                    objectName: "microphone"
+                    grouped: true
+                    label: qsTr("Microphone")
+                    description: Audio.error || (Audio.micAvailable ? (Audio.source.description || Audio.source.name)
+                        : qsTr("No microphone is available."))
+                    detail: ValueControl {
                         controlName: qsTr("Microphone volume")
                         available: Audio.micAvailable
                         busy: Audio.micBusy
@@ -868,12 +830,22 @@ ColumnLayout {
                         observed: Math.round(Audio.micVolume * 100)
                         onCommit: amount => Audio.setMicVolume(amount / 100)
                     }
-                    SettingsActionButton {
+                }
+                SettingRow {
+                    grouped: true
+                    showDivider: true
+                    label: qsTr("Microphone mute")
+                    detail: SettingsActionButton {
                         text: Audio.micMuted ? qsTr("Unmute microphone") : qsTr("Mute microphone")
                         enabled: Audio.micAvailable && !Audio.micBusy
                         onClicked: Audio.toggleMicMute()
                     }
-                    DeviceChooser { output: false; Layout.fillWidth: true; Layout.minimumWidth: 0 }
+                }
+                SettingRow {
+                    grouped: true
+                    showDivider: true
+                    label: qsTr("Input device")
+                    detail: DeviceChooser { output: false }
                 }
             }
         }
@@ -969,22 +941,22 @@ ColumnLayout {
         ColumnLayout {
             id: powerPage
             spacing: 12
-            readonly property var battery: UPower.displayDevice
-            readonly property bool hasBattery: battery && battery.ready && battery.isLaptopBattery && battery.isPresent
+            readonly property var battery: SystemTelemetry.battery
+            readonly property bool hasBattery: SystemTelemetry.hasBattery
             readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
-            readonly property int charge: hasBattery ? Math.round(battery.percentage * 100) : 0
+            readonly property int charge: SystemTelemetry.charge
             property int pendingProfile: -1
             property string profileError: ""
             readonly property var modes: [
                 { profile: PowerProfile.PowerSaver, text: qsTr("Power Saver") },
                 { profile: PowerProfile.Balanced, text: qsTr("Balanced") },
                 { profile: PowerProfile.Performance, text: qsTr("Performance") }
-            ].filter(entry => entry.profile !== PowerProfile.Performance || PowerProfiles.hasPerformanceProfile)
+            ].filter(entry => entry.profile !== PowerProfile.Performance || SystemTelemetry.hasPerformanceProfile)
 
             Connections {
-                target: PowerProfiles
+                target: SystemTelemetry
                 function onProfileChanged(): void {
-                    if (powerPage.pendingProfile !== PowerProfiles.profile) return;
+                    if (powerPage.pendingProfile !== SystemTelemetry.profile) return;
                     powerPage.pendingProfile = -1;
                     profileTimeout.stop();
                 }
@@ -997,46 +969,65 @@ ColumnLayout {
                     powerPage.profileError = qsTr("Could not confirm the power mode.");
                 }
             }
+            readonly property bool profileUnavailable: SystemTelemetry.profileMonitored
+                ? SystemTelemetry.profile < 0 : !!profiles.error
             ReadCommand { id: profiles; argv: ["powerprofilesctl", "get"]; jsonResponse: false }
             ReadCommand { id: inhibit; argv: ["systemd-inhibit", "--version"]; jsonResponse: false }
-            Label {
-                text: qsTr("Battery & performance")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Battery & performance") }
             SettingRow {
                 objectName: "battery"
                 label: qsTr("Battery")
                 description: !powerPage.hasBattery ? qsTr("No battery detected.")
                     : powerPage.charging ? qsTr("Charging")
-                    : UPower.onBattery ? qsTr("On battery") : qsTr("Plugged in")
+                    : SystemTelemetry.usingBattery ? qsTr("On battery") : qsTr("Plugged in")
                 detail: RowLayout {
                     visible: powerPage.hasBattery
-                    ProgressBar { Layout.fillWidth: true; from: 0; to: 100; value: powerPage.charge }
+                    ProgressBar {
+                        id: chargeBar
+                        Layout.fillWidth: true
+                        from: 0
+                        to: 100
+                        value: powerPage.charge
+                        Accessible.name: qsTr("Battery charge")
+                        padding: 0
+                        background: Rectangle {
+                            implicitWidth: 148
+                            implicitHeight: 8
+                            radius: 4
+                            color: Tokens.panelLine
+                        }
+                        contentItem: Item {
+                            Rectangle {
+                                width: parent.width * chargeBar.position
+                                height: parent.height
+                                radius: 4
+                                color: Registry.readable(powerPage.charge <= 15 && !powerPage.charging
+                                    ? Tokens.warning : Tokens.success, Tokens.cardFill, 3)
+                            }
+                        }
+                    }
                     Label { text: qsTr("%1%").arg(powerPage.charge); font.weight: Font.DemiBold }
                 }
             }
             SettingRow {
                 objectName: "power-profile"
                 label: qsTr("Power mode")
-                description: powerPage.profileError || (profiles.error ? qsTr("Power profile service is unavailable.")
+                description: powerPage.profileError || (powerPage.profileUnavailable ? qsTr("Power profile service is unavailable.")
                     : powerPage.pendingProfile >= 0 ? qsTr("Changing power mode…") : qsTr("Balance responsiveness and battery life."))
                 detail: SettingsComboBox {
                     Accessible.name: qsTr("Power mode")
                     model: powerPage.modes
                     textRole: "text"
                     valueRole: "profile"
-                    currentIndex: indexOfValue(PowerProfiles.profile)
-                    displayText: powerPage.modes.find(entry => entry.profile === PowerProfiles.profile)?.text || ""
-                    enabled: !!profiles.value && powerPage.pendingProfile < 0
+                    currentIndex: indexOfValue(SystemTelemetry.profile)
+                    displayText: powerPage.modes.find(entry => entry.profile === SystemTelemetry.profile)?.text || ""
+                    enabled: (SystemTelemetry.profileMonitored ? SystemTelemetry.profile >= 0 : !!profiles.value) && powerPage.pendingProfile < 0
                     onActivated: {
-                        if (currentValue === PowerProfiles.profile) return;
+                        if (currentValue === SystemTelemetry.profile) return;
                         powerPage.profileError = "";
                         powerPage.pendingProfile = currentValue;
                         profileTimeout.restart();
-                        PowerProfiles.profile = currentValue;
+                        SystemTelemetry.setProfile(currentValue);
                     }
                 }
             }
@@ -1046,35 +1037,32 @@ ColumnLayout {
                 description: shellPresentation?.adaptivePresentationStatus ?? qsTr("Full quality — power state unavailable.")
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Adaptive presentation")
-                    enabled: !!root.preferences?.writable
-                    checked: root.preferences?.busy && root.preferences.draft?.adaptivePresentation !== undefined
-                        ? root.preferences.draft.adaptivePresentation
-                        : root.preferences?.values?.adaptivePresentation === true
+                    enabled: !!root.preferences?.editable
+                    pending: !!root.preferences?.busy
+                    checked: (root.preferences?.draft?.adaptivePresentation
+                        ?? root.preferences?.values?.adaptivePresentation) === true
                     onToggled: root.preferences?.propose("adaptivePresentation", checked)
                 }
             }
-            Label {
-                text: qsTr("Sleep & lock")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Sleep & lock"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingRow {
                 objectName: "awake"
                 label: qsTr("Keep awake")
                 description: DesktopControls.caffeineError || (inhibit.error ? qsTr("Idle inhibition is unavailable.")
-                    : qsTr("Temporarily prevent idle sleep."))
+                    : DesktopControls.caffeineActive && DesktopControls.caffeineRemainingSeconds > 0
+                        ? qsTr("Automatic locking paused for %1 more minutes.").arg(Math.ceil(DesktopControls.caffeineRemainingSeconds / 60))
+                    : DesktopControls.caffeineRequested && !DesktopControls.caffeineActive ? qsTr("Requesting inhibitor…")
+                    : qsTr("Temporarily prevent idle dimming, automatic locking and sleep."))
                 detail: SettingsToggle {
                     Accessible.name: qsTr("Keep awake")
                     enabled: !!inhibit.value
-                    checked: DesktopControls.caffeineRequested
+                    checked: DesktopControls.caffeineActive
                     onToggled: DesktopControls.toggleCaffeine()
                 }
             }
             SettingRow {
                 objectName: "lock-idle"
-                stacked: true
+                stacked: width < 640
                 label: qsTr("Lock and idle")
                 description: qsTr("Inspect the active configuration files.")
                 detail: RowLayout {
@@ -1124,8 +1112,9 @@ ColumnLayout {
                     spacing: 6
                     RowLayout {
                         Layout.fillWidth: true
-                        TextField {
+                        SettingsField {
                             id: keyboardFilter
+                            search: true
                             Layout.fillWidth: true
                             placeholderText: qsTr("Filter by name or layout")
                             Accessible.name: placeholderText
@@ -1183,11 +1172,20 @@ ColumnLayout {
                 label: qsTr("Keyboard shortcuts")
                 description: binds.error || (binds.running ? qsTr("Reading shortcut bindings…") : qsTr("Active compositor bindings"))
                 detail: ColumnLayout {
-                    TextField {
-                        id: keyFilter
+                    RowLayout {
                         Layout.fillWidth: true
-                        placeholderText: qsTr("Filter shortcuts")
-                        Accessible.name: placeholderText
+                        SettingsField {
+                            id: keyFilter
+                            search: true
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Filter shortcuts")
+                            Accessible.name: placeholderText
+                        }
+                        SettingsActionButton {
+                            text: qsTr("Refresh shortcuts")
+                            enabled: !binds.running
+                            onClicked: binds.refresh()
+                        }
                     }
                     ListView {
                         id: shortcutList
@@ -1201,7 +1199,9 @@ ColumnLayout {
                             const keys = ["Shift", "Caps Lock", "Ctrl", "Alt", "Mod2", "Mod3", "Super", "Mod5"]
                                 .filter((_, i) => binding.modmask & (1 << i));
                             const key = typeof binding.key === "string" && binding.key ? binding.key
-                                : Number.isInteger(binding.keycode) && binding.keycode > 0 ? "code:" + binding.keycode : "";
+                                : Number.isInteger(binding.keycode) && binding.keycode >= 10 && binding.keycode <= 19
+                                    ? String((binding.keycode - 9) % 10) + " (code:" + binding.keycode + ")"
+                                    : Number.isInteger(binding.keycode) && binding.keycode > 0 ? "code:" + binding.keycode : "";
                             if (!key) return null;
                             const title = typeof binding.description === "string" && binding.description
                                 ? binding.description.slice(0, 160) : binding.dispatcher.slice(0, 100);
@@ -1218,10 +1218,22 @@ ColumnLayout {
                             Label {
                                 Layout.fillWidth: true
                                 text: shortcut.modelData.title
+                                textFormat: Text.PlainText
                                 elide: Text.ElideRight
+                                HoverHandler { id: titleHover }
+                                ToolTip.visible: truncated && titleHover.hovered
+                                ToolTip.text: text
+                                ToolTip.delay: 400
                             }
                             Label {
+                                Layout.maximumWidth: shortcut.width * 0.56
                                 text: shortcut.modelData.combination
+                                textFormat: Text.PlainText
+                                elide: Text.ElideMiddle
+                                HoverHandler { id: chordHover }
+                                ToolTip.visible: truncated && chordHover.hovered
+                                ToolTip.text: text
+                                ToolTip.delay: 400
                                 font.family: "Iosevka Nerd Font Mono"
                                 leftPadding: 8
                                 rightPadding: 8
@@ -1293,6 +1305,12 @@ ColumnLayout {
                 options: FileDialogs.FileDialog.DontConfirmOverwrite
                 onAccepted: root.preferences?.exportCopy(selectedFile.toString())
             }
+            Binding {
+                target: root.shellPresentation
+                property: "settingsPickerOpen"
+                when: !!root.shellPresentation
+                value: importPreferences.visible || exportPreferences.visible
+            }
             property SettingsDialog importReview: SettingsDialog {
                 id: reviewPreferences
                 bodyHeight: Math.min(Math.ceil(reviewRows.implicitHeight), parent
@@ -1328,18 +1346,54 @@ ColumnLayout {
                                 { key: "showExternalActivities", name: qsTr("Tracked tasks") },
                                 { key: "adaptivePresentation", name: qsTr("Adaptive presentation") },
                                 { key: "autoDndWhileFocusing", name: qsTr("DND during Focus Timer") },
-                                { key: "autoDndWhileFullscreen", name: qsTr("DND during fullscreen") }
+                                { key: "autoDndWhileFullscreen", name: qsTr("DND during fullscreen") },
+                                { key: "showMediaQueue", name: qsTr("Play queue") },
+                                { key: "showDock", name: qsTr("Dock") },
+                                { key: "showDesktopWidgets", name: qsTr("Desktop widgets") },
+                                { key: "widgetPlacements", name: qsTr("Widget positions") },
+                                { key: "dashboardLayout", name: qsTr("Home layout") },
+                                { key: "notificationMutes", name: qsTr("Muted apps") },
+                                { key: "showTray", name: qsTr("System tray") },
+                                { key: "showConnectivity", name: qsTr("Connection status") },
+                                { key: "showBattery", name: qsTr("Battery indicator") },
+                                { key: "showClockSeconds", name: qsTr("Clock seconds") },
+                                { key: "islandShelf", name: qsTr("Island shelf") },
+                                { key: "idleIslandAutoHide", name: qsTr("Hide idle Island") },
+                                { key: "showMediaPreview", name: qsTr("Media preview") },
+                                { key: "volumeOsd", name: qsTr("Volume feedback") },
+                                { key: "brightnessOsd", name: qsTr("Brightness feedback") },
+                                { key: "microphoneOsd", name: qsTr("Microphone feedback") },
+                                { key: "dashboardTab", name: qsTr("Control Center opening tab") }
                             ]
                             delegate: Label {
                                 required property var modelData
-                                readonly property bool current: root.preferences?.values?.[modelData.key] === true
-                                readonly property bool imported: root.preferences?.importPreview?.values?.[modelData.key] === true
+                                function formatPreference(value): string {
+                                    if (modelData.key === "widgetPlacements")
+                                        return value?.map(r => qsTr("%1 on %2 (%3, %4) %5 × %6").arg(r.kind)
+                                            .arg(r.output || qsTr("primary")).arg(r.x).arg(r.y).arg(r.width).arg(r.height))
+                                            .join(", ") || qsTr("Default");
+                                    if (modelData.key === "dashboardLayout" && value) {
+                                        const labels = (ids, hidden) => ids.map(id => hidden.includes(id)
+                                            ? qsTr("%1 (hidden)").arg(id) : id).join(", ");
+                                        return qsTr("%1 • Cards %2 • Controls %3").arg(value.homePreset)
+                                            .arg(labels(value.cardOrder, value.hiddenCards))
+                                            .arg(labels(value.controlOrder, value.hiddenControls));
+                                    }
+                                    if (modelData.key === "notificationMutes")
+                                        return Object.keys(value ?? {}).sort().join(", ") || qsTr("None");
+                                    if (modelData.key !== "dashboardTab") return value ? qsTr("on") : qsTr("off");
+                                    return ({ Home: qsTr("Home"), Notifications: qsTr("Alerts"), System: qsTr("System"),
+                                        Power: qsTr("Power"), Config: qsTr("Config") })[value] ?? qsTr("Home");
+                                }
+                                readonly property string current: formatPreference(root.preferences?.values?.[modelData.key])
+                                readonly property string imported: formatPreference(root.preferences?.importPreview?.values?.[modelData.key])
                                 Layout.fillWidth: true
                                 wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
                                 text: current === imported ? qsTr("%1 stays %2").arg(modelData.name)
-                                    .arg(current ? qsTr("on") : qsTr("off"))
+                                    .arg(current)
                                     : qsTr("%1 changes from %2 to %3").arg(modelData.name)
-                                        .arg(current ? qsTr("on") : qsTr("off")).arg(imported ? qsTr("on") : qsTr("off"))
+                                        .arg(current).arg(imported)
                             }
                         }
                     }
@@ -1362,7 +1416,7 @@ ColumnLayout {
                 title: qsTr("Restore previous preferences?")
                 standardButtons: Dialog.Ok | Dialog.Cancel
                 contentItem: Label {
-                    text: qsTr("This restores only Rice Settings layout, animation, adaptive presentation, and notification preferences.")
+                    text: qsTr("Restore the previous saved preferences for layout, appearance, desktop shell, and notifications.")
                     wrapMode: Text.Wrap
                 }
                 onAccepted: root.preferences?.restore()
@@ -1384,13 +1438,7 @@ ColumnLayout {
                     }
                 }
             }
-            Label {
-                text: qsTr("System status")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("System status") }
             SettingRow {
                 objectName: "diagnostics"
                 stacked: true
@@ -1433,17 +1481,11 @@ ColumnLayout {
                     }
                 }
             }
-            Label {
-                text: qsTr("Preferences & backups")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Preferences & backups"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             SettingRow {
                 objectName: "settings-preferences"
                 label: qsTr("Settings preferences")
-                description: root.preferences?.issue || qsTr("Restore the previous saved layout, animation, adaptive presentation, and notification preferences.")
+                description: qsTr("Restore the previous saved preferences for layout, appearance, desktop shell, and notifications.")
                 detail: RowLayout {
                     SettingsActionButton {
                         text: qsTr("Re-read")
@@ -1459,13 +1501,14 @@ ColumnLayout {
             }
             SettingRow {
                 objectName: "preference-copies"
-                stacked: true
+                stacked: width < 610 && !!root.preferences?.importPreview
                 label: qsTr("Import and export preferences")
                 description: qsTr("Save layout and animation options to JSON, or preview changes from a saved copy.")
                 detail: RowLayout {
                     SettingsActionButton {
                         text: qsTr("Import…")
-                        enabled: !!root.preferences?.writable
+                        enabled: !!root.preferences?.editable
+                        pending: !!root.preferences?.busy
                         onClicked: importPreferences.open()
                     }
                     SettingsActionButton {
@@ -1480,13 +1523,7 @@ ColumnLayout {
                     }
                 }
             }
-            Label {
-                text: qsTr("Maintenance actions")
-                font.pixelSize: 14
-                font.weight: Font.DemiBold
-                color: Registry.readable(Tokens.text_secondary, Tokens.background, 4.5)
-                Accessible.role: Accessible.Heading
-            }
+            SettingsSectionTitle { text: qsTr("Maintenance actions"); Layout.topMargin: root.compact ? Tokens.spaceXs : Tokens.spaceSm }
             Repeater {
                 model: maintenancePage.actions
                 delegate: SettingRow {
@@ -1524,7 +1561,7 @@ ColumnLayout {
         property bool showHeading: true
         property bool grouped: false
         property bool showDivider: false
-        readonly property bool rowFocused: row.activeFocus && row.Window.window?.activeFocusItem === row
+        readonly property bool rowFocused: row.activeFocus && row.Window.window?.activeFocusItem === row && !root.preferences?.busy
         readonly property bool sideBySide: !stacked && !!detail && width >= 470
         Layout.fillWidth: true
         implicitHeight: grouped
@@ -1545,8 +1582,8 @@ ColumnLayout {
         Rectangle {
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.leftMargin: 1
-            anchors.rightMargin: 1
+            anchors.leftMargin: Tokens.spaceLg
+            anchors.rightMargin: Tokens.spaceLg
             height: 1
             visible: row.showDivider && !row.rowFocused
             color: root.rule
@@ -1590,7 +1627,7 @@ ColumnLayout {
                 Layout.fillWidth: !row.sideBySide
                 Layout.minimumWidth: 0
                 Layout.preferredWidth: row.sideBySide && row.detail
-                    ? Math.min(body.width * 0.48, Math.max(100, row.detail.implicitWidth)) : -1
+                    ? Math.min(body.width * 0.54, row.detail.implicitWidth) : -1
                 implicitHeight: row.detail ? row.detail.implicitHeight : 0
                 onWidthChanged: if (row.detail) row.detail.width = width
                 Component.onCompleted: if (row.detail) {
@@ -1722,6 +1759,7 @@ ColumnLayout {
 
         function refresh(): void {
             if (running) return;
+            value = null;
             buffer = "";
             error = "";
             running = true;

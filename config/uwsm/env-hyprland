@@ -1,4 +1,5 @@
-# Use Intel GPU if symlink is configured, otherwise fallback to Hyprland auto-detection
+# Only select a present Intel device. The optional gpu/nvidia link can be
+# dangling on Intel-only hosts and must not be included in AQ_DRM_DEVICES.
 if [ -e "$HOME/.config/hypr/gpu/intel" ]; then
     export AQ_DRM_DEVICES="$HOME/.config/hypr/gpu/intel"
 fi

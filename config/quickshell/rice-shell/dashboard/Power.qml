@@ -5,26 +5,27 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import Quickshell.Services.UPower
 import "material"
+import "../services"
 
 Item {
     id: root
     implicitWidth: 860
     implicitHeight: powerGrid.implicitHeight
     readonly property bool stacked: width < 620
-    readonly property var battery: UPower.displayDevice
-    readonly property var laptopBatteries: UPower.devices.values.filter(device =>
+    readonly property var battery: SystemTelemetry.battery
+    readonly property var laptopBatteries: !hasBattery ? [] : UPower.devices.values.filter(device =>
         device.ready && device.isLaptopBattery && device.isPresent)
     readonly property var healthDevice: laptopBatteries.length === 1 ? laptopBatteries[0] : battery
-    readonly property bool hasBattery: battery.ready && battery.isLaptopBattery && battery.isPresent
+    readonly property bool hasBattery: SystemTelemetry.hasBattery
     readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
-    readonly property int charge: hasBattery ? Math.round(Math.max(0, Math.min(1, battery.percentage)) * 100) : 0
-    readonly property color chargeColor: UPower.onBattery && charge <= 20 ? Tokens.danger : Tokens.accent
+    readonly property int charge: SystemTelemetry.charge
+    readonly property color chargeColor: SystemTelemetry.usingBattery && charge <= 20 ? Tokens.danger : Tokens.accent
     readonly property color cardColor: Tokens.dashboardCard
     readonly property string batteryStatus: !hasBattery ? qsTr("No battery detected")
         : charging ? qsTr("Charging")
         : battery.state === UPowerDeviceState.FullyCharged ? qsTr("Fully charged")
         : battery.state === UPowerDeviceState.PendingCharge ? qsTr("Plugged in · Not charging")
-        : UPower.onBattery ? qsTr("On battery") : qsTr("Plugged in")
+        : SystemTelemetry.usingBattery ? qsTr("On battery") : qsTr("Plugged in")
     readonly property string estimate: {
         if (!hasBattery) return qsTr("Power modes are still available on AC power.");
         const seconds = charging ? battery.timeToFull : battery.timeToEmpty;
@@ -39,18 +40,18 @@ Item {
     property string profileError: ""
 
     function selectProfile(profile: int): void {
-        if (pendingProfile !== -1 || profile === PowerProfiles.profile) return;
-        if (profile === PowerProfile.Performance && !PowerProfiles.hasPerformanceProfile) return;
+        if (pendingProfile !== -1 || SystemTelemetry.profile < 0 || profile === SystemTelemetry.profile) return;
+        if (profile === PowerProfile.Performance && !SystemTelemetry.hasPerformanceProfile) return;
         profileError = "";
         pendingProfile = profile;
         profileTimeout.restart();
-        PowerProfiles.profile = profile;
+        SystemTelemetry.setProfile(profile);
     }
 
     Connections {
-        target: PowerProfiles
+        target: SystemTelemetry
         function onProfileChanged(): void {
-            if (root.pendingProfile === PowerProfiles.profile) {
+            if (root.pendingProfile === SystemTelemetry.profile) {
                 root.pendingProfile = -1;
                 profileTimeout.stop();
             }
@@ -60,7 +61,7 @@ Item {
         id: profileTimeout
         interval: 5000
         onTriggered: {
-            if (root.pendingProfile !== PowerProfiles.profile)
+            if (root.pendingProfile !== SystemTelemetry.profile)
                 root.profileError = qsTr("Could not change power mode. Please try again.");
             root.pendingProfile = -1;
         }
@@ -100,10 +101,10 @@ Item {
                     }
                     Text {
                         visible: root.hasBattery
-                        text: UPower.onBattery ? qsTr("Discharging") : qsTr("AC connected")
+                        text: SystemTelemetry.usingBattery ? qsTr("Discharging") : qsTr("AC connected")
                         font.family: Tokens.fontFamily
                         font.pixelSize: Tokens.textSmall
-                        color: UPower.onBattery ? Tokens.text_secondary : Tokens.accent
+                        color: SystemTelemetry.usingBattery ? Tokens.text_secondary : Tokens.accent
                     }
                 }
                 GridLayout {
@@ -207,13 +208,13 @@ Item {
 
                     Repeater {
                         model: [
-                            { label: qsTr("Power rate"), value: qsTr("%1 W").arg(Math.abs(root.battery.changeRate).toFixed(1)) },
+                            { label: qsTr("Power rate"), value: qsTr("%1 W").arg(Math.abs(root.battery.changeRate).toLocaleString(Qt.locale(), "f", 1)) },
                             { label: qsTr("Battery health"), value: root.healthDevice.healthSupported
                                 ? qsTr("%1%").arg(Math.round(root.healthDevice.healthPercentage)) : "—" },
                             { label: qsTr("Stored energy"), value: root.battery.energy > 0
-                                ? qsTr("%1 Wh").arg(root.battery.energy.toFixed(1)) : "—" },
+                                ? qsTr("%1 Wh").arg(root.battery.energy.toLocaleString(Qt.locale(), "f", 1)) : "—" },
                             { label: qsTr("Full capacity"), value: root.battery.energyCapacity > 0
-                                ? qsTr("%1 Wh").arg(root.battery.energyCapacity.toFixed(1)) : "—" }
+                                ? qsTr("%1 Wh").arg(root.battery.energyCapacity.toLocaleString(Qt.locale(), "f", 1)) : "—" }
                         ]
 
                         delegate: ColumnLayout {
@@ -308,7 +309,8 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("Choose how your laptop uses energy.")
+                    text: SystemTelemetry.profile < 0 ? qsTr("Power profile service is unavailable.")
+                        : qsTr("Choose how your laptop uses energy.")
                     font.family: Tokens.fontFamily
                     font.pixelSize: Tokens.textSmall
                     color: Tokens.text_secondary
@@ -326,9 +328,9 @@ Item {
                     delegate: Rectangle {
                         id: mode
                         required property var modelData
-                        readonly property bool selected: PowerProfiles.profile === modelData.profile
-                        readonly property bool supported: modelData.profile !== PowerProfile.Performance
-                            || PowerProfiles.hasPerformanceProfile
+                        readonly property bool selected: SystemTelemetry.profile === modelData.profile
+                        readonly property bool supported: SystemTelemetry.profile >= 0
+                            && (modelData.profile !== PowerProfile.Performance || SystemTelemetry.hasPerformanceProfile)
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: modeContent.implicitHeight + 24

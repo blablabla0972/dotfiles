@@ -8,8 +8,11 @@
 -- })
 
 hl.monitor({
-    output    = MONITOR1,
+    output    = "",
     mode      = "preferred",
     position  = "auto",
     scale     = "auto",
 })
+if MONITOR1 and MONITOR1 ~= "" then
+    hl.monitor({ output = MONITOR1, mode = "preferred", position = "auto", scale = "auto" })
+end

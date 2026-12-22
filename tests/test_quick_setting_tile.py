@@ -9,7 +9,7 @@ import unittest
 
 
 DASHBOARD = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/dashboard"
-RUNNER = shutil.which("qmltestrunner") or shutil.which("/usr/lib/qt6/bin/qmltestrunner")
+RUNNER = shutil.which("/usr/lib/qt6/bin/qmltestrunner") or shutil.which("qmltestrunner")
 
 
 @unittest.skipUnless(RUNNER, "Qt Quick Test runner required")

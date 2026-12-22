@@ -37,7 +37,8 @@ ShellRoot {
         }
         readonly property var dashboardDimensions: IslandState.dashboardGeometry(targetScreen.width, targetScreen.height, 7)
         readonly property var dashboard: ({ drawerOffsetDistance: dashboardDimensions.sideBySide ? 156 : 0 })
-        readonly property var currentDims: IslandState.targetDimensions(activeMode)
+        readonly property var currentDims: activeMode === IslandState.State.POWER_MENU
+            ? ({ width: 512, height: 216, radius: 26 }) : IslandState.targetDimensions(activeMode)
         QtObject {
             id: islandShape
             property bool morphing: false
@@ -47,6 +48,10 @@ ShellRoot {
         readonly property int extraTopGap: 12
         readonly property real targetTopGap: activeMode === IslandState.State.OSD ? 6.52 : 6
         property string activeMode: IslandState.State.IDLE
+        readonly property bool expandedCard: activeMode === IslandState.State.EXPANDED
+            || activeMode === IslandState.State.ACTIVITY_EXPANDED
+        property bool trayOpen: false
+        property bool showingShelf: false
         property bool hasMedia: false
         property bool dashboardShowing: false
         property var samples: []
@@ -97,6 +102,13 @@ ShellRoot {
                         islandWindow.activeMode = IslandState.State.ACTIVITY_EXPANDED;
                         break;
                     case 8:
+                        islandWindow.showingShelf = true;
+                        break;
+                    case 9:
+                        islandWindow.hasMedia = true;
+                        islandWindow.activeMode = IslandState.State.POWER_MENU;
+                        break;
+                    case 10:
                         console.log("LAYER_BOUNDS:" + JSON.stringify(islandWindow.samples));
                         Qt.quit();
                         return;
@@ -123,7 +135,8 @@ ShellRoot {
         lines = [line.split("LAYER_BOUNDS:", 1)[1] for line in result.stdout.splitlines()
                  if "LAYER_BOUNDS:" in line]
         self.assertEqual(len(lines), 1, result.stdout[-1800:])
-        idle, osd, dashboard, closing, reversed_motion, settled, media, narrow, activity = json.loads(lines[0])
+        idle, osd, dashboard, closing, reversed_motion, settled, media, narrow, activity, shelf, power = json.loads(lines[0])
+        self.assertEqual(power, [*narrow[:3], 254])
         # Hyprland can scale a previous buffer as the layer resizes. A fixed
         # QML center alone cannot prevent a horizontal jump in that frame.
         for sample in (idle, osd, dashboard, closing, reversed_motion, settled, media):
@@ -137,3 +150,5 @@ ShellRoot {
         self.assertLessEqual(narrow[0] + narrow[2], 1101)
         self.assertEqual(activity[:3], narrow[:3])
         self.assertGreaterEqual(activity[3], 206)
+        self.assertEqual(shelf[:3], activity[:3])
+        self.assertEqual(shelf, activity, "The hidden shortcut bar must not reserve a layer strip")

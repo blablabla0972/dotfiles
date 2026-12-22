@@ -14,10 +14,26 @@ function scheduled(now, start, end) {
 }
 
 function nextBoundary(now, start, end) {
-    return Math.min(...[start, end].map(minutes => {
-        const date = new Date(now.getTime());
-        date.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
-        if (date <= now) date.setDate(date.getDate() + 1);
-        return date.getTime();
-    }));
+    // Walk elapsed minutes so a skipped or repeated civil hour agrees with scheduled().
+    const state = scheduled(now, start, end);
+    const minuteMs = 60000;
+    const first = Math.floor(now.getTime() / minuteMs) * minuteMs + minuteMs;
+    for (let candidate = first; candidate < first + 2880 * minuteMs; candidate += minuteMs) {
+        if (scheduled(new Date(candidate), start, end) !== state) return candidate;
+    }
+    return 0;
+}
+
+function awakeDeadline(now, minutes) {
+    if (!Number.isFinite(now) || now < 0 || ![0, 15, 30, 60].includes(minutes)) return -1;
+    return minutes === 0 ? 0 : now + minutes * 60000;
+}
+
+function restoreAwakeDeadline(boot, savedBoot, deadline, now) {
+    if (!boot || boot !== savedBoot || !Number.isFinite(now) || now < 0) return -1;
+    return deadline === 0 || (Number.isFinite(deadline) && deadline > now) ? deadline : -1;
+}
+
+function awakeRemaining(deadline, now) {
+    return deadline === 0 ? -1 : Math.max(0, Math.ceil((deadline - now) / 1000));
 }

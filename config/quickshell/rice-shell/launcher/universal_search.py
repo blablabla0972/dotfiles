@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Local-only search and preview for the Rice Launcher."""
 import base64
+import fcntl
 import json
 import mimetypes
 import os
 import re
 import resource
+import select
+import time
 import shutil
 import signal
 import stat
@@ -13,30 +16,22 @@ import subprocess
 import sys
 import unicodedata
 import xml.etree.ElementTree as ET
+import zipfile
 from codecs import utf_8_decode
-from contextlib import suppress
+from contextlib import ExitStack, closing, contextmanager, suppress
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 from platform import freedesktop_os_release
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 from urllib.parse import unquote, urlsplit
 
-HOME = Path.home().resolve()
-ALLOWED_ROOTS = (HOME, Path("/mnt"), Path("/media"), Path("/run/media") / HOME.name)
-HIDDEN_PATH = re.compile(
-    r"(?:^|/)\.|(?:^|[/_.\- ])(?:credentials?|secrets?|passwords?|passkeys?|tokens?|private[-_ ]?keys?|"
-    r"api[-_ ]?keys?|id[-_]?(?:rsa|ed25519|ecdsa|dsa)|keyrings?)(?:$|[/_.\- ])"
-    r"|\.(?:pem|p12|pfx|kdbx|key|jks|keystore|gpg|age)(?:$|/)", re.I)
-SECRET_TEXT = re.compile(
-    r"-----BEGIN [^-\n]{0,40}PRIVATE KEY-----|\b(?:gh[pousr]_[\w]{12,}|github_pat_[\w]{12,}|"
-    r"AKIA[A-Z0-9]{16}|sk-[\w-]{16,}|xox[baprs]-[\w-]{10,}|eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+)\b"
-    r"|\b(?:password|passwd|client[_ -]?secret|api[_ -]?key|access[_ -]?token|authorization)\s*[:=]"
-    r"|\bBearer\s+[\w.\-]{8,}", re.I)
-TEXT_LIMIT = 16384
-TEXT_SUFFIXES = {".txt", ".md", ".log", ".json", ".js", ".ts", ".qml", ".py", ".sh", ".c",
-                 ".h", ".cpp", ".rs", ".lua", ".toml", ".yaml", ".yml", ".xml", ".html", ".css", ".csv"}
-TEXT_EDITOR = shutil.which("gnome-text-editor")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services"))
+from local_file_policy import (
+    HOME, SECRET_TEXT, TEXT_LIMIT, TEXT_SUFFIXES, TEXT_EDITOR, allowed,
+    file_exclusions, file_identity, file_row, file_target, file_version, read_regular,
+)
+
 CATEGORY_DIRS = ("Documents", "Download", "Downloads", "Desktop", "Projects", "Pictures",
                  "Music", "Videos", "Public", "Templates")
 
@@ -53,56 +48,20 @@ def command(args, limit=.7):
     except subprocess.TimeoutExpired as error:
         return error.stdout or b"", -1
 
-def allowed(path, exclusions, strict=True):
-    if not path.is_absolute() or re.search(r"[\x00-\x1f]", str(path)):
-        return None
-    try:
-        lexical = Path(os.path.normpath(path))
-        if HIDDEN_PATH.search(str(lexical)):
-            return None
-        real = lexical.resolve(strict=strict)
-        if not any(real.is_relative_to(root) for root in ALLOWED_ROOTS):
-            return None
-        if real != lexical and HIDDEN_PATH.search(str(real)):
-            return None
-        blocked = any(real.is_relative_to(p) or (real != lexical and lexical.is_relative_to(p)) for p in exclusions)
-        return None if blocked else real
-    except (RuntimeError, OSError, ValueError):
-        return None
+def preview_row(path, kind, exclusions):
+    row = file_row(path, kind, exclusions)
+    if row:
+        with suppress(OSError):
+            info = Path(row["path"]).stat()
+            if file_identity(info) == row["identity"]:
+                row["fileVersion"] = file_version(info)
+                return row
+    return None
 
-def file_identity(info):
-    return f"{info.st_dev}:{info.st_ino}"
-
-
-def read_regular(path, maximum, flags=0, identity=None):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | flags), "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if stat.S_ISREG(info.st_mode) and (identity is None or identity == file_identity(info)):
-            return stream.read(maximum)
-        return None
-
-
-def file_row(path, kind, exclusions):
-    real = allowed(path, exclusions)
-    if not real:
-        return None
-    try:
-        info = real.stat()
-    except OSError:
-        return None
-    folder = stat.S_ISDIR(info.st_mode)
-    if not folder and not stat.S_ISREG(info.st_mode):
-        return None
-    if (kind == "folders" and not folder) or (kind in {"recent", "files"} and folder):
-        return None
-    return {"kind": "folders" if folder else kind if kind == "recent" else "files", "path": str(real),
-            "originPath": str(path) if path != real else None, "identity": file_identity(info),
-            "name": path.name or "/", "comment": str(path.parent), "directory": folder,
-            "editor": TEXT_EDITOR if not folder and path.suffix.lower() in TEXT_SUFFIXES else None}
 
 def file_rows(paths, kind, exclusions):
     for path in paths:
-        row = file_row(path, kind, exclusions)
+        row = preview_row(path, kind, exclusions)
         if row:
             yield row["path"], row
 
@@ -123,8 +82,27 @@ def fd_pattern(term):
     return "".join(escaped)
 
 def result_paths(args, timeout):
-    data, _ = command(args, timeout)
-    return (Path(os.fsdecode(raw)) for raw in data.split(b"\0") if raw)
+    # Count only usable matches. Stream NUL-delimited records so an ignored
+    # subtree cannot consume a provider quota or force an unbounded capture.
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        try:
+            pending = b""
+            while (left := deadline - time.monotonic()) > 0:
+                if not select.select([proc.stdout], [], [], left)[0]:
+                    break
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                *records, pending = (pending + chunk).split(b"\0")
+                if len(pending) > 65536:
+                    break
+                for raw in records:
+                    if raw:
+                        yield Path(os.fsdecode(raw))
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 def home_may_match(term):
     # A negative check is enough to skip fd; positive entries still honor its ignore rules.
@@ -145,14 +123,16 @@ def find_files(query, terms, kind, exclusions, explicit):
     if shutil.which("plocate") and all(len(term) >= 3 for term in terms):
         prefix = os.path.commonpath((HOME, *roots)).rstrip("/")
         scope = [prefix + "/*"] if prefix and not any(char in prefix for char in "*?[\\") else []
-        indexed = result_paths(["plocate", "-i", "-0", "-l", "160", "--", *scope, *terms], .25)
-        rows.update(file_rows((path for path in indexed if path.parent == HOME
-                               or any(path.is_relative_to(root) for root in roots)), kind, exclusions))
-    if len(rows) < 8 and shutil.which("fd") and (explicit or len(query) >= 3):
+        indexed = result_paths(["plocate", "-i", "-0", "--", *scope, *terms], .25)
+        with closing(indexed):
+            eligible = (path for path in indexed if not any(path.is_relative_to(skip) for skip in exclusions)
+                        and (path.parent == HOME or any(path.is_relative_to(root) for root in roots)))
+            rows.update(islice(file_rows(eligible, kind, exclusions), 100))
+    if shutil.which("fd") and (explicit or len(query) >= 3):
         # The index can miss new and accent-normalized names.
         anchor = max(terms, key=len)
         pattern = fd_pattern(anchor)
-        flags = ["fd", "-i", "-0", "-j", "4", "--max-results", "120",
+        flags = ["fd", "-i", "-0", "-j", "4",
                  "--exclude", "node_modules", "--exclude", "vendor", "--exclude", "target"]
         flags += {"files": ["-t", "f"], "folders": ["-t", "d"]}.get(kind, [])
         if "/" in query or " " in query:
@@ -165,7 +145,11 @@ def find_files(query, terms, kind, exclusions, explicit):
                 continue
             paths = result_paths([*flags, "--max-depth", depth, "--", pattern, *map(str, search_roots)], .45)
             normalized = ((path, normalize(str(path))) for path in paths)
-            rows.update(file_rows((path for path, name in normalized if all(term in name for term in terms)), kind, exclusions))
+            eligible = (path for path, name in normalized if all(term in name for term in terms)
+                        and not any(path.is_relative_to(skip) for skip in exclusions))
+            with closing(paths):
+                live = dict(islice(file_rows(eligible, kind, exclusions), 100))
+            rows = {**live, **rows}
     return list(rows.values())[:100]
 
 def navigate(query, exclusions):
@@ -173,7 +157,7 @@ def navigate(query, exclusions):
     if not allowed(path, exclusions, strict=False):
         return []
     safe_folder = allowed(path if query.endswith("/") else path.parent, exclusions)
-    selected = file_row(path, "path", exclusions)
+    selected = preview_row(path, "path", exclusions)
     rows = [selected] if selected else []
     if not safe_folder or not safe_folder.is_dir():
         return rows
@@ -233,18 +217,6 @@ def listed_rows(kind, term):
         name, detail = (value, f"PID {key}") if process else (key, value)
         if term in normalize(name) or (process and term in key):
             yield {"kind": kind, "key": key, "name": name, "comment": detail}
-
-
-def file_target(request, exclusions):
-    origin = request.get("originPath")
-    path = allowed(Path(origin or request["path"]), exclusions)
-    if path is None or (origin and path != Path(request["path"])):
-        raise FileNotFoundError
-    info = path.stat()
-    identity = request.get("identity")
-    if (identity and identity != file_identity(info)) or not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
-        raise FileNotFoundError
-    return path, info
 
 
 def clipboard_text(path, info):
@@ -316,7 +288,9 @@ def file_action(request, exclusions):
                 with suppress(GLib.Error):
                     if app.launch([Gio.File.new_for_path(str(path))], None):
                         return {"ok": True}
-        elif operation == "save-link":
+        elif operation in {"save-link", "add-to-tray"}:
+            if operation == "add-to-tray" and request.get("fileVersion") not in (None, file_version(info)):
+                raise FileNotFoundError
             return {"ok": True}
         elif operation == "find" or operation == "browse" and folder:
             return {"ok": True, "browse": str(path).rstrip("/") + "/" if folder else str(path)}
@@ -346,7 +320,158 @@ def file_action(request, exclusions):
     return {"error": "This file action is unavailable"}
 
 
-def preview(request, exclusions):
+MEDIA_MAX = 256 * 1024 * 1024
+IMAGE_CODERS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP",
+                "image/gif": "GIF", "image/bmp": "BMP"}
+
+
+def bounded_command(args, seconds, limit):
+    deadline = time.monotonic() + seconds
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, start_new_session=True,
+                          env=dict(os.environ, LC_ALL="C")) as proc:
+        try:
+            data = bytearray()
+            while len(data) <= limit:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([proc.stdout], [], [], left)[0]:
+                    raise TimeoutError
+                chunk = os.read(proc.stdout.fileno(), min(65536, limit + 1 - len(data)))
+                if not chunk:
+                    return bytes(data), proc.wait(timeout=max(0, deadline - time.monotonic()))
+                data.extend(chunk)
+            return b"", 1
+        except (TimeoutError, subprocess.TimeoutExpired):
+            return b"", -1
+        finally:
+            if proc.returncode is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+
+
+@contextmanager
+def preview_source(path, info, request, exclusions):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
+        version = file_version(info)
+        opened = os.fstat(source.fileno())
+        if not stat.S_ISREG(opened.st_mode) or file_version(opened) != version:
+            raise FileNotFoundError
+        yield source
+        current, latest = file_target(request, exclusions)
+        if current != path or file_version(latest) != version or file_version(os.fstat(source.fileno())) != version:
+            raise FileNotFoundError
+
+
+def snapshot_file(path, info, request, exclusions, target, maximum, seconds):
+    deadline = time.monotonic() + seconds
+    with preview_source(path, info, request, exclusions) as source, target.open("xb") as snapshot:
+        os.fchmod(snapshot.fileno(), 0o600)
+        size = 0
+        while chunk := source.read(1024 * 1024):
+            size += len(chunk)
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            if size > maximum or size > info.st_size:
+                raise FileNotFoundError
+            snapshot.write(chunk)
+        if size != info.st_size:
+            raise FileNotFoundError
+
+
+@contextmanager
+def media_slot():
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    info = runtime.lstat()
+    if not runtime.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise OSError("Private runtime unavailable")
+    for index in range(2):
+        slot = runtime / f"rice-quick-look-{index}"
+        slot.mkdir(mode=0o700, exist_ok=True)
+        try:
+            fd = os.open(slot, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            continue
+        try:
+            info = os.fstat(fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                continue
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            # Reclaim only our old snapshot after a killed worker, never an unrelated tree.
+            for old in slot.glob("source-????????"):
+                if not stat.S_ISDIR(old.lstat().st_mode):
+                    continue
+                for media in old.glob("media.*"):
+                    if stat.S_ISREG(media.lstat().st_mode):
+                        media.unlink()
+                old.rmdir()
+            with TemporaryDirectory(prefix="source-", dir=slot) as private:
+                yield Path(private)
+            return
+        finally:
+            os.close(fd)
+    raise BlockingIOError
+
+
+def media_kind(snapshot):
+    args = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+            "-format_whitelist", "wav,flac,ogg,mp3,mov,matroska,webm",
+            "-show_entries", "stream=codec_type:stream_disposition=attached_pic",
+            "-of", "json", str(snapshot)]
+    data, status = bounded_command(args, .4, 8192)
+    if not status:
+        streams = json.loads(data).get("streams", [])
+        if any(item["codec_type"] == "video" and not item.get("disposition", {}).get("attached_pic") for item in streams):
+            return "video"
+        if any(item["codec_type"] == "audio" for item in streams):
+            return "audio"
+    return None
+
+
+def archive_listing(source, info, result):
+    if info.st_size > 4 * 1024 * 1024:
+        return dict(result, error="Archive is too large to list")
+    try:
+        with zipfile.ZipFile(source) as archive:
+            members = archive.infolist()
+            names = [re.sub(r"[\x00-\x1f\x7f]", " ", member.filename[:256]) for member in members[:48]]
+    except (OSError, zipfile.BadZipFile, NotImplementedError):
+        return dict(result, error="Archive listing unavailable")
+    return dict(result, text="\n".join(names), truncated=len(members) > len(names))
+
+def render_image(path, info, request, exclusions, mime, page, result):
+    pdf = mime == "application/pdf"
+    maximum = 20_000_000 if pdf else 12_000_000
+    if info.st_size > maximum or (pdf and not all(map(shutil.which, ("pdfinfo", "pdftoppm")))) or (
+            not pdf and (mime not in IMAGE_CODERS or not shutil.which("magick"))):
+        return dict(result, error="Preview unavailable for this file size, type or renderer")
+    with TemporaryDirectory(prefix="rice-preview-") as private:
+        snapshot = Path(private) / ("input.pdf" if pdf else "input")
+        snapshot_file(path, info, request, exclusions, snapshot, maximum, 1.25)
+        if pdf:
+            meta, status = bounded_command(["pdfinfo", str(snapshot)], .7, 4096)
+            pages = re.search(rb"^Pages:\s+([1-9][0-9]{0,8})[ \t]*$", meta, re.M)
+            if status or not pages:
+                return dict(result, error="Preview timed out" if status == -1 else "Preview rendering failed")
+            count = int(pages[1])
+            if page > count:
+                return dict(result, pages=count, error="PDF page out of range")
+            result.update(page=page, pages=count)
+            args = ["pdftoppm", "-f", str(page), "-l", str(page), "-scale-to", "440",
+                    "-png", "-singlefile", str(snapshot)]
+        else:
+            args = ["magick", "-limit", "thread", "1", "-limit", "memory", "48MiB", "-limit", "map", "48MiB",
+                    "-limit", "disk", "0", f"{IMAGE_CODERS[mime]}:{snapshot}[0]", "-auto-orient",
+                    "-thumbnail", "480x360>", "-strip", "png:-"]
+        png, status = bounded_command(args, 1.25, 650_000)
+    if not status and png.startswith(b"\x89PNG"):
+        return dict(result, image="data:image/png;base64," + base64.b64encode(png).decode("ascii"))
+    return dict(result, error="Preview timed out" if status == -1 else "Preview rendering failed")
+
+
+def preview(request, exclusions, lease=None):
     kind = request["kind"]
     if kind == "system":
         kernel = os.uname()
@@ -359,21 +484,37 @@ def preview(request, exclusions):
             return {"error": "Invalid package"}
         data, code = command(["pacman", "-Qi", "--", name])
         return {"text": data[:TEXT_LIMIT].decode(errors="replace")} if not code else {"error": "Package unavailable"}
+    page = request.get("page", 1)
+    if type(page) is not int or page < 1:
+        return {"error": "Invalid preview page"}
+    result = {}
     try:
         path, info = file_target(request, exclusions)
-    except OSError:
-        return {"error": "File unavailable"}
-    mime = "Folder" if stat.S_ISDIR(info.st_mode) else mimetypes.guess_type(path)[0] or "Unknown type"
-    result = {"detail": f"{path}\n{mime} · {info.st_size:,} bytes"}
-    if stat.S_ISDIR(info.st_mode):
-        return result
-    if mime == "application/pdf" and info.st_size <= 20_000_000 and shutil.which("pdftoppm"):
-        args = ["pdftoppm", "-f", "1", "-l", "1", "-scale-to", "440", "-png", "-singlefile", str(path)]
-    elif mime in {"image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp"} and info.st_size <= 12_000_000 and shutil.which("magick"):
-        args = ["magick", "-limit", "thread", "1", "-limit", "memory", "48MiB", "-limit", "map", "48MiB",
-                "-limit", "disk", "0", str(path) + "[0]", "-auto-orient", "-thumbnail", "480x360>", "-strip", "png:-"]
-    else:
-        raw = read_regular(path, TEXT_LIMIT + 1, os.O_NOFOLLOW, file_identity(info))
+        if request.get("fileVersion") not in (None, file_version(info)):
+            raise FileNotFoundError
+        if request.get("identity") and path != Path(request["path"]):
+            raise FileNotFoundError
+        mime = "Folder" if stat.S_ISDIR(info.st_mode) else mimetypes.guess_type(path)[0] or "Unknown type"
+        result["detail"] = f"{path}\n{mime} · {info.st_size:,} bytes"
+        if stat.S_ISDIR(info.st_mode):
+            return result
+        if mime == "application/pdf" or mime.startswith("image/"):
+            return render_image(path, info, request, exclusions, mime, page, result)
+        if mime.startswith(("audio/", "video/")) or path.suffix.lower() == ".opus":
+            if (lease is None or os.environ.get("RICE_EXTENDED_PREVIEW") == "0"
+                    or info.st_size > MEDIA_MAX or not shutil.which("ffprobe")):
+                return dict(result, error="Media preview unavailable for this file size or type")
+            directory = lease.enter_context(media_slot())
+            snapshot = directory / ("media" + path.suffix.lower())
+            snapshot_file(path, info, request, exclusions, snapshot, MEDIA_MAX, 5)
+            kind = media_kind(snapshot)
+            if not kind:
+                return dict(result, error="Media preview unavailable for this file type")
+            return dict(result, mediaPath=str(snapshot), video=kind == "video")
+        with preview_source(path, info, request, exclusions) as source:
+            if mime == "application/zip":
+                return archive_listing(source, info, result)
+            raw = source.read(TEXT_LIMIT + 1)
         if raw and b"\0" not in raw:
             truncated = len(raw) > TEXT_LIMIT
             with suppress(UnicodeDecodeError):
@@ -381,10 +522,23 @@ def preview(request, exclusions):
                 if text and not SECRET_TEXT.search(text):
                     result.update(text=text, truncated=truncated)
         return result
-    png, status = command(args, 1.25)
-    if not status and png.startswith(b"\x89PNG") and len(png) <= 650_000:
-        result["image"] = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-    return result
+    except FileNotFoundError:
+        return {"error": "File unavailable"}
+    except TimeoutError:
+        return dict(result, error="Preview timed out")
+    except OSError:
+        return dict(result, error="Preview unavailable")
+
+
+def lock_state():
+    try:
+        data, status = bounded_command(["hyprctl", "-j", "locked"], .9, 4096)
+        locked = json.loads(data)
+        if isinstance(locked, dict):
+            locked = locked.get("locked")
+        return locked if not status and type(locked) is bool else None
+    except (OSError, ValueError):
+        return None
 
 
 def calculate(expression):
@@ -420,13 +574,8 @@ def calculate(expression):
 def main(request):
     if "calculate" in request:
         return calculate(request["calculate"])
-    exclusions = {
-        Path(os.path.abspath(Path(item).expanduser())) for item in request.get("exclusions", [])[:64]
-        if isinstance(item, str) and item.startswith(("/", "~/")) and len(item) < 1024
-    }
-    for path in tuple(exclusions):
-        with suppress(OSError, RuntimeError):
-            exclusions.add(path.resolve())
+
+    exclusions = file_exclusions(request.get("exclusions", []))
     if "fileAction" in request:
         return file_action(request, exclusions)
     if request.get("preview"):
@@ -449,18 +598,32 @@ def main(request):
             errors.append(kind)
     return {"rows": rows, "errors": errors}
 
-if __name__ == "__main__":
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
+def run():
+    if "--lock-state" in sys.argv:
+        print(json.dumps(lock_state()), flush=True)
+        return
+    quick_look = "--quick-look" in sys.argv
     for line in iter(lambda: sys.stdin.readline(76000), ""):
-        try:
-            oversized = len(line) == 76000 and not line.endswith("\n")
-            while len(line) == 76000 and not line.endswith("\n"):
-                line = sys.stdin.readline(76000)
-            if oversized:
-                raise ValueError("Request too long")
-            response = main(json.loads(line))
-        except (AttributeError, OSError, ValueError, KeyError, TypeError):
-            response = {"error": "Source unavailable"}
-        print(json.dumps(response), flush=True)
+        with ExitStack() as lease:
+            try:
+                oversized = len(line) == 76000 and not line.endswith("\n")
+                while len(line) == 76000 and not line.endswith("\n"):
+                    line = sys.stdin.readline(76000)
+                if oversized:
+                    raise ValueError("Request too long")
+                request = json.loads(line)
+                response = (preview(request, file_exclusions(request.get("exclusions", [])), lease)
+                            if quick_look else main(request))
+            except (AttributeError, OSError, ValueError, KeyError, TypeError):
+                response = {"error": "Source unavailable"}
+            print(json.dumps(response), flush=True)
+            if quick_look and response.get("mediaPath"):
+                while sys.stdin.buffer.read(4096):
+                    pass
         if "--stream" not in sys.argv:
             break
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(130))
+    run()

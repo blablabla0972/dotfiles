@@ -1,0 +1,12 @@
+# Rice Settings owns mode, scale, transform and position. Only enable the
+# internal panel when it is the sole connected output, including after undock.
+profile laptop {
+    output eDP-1 enable
+}
+
+# Replace DP-1 with the connector from "hyprctl monitors all" to add a dock.
+# Leave eDP-1 unchanged here so the lid switch can disable it while closed.
+# profile dock {
+#     output eDP-1
+#     output DP-1 enable
+# }

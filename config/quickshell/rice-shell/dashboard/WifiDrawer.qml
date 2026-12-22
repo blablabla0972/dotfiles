@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell.Io
 import Quickshell.Networking
 import "../services"
 import "material"
@@ -11,7 +12,10 @@ Item {
     id: root
     property bool settingsPage: false
     property bool compactMenu: false
-    property bool otherNetworksExpanded: false
+    property bool vpnActive: false
+    readonly property bool wiredConnected: compactMenu && Networking.devices.values.some(
+        device => device.type === DeviceType.Wired && device.connected)
+    property bool otherNetworksExpanded: !connectedNetwork
     readonly property bool canBrowseNetworks: !!root.wifiDevice && Networking.wifiEnabled
         && Networking.wifiHardwareEnabled && !root.hotspotBlocksSelectedWifi
 
@@ -24,7 +28,7 @@ Item {
     property bool drawerOpen: true
 
     Accessible.role: Accessible.Pane
-    Accessible.name: "Wi-Fi"
+    Accessible.name: qsTr("Wi-Fi")
 
     signal closeRequested()
     signal requestSettings(string route)
@@ -40,6 +44,18 @@ Item {
         }
     }
     signal hotspotPageRequested()
+
+    Process {
+        id: profileEditor
+        command: ["nm-connection-editor"]
+        onExited: code => {
+            if (code !== 0) root.statusMessage = qsTr("Could not open NetworkManager connection editor.");
+        }
+    }
+
+    function openProfileEditor(): void {
+        if (!profileEditor.running) profileEditor.running = true;
+    }
 
     readonly property var wifiDevices: {
         var devices = Networking.devices.values;
@@ -174,6 +190,14 @@ Item {
         when: root.scanOwnedDevice !== null
     }
 
+    onCanBrowseNetworksChanged: {
+        if (root.canBrowseNetworks && root.visible && root.drawerOpen) {
+            if (root.compactMenu) root.otherNetworksExpanded = !root.connectedNetwork;
+            root.scheduleScan();
+        }
+        else if (!root.canBrowseNetworks) root.stopScan();
+    }
+
     onWifiDevicesChanged: {
         if (root.selectedWifiDevice && root.wifiDevices.indexOf(root.selectedWifiDevice) < 0) {
             root.selectedWifiDevice = null;
@@ -194,13 +218,13 @@ Item {
         }
         if (root.pendingNetwork
                 && root.wifiDevices.indexOf(root.pendingNetwork.device) < 0) {
-            root.finishOperation("The Wi-Fi adapter changed while the request was pending.");
+            root.finishOperation(qsTr("The Wi-Fi adapter changed while the request was pending."));
         }
         if (!root.wifiDevice) {
             root.cancelPassword();
-            root.statusMessage = "Wi-Fi adapter unavailable";
+            root.statusMessage = qsTr("Wi-Fi adapter unavailable");
         } else {
-            if (root.statusMessage === "Wi-Fi adapter unavailable") root.statusMessage = "";
+            if (root.statusMessage === qsTr("Wi-Fi adapter unavailable")) root.statusMessage = "";
             if (root.visible && root.drawerOpen) {
                 root.reconcilePendingOperation();
                 root.scheduleScan();
@@ -231,7 +255,7 @@ Item {
 
     onDrawerOpenChanged: {
         if (root.drawerOpen && root.visible) {
-            if (root.compactMenu) root.otherNetworksExpanded = false;
+            if (root.compactMenu) root.otherNetworksExpanded = !root.connectedNetwork;
             root.reconcilePendingOperation();
             root.scheduleScan();
         } else {
@@ -292,18 +316,18 @@ Item {
 
     function securityLabel(network): string {
         switch (network.security) {
-        case WifiSecurityType.Open: return "Open";
-        case WifiSecurityType.WpaPsk: return "WPA Personal";
-        case WifiSecurityType.Wpa2Psk: return "WPA2 Personal";
-        case WifiSecurityType.Sae: return "WPA3 Personal";
+        case WifiSecurityType.Open: return qsTr("Open");
+        case WifiSecurityType.WpaPsk: return qsTr("WPA Personal");
+        case WifiSecurityType.Wpa2Psk: return qsTr("WPA2 Personal");
+        case WifiSecurityType.Sae: return qsTr("WPA3 Personal");
         case WifiSecurityType.WpaEap:
         case WifiSecurityType.Wpa2Eap:
-        case WifiSecurityType.Wpa3SuiteB192: return "Enterprise";
+        case WifiSecurityType.Wpa3SuiteB192: return qsTr("Enterprise");
         case WifiSecurityType.StaticWep:
-        case WifiSecurityType.DynamicWep: return "WEP (legacy)";
-        case WifiSecurityType.Owe: return "Enhanced Open";
-        case WifiSecurityType.Leap: return "LEAP";
-        default: return "Security unknown";
+        case WifiSecurityType.DynamicWep: return qsTr("WEP (legacy)");
+        case WifiSecurityType.Owe: return qsTr("Enhanced Open");
+        case WifiSecurityType.Leap: return qsTr("LEAP");
+        default: return qsTr("Security unknown");
         }
     }
 
@@ -315,14 +339,14 @@ Item {
 
     function connectivityLabel(): string {
         if (!Networking.canCheckConnectivity || !Networking.connectivityCheckEnabled) {
-            return "Not checked";
+            return qsTr("Not checked");
         }
         switch (Networking.connectivity) {
-        case NetworkConnectivity.Full: return "Internet available";
-        case NetworkConnectivity.Limited: return "Limited connectivity";
-        case NetworkConnectivity.Portal: return "Sign-in required";
-        case NetworkConnectivity.None: return "No network access";
-        default: return "Unknown";
+        case NetworkConnectivity.Full: return qsTr("Internet available");
+        case NetworkConnectivity.Limited: return qsTr("Limited connectivity");
+        case NetworkConnectivity.Portal: return qsTr("Sign-in required");
+        case NetworkConnectivity.None: return qsTr("No network access");
+        default: return qsTr("Unknown");
         }
     }
 
@@ -359,13 +383,13 @@ Item {
 
     function hotspotStatusMessage(): string {
         if (root.hotspotDeviceIdentityUnknown) {
-            return "The active hotspot adapter could not be matched safely. Wi-Fi actions are paused.";
+            return qsTr("The active hotspot adapter could not be matched safely. Wi-Fi actions are paused.");
         }
         if (root.accessPointActive
                 || (root.hotspotWifiDevice && root.hotspotWifiDevice === root.wifiDevice)) {
-            return "Used by Hotspot. Open the Hotspot tab to stop it.";
+            return qsTr("Used by Hotspot. Open the Hotspot tab to stop it.");
         }
-        return "The active hotspot adapter could not be matched safely. Wi-Fi actions are paused.";
+        return qsTr("The active hotspot adapter could not be matched safely. Wi-Fi actions are paused.");
     }
 
     function scheduleScan(): void {
@@ -397,15 +421,15 @@ Item {
     function scan(): void {
         if (!root.wifiDevice || !root.drawerOpen || !root.visible || !Networking.wifiEnabled) return;
         if (!Networking.wifiHardwareEnabled || root.hotspotBlocksSelectedWifi) {
-            root.statusMessage = "Wi-Fi is unavailable while this adapter is used by Hotspot.";
+            root.statusMessage = qsTr("Wi-Fi is unavailable while this adapter is used by Hotspot.");
             return;
         }
         if (root.wifiDevice.mode !== WifiDeviceMode.Station) {
-            root.statusMessage = "Network scanning is unavailable in this Wi-Fi mode.";
+            root.statusMessage = qsTr("Network scanning is unavailable in this Wi-Fi mode.");
             return;
         }
         if (root.wifiDevice.scannerEnabled && root.scanOwnedDevice !== root.wifiDevice) {
-            root.statusMessage = "A scan started elsewhere is already running.";
+            root.statusMessage = qsTr("A scan started elsewhere is already running.");
             return;
         }
 
@@ -444,8 +468,8 @@ Item {
                 root.operationPending = true;
                 root.operationTimedOut = false;
                 root.statusMessage = network.state === ConnectionState.Connecting
-                    ? "Connecting to " + (network.name || "network") + "…"
-                    : "Disconnecting from " + (network.name || "network") + "…";
+                    ? qsTr("Connecting to %1…").arg(network.name || qsTr("network"))
+                    : qsTr("Disconnecting from %1…").arg(network.name || qsTr("network"));
                 actionTimeout.restart();
                 return;
             }
@@ -457,21 +481,21 @@ Item {
         if (!network || !root.operationPending) return;
 
         if (network.connected) {
-            var name = network.name || "network";
-            root.finishOperation("Connected to " + name);
+            var name = network.name || qsTr("network");
+            root.finishOperation(qsTr("Connected to %1").arg(name));
             root.cancelPassword();
             return;
         }
         if (!network.stateChanging && root.pendingAction === "disconnect") {
-            root.finishOperation("Disconnected from " + (network.name || "network"));
+            root.finishOperation(qsTr("Disconnected from %1").arg(network.name || qsTr("network")));
             return;
         }
         if (!network.stateChanging && root.pendingAction === "cancel") {
-            root.finishOperation("Connection cancelled");
+            root.finishOperation(qsTr("Connection cancelled"));
             return;
         }
         if (!network.stateChanging && root.operationTimedOut) {
-            root.finishOperation("The connection request timed out.");
+            root.finishOperation(qsTr("The connection request timed out."));
         }
     }
 
@@ -485,15 +509,15 @@ Item {
         root.clearPassword();
 
         if (reason === ConnectionFailReason.NoSecrets && root.supportsPsk(network)) {
-            root.promptForPassword(network, "Password required or rejected. Try again.");
+            root.promptForPassword(network, qsTr("Password required or rejected. Try again."));
         } else if (reason === ConnectionFailReason.NoSecrets) {
-            root.statusMessage = "This network needs a configured NetworkManager profile.";
+            root.statusMessage = qsTr("This network needs a configured NetworkManager profile.");
         } else if (reason === ConnectionFailReason.WifiAuthTimeout) {
-            root.statusMessage = "Wi-Fi authentication timed out.";
+            root.statusMessage = qsTr("Wi-Fi authentication timed out.");
         } else if (reason === ConnectionFailReason.WifiNetworkLost) {
-            root.statusMessage = "The Wi-Fi network disappeared.";
+            root.statusMessage = qsTr("The Wi-Fi network disappeared.");
         } else {
-            root.statusMessage = "Could not connect to " + (network.name || "network") + ".";
+            root.statusMessage = qsTr("Could not connect to %1.").arg(network.name || qsTr("network"));
         }
     }
 
@@ -504,8 +528,8 @@ Item {
             root.beginOperation(network,
                 network.state === ConnectionState.Connecting ? "connect" : "disconnect");
             root.statusMessage = network.state === ConnectionState.Connecting
-                ? "Connecting to " + (network.name || "network") + "…"
-                : "Disconnecting from " + (network.name || "network") + "…";
+                ? qsTr("Connecting to %1…").arg(network.name || qsTr("network"))
+                : qsTr("Disconnecting from %1…").arg(network.name || qsTr("network"));
             return;
         }
         if (network.connected) {
@@ -518,12 +542,12 @@ Item {
         }
         if (!network.known && network.security !== WifiSecurityType.Open
                 && !root.supportsPsk(network)) {
-            root.statusMessage = "This security method needs a NetworkManager profile.";
+            root.statusMessage = qsTr("This security method needs a NetworkManager profile.");
             return;
         }
         if (withPassword && (!root.supportsPsk(network) || root.passwordText.length === 0)) {
             root.statusMessage = root.passwordText.length === 0
-                ? "Enter a password." : "Password entry is unavailable for this security type.";
+                ? qsTr("Enter a password.") : qsTr("Password entry is unavailable for this security type.");
             return;
         }
 
@@ -531,12 +555,12 @@ Item {
         root.selectedNetwork = null;
         root.clearPassword();
         root.beginOperation(network, "connect");
-        root.statusMessage = "Connecting to " + (network.name || "network") + "…";
+        root.statusMessage = qsTr("Connecting to %1…").arg(network.name || qsTr("network"));
         try {
             if (withPassword) network.connectWithPsk(secret);
             else network.connect();
         } catch (error) {
-            root.finishOperation("Could not start the Wi-Fi connection.");
+            root.finishOperation(qsTr("Could not start the Wi-Fi connection."));
         }
     }
 
@@ -545,11 +569,11 @@ Item {
                 || !Networking.wifiHardwareEnabled || root.hotspotBlocksSelectedWifi
                 || root.operationPending) return;
         root.beginOperation(network, "disconnect");
-        root.statusMessage = "Disconnecting from " + (network.name || "network") + "…";
+        root.statusMessage = qsTr("Disconnecting from %1…").arg(network.name || qsTr("network"));
         try {
             network.disconnect();
         } catch (error) {
-            root.finishOperation("Could not disconnect from this network.");
+            root.finishOperation(qsTr("Could not disconnect from this network."));
         }
     }
 
@@ -557,11 +581,11 @@ Item {
         if (!network || !root.operationPending || root.pendingNetwork !== network
                 || root.pendingAction !== "connect" || root.hotspotBlocksSelectedWifi) return;
         root.pendingAction = "cancel";
-        root.statusMessage = "Cancelling connection to " + (network.name || "network") + "…";
+        root.statusMessage = qsTr("Cancelling connection to %1…").arg(network.name || qsTr("network"));
         try {
             network.disconnect();
         } catch (error) {
-            root.statusMessage = "Could not cancel the connection request.";
+            root.statusMessage = qsTr("Could not cancel the connection request.");
         }
     }
 
@@ -600,7 +624,7 @@ Item {
                 || root.operationPending || root.pendingForgetNetwork) return;
         root.forgetConfirmationNetwork = null;
         root.pendingForgetNetwork = network;
-        root.statusMessage = "Removing saved connection settings…";
+        root.statusMessage = qsTr("Removing saved connection settings…");
         forgetTimeout.restart();
         try {
             network.forget();
@@ -618,8 +642,8 @@ Item {
         forgetTimeout.stop();
         root.pendingForgetNetwork = null;
         root.statusMessage = success
-            ? "Saved NetworkManager profiles removed."
-            : "Could not confirm that saved profiles were removed.";
+            ? qsTr("Saved NetworkManager profiles removed.")
+            : qsTr("Could not confirm that saved profiles were removed.");
     }
 
     function setWifiEnabled(enabled): void {
@@ -678,9 +702,9 @@ Item {
             if (!root.operationPending) return;
             if (root.pendingNetwork && root.pendingNetwork.stateChanging) {
                 root.operationTimedOut = true;
-                root.statusMessage = "Still waiting for NetworkManager. You can cancel this request.";
+                root.statusMessage = qsTr("Still waiting for NetworkManager. You can cancel this request.");
             } else {
-                root.finishOperation("The Wi-Fi request timed out.");
+                root.finishOperation(qsTr("The Wi-Fi request timed out."));
             }
         }
     }
@@ -698,11 +722,11 @@ Item {
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: root.settingsPage ? undefined : parent.bottom
-        spacing: root.compactMenu ? 6 : root.settingsPage ? 17 : 10
+        spacing: root.compactMenu ? 3 : root.settingsPage ? 17 : 10
 
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: root.compactMenu ? Math.max(Tokens.rowHeight, radioControls.implicitHeight + 4)
+            implicitHeight: root.compactMenu ? Math.max(50, radioControls.implicitHeight + 10)
                 : root.settingsPage ? Math.max(68, radioControls.implicitHeight + 20)
                 : Math.max(38, radioControls.implicitHeight)
             radius: 10
@@ -715,7 +739,13 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: root.compactMenu ? 8 : root.settingsPage ? 12 : 0
                 anchors.rightMargin: anchors.leftMargin
-                spacing: root.compactMenu ? 8 : 10
+                spacing: 10
+
+                ConnectivityBadge {
+                    visible: root.compactMenu
+                    powered: root.canBrowseNetworks
+                    glyph: powered ? "󰖩" : "󰖪"
+                }
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -736,22 +766,25 @@ Item {
                         Layout.fillWidth: true
                         visible: root.compactMenu && text.length > 0
                         elide: Text.ElideRight
-                        text: !root.wifiDevice || !Networking.wifiHardwareEnabled ? qsTr("Unavailable")
-                            : root.hotspotBlocksSelectedWifi ? qsTr("Unavailable while Hotspot is active")
-                            : Networking.wifiEnabled && !root.connectedNetwork ? qsTr("Not connected") : ""
+                        text: !root.wifiDevice ? qsTr("Adapter unavailable")
+                            : !Networking.wifiHardwareEnabled ? qsTr("Blocked by hardware switch")
+                            : root.hotspotBlocksSelectedWifi ? qsTr("Hotspot active")
+                            : !Networking.wifiEnabled ? qsTr("Off")
+                            : !root.connectedNetwork ? qsTr("Not connected")
+                            : qsTr("On")
                         font.pixelSize: 12
                         color: Tokens.menuMuted
                     }
                     Text {
                         Layout.fillWidth: true
                         visible: !root.compactMenu
-                        text: !root.wifiDevice ? "Adapter unavailable"
+                        text: !root.wifiDevice ? qsTr("Adapter unavailable")
                             : root.hotspotBlocksSelectedWifi ? root.hotspotStatusMessage()
-                            : !Networking.wifiHardwareEnabled ? "Blocked by hardware switch"
-                            : root.radioOffBlocked ? "Radio locked while Hotspot is active"
+                            : !Networking.wifiHardwareEnabled ? qsTr("Blocked by hardware switch")
+                            : root.radioOffBlocked ? qsTr("Radio locked while Hotspot is active")
                             : Networking.wifiEnabled ? (root.settingsPage ? (root.connectedNetwork
-                                ? root.connectivityLabel() : qsTr("No network connected")) : "Wi-Fi is on")
-                                : (root.settingsPage ? qsTr("Wireless radio is off") : "Wi-Fi is off")
+                                ? root.connectivityLabel() : qsTr("No network connected")) : qsTr("Wi-Fi is on"))
+                                : (root.settingsPage ? qsTr("Wireless radio is off") : qsTr("Wi-Fi is off"))
                         font.pixelSize: root.settingsPage ? 13 : 12
                         color: !root.settingsPage && (root.hotspotBlocksSelectedWifi || Networking.wifiEnabled)
                             ? Tokens.accent : Tokens.text_secondary
@@ -785,7 +818,7 @@ Item {
                                 && Networking.wifiHardwareEnabled
                                 && !root.radioOffBlocked
                                 && !root.operationPending
-                            Accessible.name: "Wi-Fi power"
+                            Accessible.name: qsTr("Wi-Fi power")
                             onClicked: root.setWifiEnabled(checked)
 
                             indicator: Rectangle {
@@ -819,7 +852,7 @@ Item {
                                         enabled: !Tokens.reduceMotion
                                         onEnabledChanged: if (!enabled && animation?.running)
                                             switchThumb.x = Qt.binding(() => switchThumb.targetX)
-                                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                        NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
                                     }
                                 }
                             }
@@ -845,7 +878,7 @@ Item {
                                 && !root.hotspotBlocksSelectedWifi
                                 && (!root.isScanning || root.scanOwnedDevice === root.wifiDevice)
                             Accessible.role: Accessible.Button
-                            Accessible.name: "Refresh nearby Wi-Fi networks"
+                            Accessible.name: qsTr("Refresh nearby Wi-Fi networks")
 
                             Text {
                                 id: refreshIcon
@@ -881,7 +914,7 @@ Item {
             visible: !root.compactMenu && root.wifiDevices.length > 1
             model: root.wifiDevices.map(function(device) { return device.name; })
             currentIndex: Math.max(0, root.wifiDevices.indexOf(root.wifiDevice))
-            Accessible.name: "Wi-Fi adapter"
+            Accessible.name: qsTr("Wi-Fi adapter")
             delegate: ItemDelegate {
                 required property var modelData
                 width: adapterSelector.width
@@ -923,7 +956,7 @@ Item {
 
         Rectangle {
             Layout.fillWidth: true
-            visible: root.compactMenu && root.canBrowseNetworks
+            visible: root.compactMenu && (root.canBrowseNetworks || root.wiredConnected)
             implicitHeight: 1
             color: Tokens.menuLine
         }
@@ -960,8 +993,8 @@ Item {
                 }
 
                 RoundedButton {
-                    text: "Hotspot"
-                    Accessible.name: "Open Hotspot tab"
+                    text: qsTr("Hotspot")
+                    Accessible.name: qsTr("Open Hotspot tab")
                     onClicked: root.hotspotPageRequested()
                 }
             }
@@ -977,6 +1010,46 @@ Item {
             color: root.compactMenu ? Tokens.menuAccent : Tokens.accent
             wrapMode: Text.Wrap
             textFormat: Text.PlainText
+        }
+
+        RoundedButton {
+            visible: !root.compactMenu
+            Layout.fillWidth: true
+            text: qsTr("Advanced / hidden networks…")
+            enabled: !profileEditor.running
+            Accessible.name: qsTr("Open NetworkManager connection editor for advanced or hidden networks")
+            onClicked: root.openProfileEditor()
+        }
+
+        RowLayout {
+            visible: root.compactMenu && root.wiredConnected && !root.editingPassword
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.preferredHeight: Tokens.rowHeight
+            spacing: 10
+            Text {
+                text: "󰈀"
+                font.family: Tokens.iconFamily
+                font.pixelSize: 17
+                color: Tokens.menuMuted
+                Layout.preferredWidth: 20
+                horizontalAlignment: Text.AlignHCenter
+                Accessible.ignored: true
+            }
+            Text {
+                text: qsTr("Ethernet")
+                font.pixelSize: Tokens.textBody
+                color: Tokens.menuText
+            }
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                text: qsTr("Connected")
+                font.pixelSize: Tokens.textSmall
+                elide: Text.ElideRight
+                color: Tokens.menuMuted
+            }
         }
 
         Rectangle {
@@ -1008,7 +1081,7 @@ Item {
                 }
 
                 Text {
-                    text: "Internet"
+                    text: qsTr("Internet")
                     font.pixelSize: 12
                     font.bold: true
                     color: Tokens.text_primary
@@ -1051,7 +1124,7 @@ Item {
                     visible: !root.compactMenu && root.connectedNetwork !== null
 
                     Text {
-                        text: "Current connection"
+                        text: qsTr("Current connection")
                         font.capitalization: root.settingsPage || root.compactMenu ? Font.MixedCase : Font.AllUppercase
                         font.letterSpacing: root.settingsPage || root.compactMenu ? 0 : 1.1
                         font.pixelSize: root.settingsPage ? 15 : root.compactMenu ? 12 : 10
@@ -1083,7 +1156,7 @@ Item {
                     Layout.rightMargin: root.compactMenu ? 8 : 0
                     visible: !root.compactMenu && !root.settingsPage && !root.connectedNetwork && !!root.wifiDevice && Networking.wifiEnabled
                         && Networking.wifiHardwareEnabled && !root.hotspotBlocksSelectedWifi
-                    text: "Not connected to a Wi-Fi network."
+                    text: qsTr("Not connected to a Wi-Fi network.")
                     font.pixelSize: 12
                     color: Tokens.text_secondary
                     wrapMode: Text.Wrap
@@ -1095,7 +1168,7 @@ Item {
                     Layout.leftMargin: root.compactMenu ? 8 : 0
                     Layout.topMargin: root.compactMenu && root.connectedNetwork ? 5 : 0
                     text: root.compactMenu ? qsTr("Known Networks")
-                        : root.settingsPage ? qsTr("Saved networks") : "Saved & in range"
+                        : root.settingsPage ? qsTr("Saved networks") : qsTr("Saved & in range")
                     visible: root.knownNetworks.length > 0 && !root.editingPassword
                     font.capitalization: root.settingsPage || root.compactMenu ? Font.MixedCase : Font.AllUppercase
                     font.letterSpacing: root.settingsPage || root.compactMenu ? 0 : 1.1
@@ -1162,7 +1235,7 @@ Item {
                     visible: !root.compactMenu && !root.settingsPage && Networking.wifiEnabled && root.wifiDevice
                         && root.knownNetworks.length === 0 && root.nearbyNetworks.length === 0
                         && !root.isScanning && !root.hotspotBlocksSelectedWifi
-                    text: "No saved networks are currently in range."
+                    text: qsTr("No saved networks are currently in range.")
                     font.pixelSize: 11
                     color: Tokens.text_secondary
                     textFormat: Text.PlainText
@@ -1171,7 +1244,7 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     visible: !root.compactMenu && root.nearbyNetworks.length > 0
-                    text: "Nearby networks"
+                    text: qsTr("Nearby networks")
                     font.capitalization: root.settingsPage ? Font.MixedCase : Font.AllUppercase
                     font.letterSpacing: root.settingsPage ? 0 : 1.1
                     font.pixelSize: root.settingsPage ? 15 : 10
@@ -1203,7 +1276,7 @@ Item {
 
                     Text {
                         objectName: root.compactMenu ? "wifiCompactScanningText" : ""
-                        text: "Scanning nearby networks…"
+                        text: qsTr("Scanning nearby networks…")
                         font.pixelSize: 11
                         color: root.compactMenu ? Tokens.menuMuted : Tokens.text_secondary
                     }
@@ -1234,6 +1307,39 @@ Item {
             }
         }
 
+        RowLayout {
+            visible: root.compactMenu && !root.editingPassword && (showCheck || root.vpnActive)
+            readonly property bool showCheck: Networking.canCheckConnectivity && Networking.connectivityCheckEnabled
+            Layout.fillWidth: true
+            Layout.leftMargin: 8
+            Layout.rightMargin: 8
+            Layout.preferredHeight: 24
+            spacing: 6
+            Text {
+                visible: parent.showCheck
+                text: "󰖟"
+                font.family: Tokens.iconFamily
+                font.pixelSize: 14
+                color: Networking.connectivity === NetworkConnectivity.Full ? Tokens.menuMuted : Tokens.warning
+                Accessible.ignored: true
+            }
+            Text {
+                visible: parent.showCheck
+                text: root.connectivityLabel()
+                Layout.fillWidth: true
+                font.pixelSize: Tokens.textSmall
+                color: Tokens.menuMuted
+                elide: Text.ElideRight
+            }
+            Text {
+                visible: root.vpnActive
+                text: qsTr("VPN active")
+                color: Tokens.menuAccent
+                font.pixelSize: Tokens.textSmall
+                font.weight: Font.Medium
+            }
+        }
+
         Rectangle {
             Layout.fillWidth: true
             visible: root.compactMenu && !root.editingPassword
@@ -1241,53 +1347,30 @@ Item {
             color: Tokens.menuLine
         }
 
-        Repeater {
-            model: [
-                { name: "wifiCompactSettings", label: qsTr("Wi-Fi Settings"), route: "network#wifi" },
-                { name: "wifiCompactHotspotSettings", label: qsTr("Hotspot Settings"), route: "network#hotspot" }
-            ]
-            delegate: ItemDelegate {
-                id: settingsLink
-                required property var modelData
-                objectName: root.compactMenu ? modelData.name : ""
-                Layout.fillWidth: true
-                visible: root.compactMenu && !root.editingPassword
-                implicitHeight: Tokens.rowHeight
-                leftPadding: 8
-                rightPadding: 8
-                Accessible.name: qsTr("Open %1").arg(modelData.label)
-                Keys.onReturnPressed: settingsLink.clicked()
-                onClicked: root.requestSettings(modelData.route)
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
-                contentItem: RowLayout {
-                    spacing: 9
-                    Text {
-                        Layout.fillWidth: true
-                        text: settingsLink.modelData.label
-                        font.pixelSize: 13
-                        color: settingsLink.hovered || settingsLink.visualFocus
-                            ? Tokens.menuAccent : Tokens.menuText
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                    Text {
-                        objectName: root.compactMenu && settingsLink.modelData.route === "network#wifi"
-                            ? "wifiCompactFooterArrow" : ""
-                        text: "›"
-                        font.pixelSize: 15
-                        color: Tokens.menuMuted
-                        Accessible.ignored: true
-                    }
-                }
-                background: Rectangle {
-                    radius: 10
-                    color: settingsLink.hovered ? Tokens.menuHover : "transparent"
-                    border.color: settingsLink.visualFocus ? Tokens.menuAccent : "transparent"
-                    border.width: settingsLink.visualFocus ? 2 : 0
-                    Behavior on color {
-                        enabled: !Tokens.reduceMotion
-                        ColorAnimation { duration: Tokens.fastMotion }
-                    }
-                }
+        ConnectivityAction {
+            objectName: "wifiCompactSettings"
+            arrowName: "wifiCompactFooterArrow"
+            visible: root.compactMenu && !root.editingPassword
+            text: qsTr("Wi-Fi Settings")
+            glyph: "󰖩"
+            onClicked: root.requestSettings("network#wifi")
+        }
+        ConnectivityAction {
+            objectName: "wifiCompactHotspotSettings"
+            visible: root.compactMenu && !root.editingPassword
+            text: qsTr("Hotspot Settings")
+            glyph: "󰐻"
+            onClicked: root.requestSettings("network#hotspot")
+        }
+        ConnectivityAction {
+            objectName: "wifiCompactAdvanced"
+            visible: root.compactMenu && !root.editingPassword
+            text: qsTr("Advanced / hidden networks…")
+            glyph: "󰒓"
+            enabled: !profileEditor.running
+            onClicked: {
+                profileEditor.startDetached();
+                root.closeRequested();
             }
         }
     }
@@ -1313,7 +1396,8 @@ Item {
             implicitHeight: root.compactMenu ? Math.max(Tokens.rowHeight, rowContents.implicitHeight + Tokens.spaceSm)
                 : rowContents.implicitHeight + (root.settingsPage ? 26 : 14)
             radius: root.compactMenu ? Tokens.controlRadius : root.settingsPage ? 9 : 12
-            color: root.compactMenu ? (passwordPrompt ? Tokens.cardFill : rowHover.hovered ? Tokens.menuHover : "transparent")
+            color: root.compactMenu ? (passwordPrompt ? Tokens.cardFill : rowHover.hovered ? Tokens.menuHover
+                : isCurrent || showingDetails ? Tokens.menuSelected : "transparent")
                 : root.settingsPage ? (rowHover.hovered ? Tokens.surface : Tokens.surface_low) : isCurrent
                 ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.10)
                 : (rowHover.hovered
@@ -1336,10 +1420,10 @@ Item {
 
             HoverHandler { id: rowHover; cursorShape: root.compactMenu ? Qt.PointingHandCursor : Qt.ArrowCursor }
             Accessible.role: root.compactMenu ? Accessible.Button : Accessible.ListItem
-            Accessible.name: (network.name || "Hidden network")
-                + (network.connected ? ", connected" : "")
+            Accessible.name: (network.name || qsTr("Hidden network"))
+                + (network.connected ? qsTr(", connected") : "")
                 + (network.security !== WifiSecurityType.Open && network.security !== WifiSecurityType.None
-                    ? ", secured" : "")
+                    ? qsTr(", secured") : "")
             activeFocusOnTab: root.compactMenu
             onActiveFocusChanged: if (activeFocus) root.revealCompactRow(networkRow)
             Accessible.onPressAction: networkRow.activateCompact()
@@ -1367,9 +1451,11 @@ Item {
                 height: networkHeader.height
                 cursorShape: Qt.PointingHandCursor
                 z: 1
-                onClicked: {
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => {
                     networkRow.forceActiveFocus();
-                    networkRow.activateCompact();
+                    if (mouse.button === Qt.RightButton) root.toggleDetails(networkRow.network);
+                    else networkRow.activateCompact();
                 }
             }
 
@@ -1448,11 +1534,12 @@ Item {
                             objectName: root.compactMenu ? "wifiCompactNetworkStatus" : ""
                             visible: !root.compactMenu || networkRow.isCurrent || networkRow.connecting
                             text: root.compactMenu
-                                ? (networkRow.connecting ? qsTr("Connecting… · Click to cancel") : qsTr("Connected"))
+                                ? (networkRow.connecting ? qsTr("Connecting… · Click to cancel")
+                                    : qsTr("Connected · %1%").arg(root.signalPercent(networkRow.network)))
                                 : root.securityLabel(networkRow.network)
-                                    + (!root.settingsPage && networkRow.network.known ? " · Saved" : "")
-                                    + (networkRow.isCurrent ? " · Connected" : "")
-                            font.pixelSize: root.settingsPage ? 12 : 10
+                                    + (!root.settingsPage && networkRow.network.known ? qsTr(" · Saved") : "")
+                                    + (networkRow.isCurrent ? qsTr(" · Connected") : "")
+                            font.pixelSize: root.settingsPage ? 12 : root.compactMenu ? 11 : 10
                             color: root.compactMenu ? Tokens.menuMuted : !root.settingsPage && networkRow.isCurrent ? Tokens.accent : Tokens.text_secondary
                             elide: Text.ElideRight
                             textFormat: Text.PlainText
@@ -1467,7 +1554,7 @@ Item {
                         font.family: Tokens.iconFamily
                         font.pixelSize: 14
                         color: Tokens.menuMuted
-                        Accessible.name: "Secured network"
+                        Accessible.name: qsTr("Secured network")
                     }
 
                     ToolButton {
@@ -1503,19 +1590,18 @@ Item {
                         visible: !root.compactMenu
                         Layout.minimumWidth: 68
                         implicitHeight: root.settingsPage ? 34 : 28
-                        text: networkRow.isCurrent ? "Disconnect"
+                        text: networkRow.isCurrent ? qsTr("Disconnect")
                             : (networkRow.ownOperation
-                                ? (root.pendingAction === "cancel" ? "Cancelling…" : "Cancel")
-                                : (root.operationPending ? "Wait" : "Connect"))
+                                ? (root.pendingAction === "cancel" ? qsTr("Cancelling…") : qsTr("Cancel"))
+                                : (root.operationPending ? qsTr("Wait") : qsTr("Connect")))
                         enabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
                             && !root.hotspotBlocksSelectedWifi
                             && (!root.operationPending || networkRow.ownOperation)
                             && (!networkRow.ownOperation || root.pendingAction === "connect")
                         Accessible.name: networkRow.isCurrent
-                            ? "Disconnect from " + (networkRow.network.name || "network")
-                            : (networkRow.ownOperation ? "Cancel connection to "
-                                + (networkRow.network.name || "network")
-                                : "Connect to " + (networkRow.network.name || "network"))
+                            ? qsTr("Disconnect from %1").arg(networkRow.network.name || qsTr("network"))
+                            : (networkRow.ownOperation ? qsTr("Cancel connection to %1").arg(networkRow.network.name || qsTr("network"))
+                                : qsTr("Connect to %1").arg(networkRow.network.name || qsTr("network")))
                         onClicked: {
                             if (networkRow.isCurrent) root.disconnectNetwork(networkRow.network);
                             else if (networkRow.ownOperation) root.cancelConnection(networkRow.network);
@@ -1557,7 +1643,7 @@ Item {
                         implicitWidth: 28
                         implicitHeight: 28
                         text: "⋯"
-                        Accessible.name: "More actions for " + (networkRow.network.name || "network")
+                        Accessible.name: qsTr("More actions for %1").arg(networkRow.network.name || qsTr("network"))
                         onClicked: rowMenu.requestOpen()
                         contentItem: Text {
                             text: "⋯"
@@ -1581,12 +1667,12 @@ Item {
                             id: rowMenu
 
                             ActionMenuItem {
-                                text: networkRow.showingDetails ? "Hide details" : "Details"
+                                text: networkRow.showingDetails ? qsTr("Hide details") : qsTr("Details")
                                 onTriggered: root.toggleDetails(networkRow.network)
                             }
 
                             ActionMenuItem {
-                                text: "Forget saved profiles…"
+                                text: qsTr("Forget saved profiles…")
                                 visible: networkRow.network.known
                                 enabled: !root.hotspotBlocksSelectedWifi
                                     && !root.operationPending && !root.pendingForgetNetwork
@@ -1603,8 +1689,8 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Adapter: " + (networkRow.network.device
-                            ? networkRow.network.device.name : "Unavailable")
+                        text: qsTr("Adapter: %1").arg(networkRow.network.device
+                            ? networkRow.network.device.name : qsTr("Unavailable"))
                         font.pixelSize: 10
                         color: Tokens.text_secondary
                         textFormat: Text.PlainText
@@ -1612,8 +1698,8 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Signal " + root.signalPercent(networkRow.network) + "% · "
-                            + root.securityLabel(networkRow.network)
+                        text: qsTr("Signal %1% · %2").arg(root.signalPercent(networkRow.network))
+                            .arg(root.securityLabel(networkRow.network))
                         font.pixelSize: 10
                         color: Tokens.text_secondary
                         textFormat: Text.PlainText
@@ -1768,7 +1854,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "Remove all saved profiles for this network?"
+                        text: qsTr("Remove all saved profiles for this network?")
                         font.pixelSize: 10
                         color: Tokens.text_secondary
                         wrapMode: Text.Wrap
@@ -1777,7 +1863,7 @@ Item {
 
                     RoundedButton {
                         id: cancelForgetBtn
-                        text: "Cancel"
+                        text: qsTr("Cancel")
                         implicitHeight: 28
                         implicitWidth: 64
                         onClicked: root.forgetConfirmationNetwork = null
@@ -1798,7 +1884,7 @@ Item {
 
                     RoundedButton {
                         id: confirmForgetBtn
-                        text: "Forget"
+                        text: qsTr("Forget")
                         implicitHeight: 28
                         implicitWidth: 64
                         enabled: !root.operationPending && !root.hotspotBlocksSelectedWifi
@@ -1825,7 +1911,7 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     visible: root.pendingForgetNetwork === networkRow.network
-                    text: "Removing saved profiles…"
+                    text: qsTr("Removing saved profiles…")
                     font.pixelSize: 10
                     color: Tokens.text_secondary
                     textFormat: Text.PlainText

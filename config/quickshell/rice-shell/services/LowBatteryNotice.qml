@@ -8,11 +8,11 @@ import Quickshell.Services.UPower
 Scope {
     id: root
 
-    readonly property UPowerDevice battery: UPower.displayDevice
+    readonly property var battery: SystemTelemetry.battery
     enum BatteryCondition { Unavailable, PluggedIn, OnBattery, Low }
 
     readonly property int condition: batteryCondition(battery.ready && battery.isPresent && battery.isLaptopBattery,
-        UPower.onBattery, battery.state, battery.percentage)
+        SystemTelemetry.usingBattery, battery.state, battery.percentage)
     property bool loaded: false
 
     Settings {
@@ -26,7 +26,9 @@ Scope {
         }
     }
 
-    onConditionChanged: updateNotice()
+    onConditionChanged: Qt.callLater(updateNotice)
+    readonly property real level: battery.percentage
+    onLevelChanged: Qt.callLater(updateNotice)
 
     function batteryCondition(available: bool, onBattery: bool, state: int, percentage: real): int {
         if (!available)
@@ -41,7 +43,9 @@ Scope {
     function updateNotice(): void {
         if (!loaded)
             return;
-        if (condition === LowBatteryNotice.PluggedIn) {
+        // A charge above 25% re-arms the 20% warning with 5% hysteresis.
+        if (condition === LowBatteryNotice.PluggedIn
+                || (condition === LowBatteryNotice.OnBattery && battery.percentage > 0.25)) {
             retained.warned = false;
         } else if (condition === LowBatteryNotice.Low && !retained.warned) {
             retained.warned = true;

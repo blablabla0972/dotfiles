@@ -15,6 +15,8 @@ function calculate(expression, certify = false) {
     }
     function checked(value) {
         if (!Number.isFinite(value)) throw new Error("Number out of range");
+        if (Number.isInteger(value) && !Number.isSafeInteger(value))
+            throw new Error("Exact calculation requires qalc");
         // ponytail: certify small integer intermediates; qalc handles exact fractions and large numbers.
         exact = exact && Number.isInteger(value) && Math.abs(value) <= 999999999;
         return value;
@@ -30,7 +32,7 @@ function calculate(expression, certify = false) {
             }
             const number = take(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
             if (!number) throw new Error("Expected a number or parenthesis");
-            exact = exact && /^\d+$/.test(number);
+            exact = exact && /^\d+(?:\.0*)?(?:e[+-]?0+)?$/i.test(number);
             return checked(Number(number));
         }
         let value = parse(level + 1);
@@ -51,6 +53,7 @@ function calculate(expression, certify = false) {
         if (!rest.trim()) return {error: "Enter an expression"};
         const value = parse(0);
         if (rest.trim()) throw new Error("Unexpected input");
+        if (certify && !exact && !divideByZero) return {error: "Exact calculation requires qalc"};
         const rounded = Number(value.toPrecision(15));
         const result = divideByZero ? {error: "Cannot divide by zero"}
             : {value: String(Number.isSafeInteger(value) || !Number.isFinite(rounded) ? value : rounded)};
@@ -109,6 +112,8 @@ const actions = [
     {action: "config", name: "Open Shell Settings", aliases: "config session preferences", comment: "Control Center", icon: "󰕰", category: "Desktop & tools"},
     {action: "clipboard", name: "Open Clipboard History", aliases: "clipboard paste bo nho tam", icon: "󰅇", category: "Desktop & tools"},
     {action: "screenshot", name: "Capture Screen Region", aliases: "screenshot print screen chup man hinh", icon: "󰹑", category: "Desktop & tools"},
+    {action: "screen-ocr", name: "Copy Text from Screen", aliases: "ocr vie eng nhan dang chu sao chep van ban", icon: "󰊄", category: "Desktop & tools"},
+    {action: "screen-qr", name: "Scan QR Code", aliases: "qr code scan quet ma", icon: "󰐲", category: "Desktop & tools"},
     {action: "windows", name: "Switch Windows", aliases: "window switcher tasks", icon: "󰖲", category: "Desktop & tools"},
     {action: "open-settings", name: "Open Settings", aliases: "rice settings preferences system cai dat", comment: "Rice Settings", icon: "󰕰", category: "Desktop & tools"},
     {"action": "screenshot-full", "name": "Capture full screen", "aliases": "fullscreen screenshot print screen chup toan man hinh", "icon": "󰹑", "category": "Desktop & tools"},

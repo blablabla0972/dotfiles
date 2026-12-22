@@ -6,6 +6,7 @@ import QtQuick.Shapes
 import QtQuick.Effects
 import QtQuick.Templates as T
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import "../theme"
 import "../services"
@@ -18,13 +19,76 @@ PanelWindow {
     id: islandWindow
 
     required property ShellScreen targetScreen
+    property alias powerMenu: sessionMenu
     property bool reduceMotion: false
     property bool efficiencyPresentation: false
     property real audioPeak: 0
     property var activities: []
+    property int completedMinutes: 0
+    property string lastWatch: ""
     property bool liveActivities: true
     property bool showFocusActivity: true
     property bool showExternalActivities: true
+    property var shellPresentation: null
+    property var dragSession: null
+    property bool dragEnabled: false
+    property var notificationController: null
+    signal requestFileTray()
+    signal requestCaptures()
+    property date islandDate: new Date()
+    property string playerIcon: ""
+    readonly property bool shelfEnabled: shellPresentation?.preferences?.values?.islandShelf === true
+    readonly property var shelfSize: IslandState.shelfGeometry(screenWidth, targetScreen?.height ?? 1080)
+    readonly property bool expandedCard: activeMode === IslandState.State.EXPANDED
+        || activeMode === IslandState.State.ACTIVITY_EXPANDED
+    readonly property bool showingShelf: shelfEnabled && !dashboardShowing && (expandedCard || trayOpen)
+    property bool trayOpen: false
+    readonly property bool looking: trayOpen && !!shelfTray.item?.previewing
+    property string trayOwner: ""
+    onShelfEnabledChanged: if (!shelfEnabled && trayOpen) collapse()
+    onTrayOpenChanged: {
+        if (trayOpen) {
+            trayOwner = "island-tray:" + (targetScreen?.name ?? "");
+            shellPresentation?.acquireHold(trayOwner, "trayEdit");
+        } else if (trayOwner) {
+            shellPresentation?.releaseOwner(trayOwner);
+            trayOwner = "";
+        }
+    }
+    Component.onDestruction: if (trayOwner) shellPresentation?.releaseOwner(trayOwner)
+
+    function showTray(): void {
+        if (!FileTray.islandShortcut || dragSession?.busy || trayOpen) return;
+        if (!shelfEnabled) {
+            collapse();
+            requestFileTray();
+            return;
+        }
+        pinAllowed = true;
+        requestPin();
+        if (!pinAllowed) return;
+        collapse();
+        trayOpen = true;
+        dismissTimer.stop();
+        osdAlert = null;
+        notificationBanners.dismissAll();
+    }
+
+    signal requestRecording()
+    function openReply(id: int, generation: int): void { dashboard.openReply(id, generation); }
+    // An overlay or its outside-click layer would otherwise steal the native drop or picker input.
+    readonly property bool yieldInput: dashboard.childWindowOpen || dragSession?.nativeStarted === true
+    readonly property bool interactionHeld: (shellPresentation?.holds?.length ?? 0) > 0
+        || activityContent.item?.editingFocusDuration === true
+        || seekingPreview
+    readonly property bool seekingPreview: hoverPreview && expandedPlayer?.seeking === true
+    readonly property bool handleOnly: IslandState.showIdleHandle(
+        shellPresentation?.preferences?.values?.idleIslandAutoHide === true, activeMode,
+        hoverHandler.hovered || fileDrop.containsDrag, interactionHeld, dashboardShowing, islandShape.morphing)
+    onInteractionHeldChanged: {
+        if (interactionHeld) hoverGrace.stop();
+        else if (!hoverHandler.hovered && (hoverPreview || hoverActivityKey)) hoverGrace.restart();
+    }
     property bool suppressBanners: false
     onSuppressBannersChanged: if (suppressBanners) notificationBanners?.dismissAll()
     readonly property var localActivities: liveActivities
@@ -42,32 +106,38 @@ PanelWindow {
     property string hoverActivityKey: ""
     property bool hoverTabDismissed: false
     property string focusStartError: ""
+    property var focusDraft: ({focusMinutes: 25, breakMinutes: 5, breakSelected: false})
     readonly property var hoverChoice: hoverPreview
         ? activityChoices.find(choice => choice.key === hoverActivityKey) ?? activityChoices[0] : null
     readonly property var primaryActivity: pinnedActivity ?? (hoverChoice ? hoverChoice.activity ?? null : localActivities[0] ?? null)
     readonly property var activeChoices: localActivities.map(row => ({ key: Activities.identity(row), title: row.title, activity: row }))
         .concat(hasMedia ? [{ key: "media", title: qsTr("Media") }] : [])
+    readonly property var focusReady: ({ id: "focus-ready", kind: "focus", generation: 0,
+        title: qsTr("Focus timer"), status: "ready",
+        subtitle: completedMinutes ? qsTr("Completed %1 min").arg(completedMinutes) : "" })
+    readonly property string focusReadyKey: Activities.identity(focusReady)
     readonly property var activityChoices: {
         const choices = activeChoices.slice();
-        if (liveActivities && showFocusActivity && !activities.some(row => row.kind === "focus")) {
-            const card = { id: "focus-ready", kind: "focus", generation: 0, title: qsTr("Focus timer"), status: "ready" };
-            choices.push({ key: Activities.identity(card), title: card.title, activity: card });
-        }
+        if (liveActivities && showFocusActivity && !activities.some(row => row.kind === "focus"))
+            choices.push({ key: focusReadyKey, title: focusReady.title, activity: focusReady });
         if (liveActivities && showMediaPreview && !hasMedia) {
             const card = { id: "media-ready", kind: "media", generation: 0, title: qsTr("Media"), status: "ready" };
             choices.push({ key: Activities.identity(card), title: card.title, activity: card });
         }
         if (liveActivities && showFocusActivity && !activities.some(row => row.kind === "stopwatch")) {
-            const card = { id: "stopwatch-ready", kind: "stopwatch", generation: 0, title: qsTr("Stopwatch"), status: "ready" };
+            const card = { id: "stopwatch-ready", kind: "stopwatch", generation: 0, title: qsTr("Stopwatch"), status: "ready", subtitle: lastWatch };
             choices.push({ key: Activities.identity(card), title: card.title, activity: card });
         }
         return choices;
     }
     onActivityChoicesChanged: {
+        const focusKey = activityChoices.find(choice => choice.activity?.kind === "focus")?.key;
+        if (focusKey && pinnedActivityKey === focusReadyKey) pinnedActivityKey = focusKey;
+        if (focusKey && hoverActivityKey === focusReadyKey) hoverActivityKey = focusKey;
         if (!activityChoices.length) hoverPreview = false;
         if (hoverActivityKey && !activityChoices.some(choice => choice.key === hoverActivityKey)) hoverActivityKey = "";
     }
-    readonly property var nextActivity: stepActivity(hoverPreview || pinnedActivity?.status === "ready" ? activityChoices : activeChoices, 1)
+    readonly property var nextActivity: stepActivity(hoverPreview || isPinned || activityExpanded ? activityChoices : activeChoices, 1)
     function stepActivity(choices: var, direction: int): var {
         const count = choices.length;
         if (!count) return null;
@@ -76,9 +146,9 @@ PanelWindow {
         if (index < 0) return choices[direction > 0 ? 0 : count - 1];
         return count > 1 ? choices[(index + direction + count) % count] : null;
     }
-    readonly property bool hoverMenuAvailable: !hoverTabDismissed && !modalOpen && !dashboardShowing
+    readonly property bool hoverMenuAvailable: !hoverTabDismissed && !modalOpen && !dashboardShowing && !interactionHeld
         && !suppressBanners && activityChoices.length > 0
-    readonly property bool hoverTabEnabled: hoverHandler.hovered && hoverMenuAvailable && !osdAlert
+    readonly property bool hoverTabEnabled: hoverHandler.hovered && hoverMenuAvailable && !activeAlert
         && (activityChoices.length > 1 || (activityChoices.length === 1 && !activeChoices.length))
     function cycleHoveredActivity(direction: int): void {
         const choice = stepActivity(activityChoices, direction);
@@ -87,10 +157,14 @@ PanelWindow {
         hoverActivityKey = choice.key;
         hoverPreview = true;
     }
+    function selectNextActivity(): void {
+        if (hoverPreview) cycleHoveredActivity(1);
+        else if (nextActivity) pinActivity(nextActivity.key);
+    }
     signal requestPin()
     property bool pinAllowed: true
     signal activityControl(string key, string action)
-    signal focusStartRequested(int minutes)
+    signal focusStartRequested(int minutes, bool isBreak)
     signal stopwatchStartRequested()
     signal browseMediaRequested()
 
@@ -156,8 +230,8 @@ PanelWindow {
         Math.ceil(capsuleCenterX + dashboardDimensions.width / 2 + sideDrawerTravel + layerPadding))
     readonly property int requestedLayerHeight: {
         if (dashboardShowing) return dashboardLayerHeight;
-        // Include the overshoot from the media spring and the full top inset.
-        const height = activeMode === IslandState.State.ACTIVITY_EXPANDED
+        // Include the overshoot from the spring and the full top inset.
+        const height = expandedCard || trayOpen || activeMode === IslandState.State.POWER_MENU
             ? currentDims.height + topGap + extraTopGap + 20
             : hasMedia ? trackingHeight + topGap + extraTopGap + 20
             : currentDims.height + targetTopGap + (activeMode === IslandState.State.OSD ? 10 : 8);
@@ -188,7 +262,8 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.namespace: "rice-island"
     // OnDemand does not focus an already-hovered layer until the pointer moves again.
-    WlrLayershell.keyboardFocus: (dashboard.expanded || hoverTabEnabled) ? WlrKeyboardFocus.Exclusive
+    WlrLayershell.keyboardFocus: yieldInput ? WlrKeyboardFocus.None
+        : (dashboard.expanded || sessionMenu.opened || trayOpen || hoverTabEnabled || seekingPreview) ? WlrKeyboardFocus.Exclusive
         : (isPinned || activityExpanded ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None)
 
     // During dashboard dismissal only the returning capsule accepts input.
@@ -198,29 +273,31 @@ PanelWindow {
         readonly property bool closing: closingDashboard || (islandWindow.releasingActivity && islandShape.morphing)
         readonly property real pillTop: modal ? 0 : closing ? islandWindow.targetTopGap : islandContainer.y
         readonly property real pillHeight: modal ? 0 : closing ? islandWindow.currentDims.height : islandShape.pillHeight
-        readonly property real pillRadius: modal ? 0 : closing
+        readonly property real pillRadius: islandWindow.handleOnly ? idleHandle.height / 2 : modal ? 0 : closing
             ? Math.min(islandWindow.currentDims.radius, width / 2, pillHeight / 2) : islandShape.r
-        item: modal ? scrim : null
-        x: modal ? 0 : closing ? islandWindow.capsuleCenterX - width / 2 : islandContainer.x + islandShape.a
-        y: modal ? 0 : Math.min(islandWindow.topGap, pillTop)
-        width: modal ? 0 : closing ? islandWindow.currentDims.width : islandShape.pillWidth
-        height: modal ? 0 : pillHeight + Math.max(0, pillTop - islandWindow.topGap)
+        item: modal && !islandWindow.yieldInput ? scrim : null
+        x: islandWindow.handleOnly ? idleHandle.x : modal ? 0 : closing ? islandWindow.capsuleCenterX - width / 2 : islandContainer.x + islandShape.a
+        y: islandWindow.handleOnly ? idleHandle.y : modal ? 0 : Math.min(islandWindow.topGap, pillTop)
+        width: islandWindow.yieldInput ? 0 : islandWindow.handleOnly ? idleHandle.width : modal ? 0 : closing ? islandWindow.currentDims.width : islandShape.pillWidth
+        height: islandWindow.yieldInput ? 0 : islandWindow.handleOnly ? idleHandle.height : modal ? 0 : pillHeight + Math.max(0, pillTop - islandWindow.topGap)
         topLeftRadius: pillRadius
         topRightRadius: pillRadius
         bottomLeftRadius: pillRadius
         bottomRightRadius: pillRadius
         Region {
-            item: satellite.enabled ? satellite : null
+            item: satellite.enabled && !islandWindow.yieldInput ? satellite : null
             radius: 16
         }
     }
 
     signal requestDashboard(string tab)
     signal requestSettings()
+    signal requestPowerMenu()
 
     // Keep the underlying activity current while Control Center owns the surface.
-    readonly property string islandMode: IslandState.resolveState(osdAlert, hasMedia, hoverPreview, isPinned,
-        false, !!primaryActivity, activityExpanded)
+    readonly property string islandMode: sessionMenu.opened ? IslandState.State.POWER_MENU
+        : trayOpen ? IslandState.State.TRAY
+        : IslandState.resolveState(osdAlert, hasMedia, hoverPreview, isPinned, false, !!primaryActivity, activityExpanded)
     readonly property string activeMode: dashboard.expanded ? IslandState.State.DASHBOARD : islandMode
     property bool tucked: false
     onActiveChoicesChanged: if (!activeChoices.length) tucked = false
@@ -235,9 +312,10 @@ PanelWindow {
     property string previousMode: IslandState.State.IDLE
     property bool mediaBounce: false
     onActiveModeChanged: {
-        if (activeMode === IslandState.State.ACTIVITY_EXPANDED || activeMode === IslandState.State.EXPANDED)
+        if (activeMode === IslandState.State.ACTIVITY_EXPANDED || activeMode === IslandState.State.EXPANDED
+                || activeMode === IslandState.State.POWER_MENU)
             releasingActivity = false;
-        else if (previousMode === IslandState.State.ACTIVITY_EXPANDED) {
+        else if (previousMode === IslandState.State.ACTIVITY_EXPANDED || previousMode === IslandState.State.POWER_MENU) {
             releasingActivity = true;
             Qt.callLater(clearActivityRelease);
         }
@@ -265,7 +343,8 @@ PanelWindow {
     readonly property bool dashboardExpanded: dashboard.expanded
     readonly property string dashboardCurrentTab: dashboard.currentTab
     // Release fullscreen input when Dashboard starts closing; keep its geometry until the morph ends.
-    readonly property bool modalOpen: isPinned || dashboard.expanded || activityExpanded
+    readonly property bool pinnedModalOpen: isPinned || activityExpanded || trayOpen || sessionMenu.opened
+    readonly property bool modalOpen: pinnedModalOpen || dashboard.expanded
     function toggleDashboard(tab: string): void {
         if (!dashboardShowing)
             islandContainer.origin = Qt.size(islandShape.pillWidth, islandShape.pillHeight);
@@ -301,10 +380,12 @@ PanelWindow {
     property bool showMediaPreview: true
     readonly property bool hasMedia: showMediaPreview && Media.hasPlayer
     readonly property real capsuleWidthLimit: Math.max(1, (targetScreen?.width || 1920) - 16)
+    readonly property real expandedInset: Math.min(20, capsuleWidth(IslandState.State.EXPANDED) / 18)
 
     // OSD parameters
     property real osdProgress: IslandState.normalizeOsdProgress(Audio.volume, "volume")
     property string osdKind: "volume"
+    property bool osdMuted: false
     readonly property real osdFill: IslandState.osdFill(osdProgress)
     property string osdIcon: Audio.muted ? "󰝟" : "󰕾"
     readonly property string osdTitle: osdKind === "brightness" ? qsTr("Brightness")
@@ -312,6 +393,7 @@ PanelWindow {
         : osdProgress > 1 ? qsTr("Volume · Boost") : qsTr("Volume")
     readonly property string osdReadout: osdKind === "microphone"
         ? (osdProgress === 0 ? qsTr("Muted") : qsTr("On"))
+        : osdMuted ? qsTr("Muted")
         : Math.round(osdProgress * 100) + "%"
 
     // Synchronize dimensions based on active mode
@@ -319,14 +401,26 @@ PanelWindow {
         targetScreen?.width, targetScreen?.height, 7)
     function dimensionsFor(mode: string, forContent: bool): var {
         if (mode === IslandState.State.DASHBOARD) return dashboardDimensions;
-        const d = IslandState.targetDimensions(mode);
+        if (mode === IslandState.State.POWER_MENU)
+            return {width: sessionMenu.width, height: sessionMenu.height, radius: 26};
+        if (mode === IslandState.State.TRAY)
+            return {width: shelfSize.tray, height: looking ? shelfSize.look : Math.min(222, shelfSize.look), radius: 38};
+        const d = IslandState.targetDimensions(mode, null, shelfEnabled);
+        if (shelfEnabled && (mode === IslandState.State.ACTIVITY_EXPANDED || mode === IslandState.State.EXPANDED)) {
+            d.width = shelfSize.main;
+            d.radius = 28;
+        }
         if (mode === IslandState.State.ACTIVITY || mode === IslandState.State.MEDIA) {
             if (tucked && !forContent) d.width = 42;
             else if (presentation === "split") d.width -= 38;
         }
         d.width = Math.min(d.width, capsuleWidthLimit);
-        if (mode === IslandState.State.ACTIVITY_EXPANDED)
-            d.height = Math.min(hoverPreview ? trackingHeight : d.height, Math.max(1, (targetScreen?.height ?? 1080) - 20));
+        if (mode === IslandState.State.ACTIVITY_EXPANDED) {
+            const height = primaryActivity?.kind === "focus" ? 192 : hoverPreview ? trackingHeight : d.height;
+            d.height = Math.min(height, Math.max(1, (targetScreen?.height ?? 1080) - 20));
+        }
+        if (shelfEnabled && (mode === IslandState.State.EXPANDED || mode === IslandState.State.ACTIVITY_EXPANDED))
+            d.height = Math.min(d.height, shelfSize.look);
         return d;
     }
     readonly property var currentDims: dimensionsFor(activeMode, false)
@@ -341,8 +435,11 @@ PanelWindow {
         targetIdentity: Activities.identity(payload)
         dimensions: islandWindow.dimensionsFor(mode, true)
     }
-    readonly property color islandColor: motion.mode === IslandState.State.IDLE
-        ? Qt.alpha(DashboardMaterial.Tokens.glassTint, 0.94)
+    readonly property bool quietPill: shelfEnabled && (motion.mode === IslandState.State.IDLE
+        || (Tokens.dark && (motion.showingMedia || showingShelf)))
+    readonly property color islandColor: showingShelf && Tokens.dark ? Qt.alpha(Tokens.panelFill, 0.97)
+        : quietPill ? "black"
+        : motion.mode === IslandState.State.IDLE ? Qt.alpha(DashboardMaterial.Tokens.glassTint, 0.94)
         : Qt.alpha(Tokens.panelFill, Tokens.panelOpacity)
 
     function capsuleWidth(mode: string): real {
@@ -350,12 +447,18 @@ PanelWindow {
     }
 
     function collapse(): void {
+        sessionMenu.dismissMenu();
+        trayOpen = false;
         hoverDwell.stop();
         hoverGrace.stop();
         hoverPreview = false;
         hoverActivityKey = "";
         isPinned = false;
         pinnedActivityKey = "";
+    }
+    function dismissCard(): void {
+        if (hoverPreview) hoverTabDismissed = true;
+        collapse();
     }
     onHasMediaChanged: if (!hasMedia) isPinned = false
     onIsPinnedChanged: {
@@ -393,7 +496,7 @@ PanelWindow {
         interval: 100
         onTriggered: {
             // Do not replace the target underneath a slow press or drag.
-            if (gesture.active || minimalControl.pressed || trackControl.pressed || activityContent.item?.summaryPressed) return;
+            if (fileDrop.containsDrag || rightPress.pressed || idleAction.pressed || gesture.active || minimalControl.pressed || trackControl.pressed || activityContent.item?.summaryPressed) return;
             if (hoverHandler.hovered && islandWindow.hoverMenuAvailable && !islandWindow.activeAlert)
                 islandWindow.hoverPreview = true;
         }
@@ -402,6 +505,7 @@ PanelWindow {
         id: hoverGrace
         interval: 220
         onTriggered: {
+            if (islandWindow.interactionHeld || hoverHandler.hovered) return;
             islandWindow.hoverPreview = false;
             islandWindow.hoverActivityKey = "";
         }
@@ -413,10 +517,11 @@ PanelWindow {
     }
 
     function triggerOsd(icon: string, progress: real, kind): void {
-        if (dashboardShowing || activeAlert?.type === IslandState.State.NOTIFICATION) return;
+        if (dashboardShowing || trayOpen || sessionMenu.opened) return;
         osdIcon = icon;
         osdKind = kind === "brightness" || kind === "microphone" ? kind : "volume";
         osdProgress = IslandState.normalizeOsdProgress(progress, osdKind);
+        osdMuted = osdKind === "volume" && osdProgress === 0 && Audio.muted;
         const duration = osdKind === "microphone" ? 1400 : 2200;
         if (activeMode === IslandState.State.EXPANDED || activeMode === IslandState.State.ACTIVITY_EXPANDED) {
             inlineOsdTimer.interval = duration;
@@ -431,17 +536,16 @@ PanelWindow {
     function triggerNotification(summary: string, body: string, appName: string, appIcon: string,
                                  notificationId: int, actions): void {
         if (modalOpen || dashboardShowing || suppressBanners) return;
-        dismissTimer.stop();
-        osdAlert = null;
         notificationBanners.publish({
             type: IslandState.State.NOTIFICATION,
             notificationId: notificationId,
-            summary: summary,
-            body: body,
-            appName: appName || "",
-            appIcon: appIcon || "",
+            summary: summary.slice(0, 512),
+            body: body.slice(0, 4096),
+            appName: (appName || "").slice(0, 256),
+            appIcon: (appIcon || "").slice(0, 1024),
             actions: Array.isArray(actions)
-                ? actions.filter(action => typeof action?.id === "string" && typeof action?.text === "string")
+                ? actions.slice(0, 16).filter(action => typeof action?.id === "string" && action.id.length <= 256
+                    && typeof action?.text === "string" && action.text.length <= 256)
                 : []
         });
     }
@@ -469,11 +573,21 @@ PanelWindow {
 
     Shortcut {
         sequence: "Escape"
-        enabled: !dashboard.expanded && (islandWindow.isPinned || islandWindow.activityExpanded
-            || islandWindow.hoverTabEnabled)
+        autoRepeat: false
+        enabled: !dashboard.expanded && !islandWindow.yieldInput && (islandWindow.pinnedModalOpen
+            || islandWindow.hoverTabEnabled || islandWindow.seekingPreview)
         context: Qt.WindowShortcut
         onActivated: {
-            if (islandWindow.hoverTabEnabled) islandWindow.hoverTabDismissed = true;
+            if (sessionMenu.opened) {
+                sessionMenu.handleEscape();
+                return;
+            }
+            if (islandWindow.looking) {
+                shelfTray.item.closePreview();
+                return;
+            }
+            if (islandWindow.hoverTabEnabled || islandWindow.seekingPreview || islandWindow.trayOpen)
+                islandWindow.hoverTabDismissed = true;
             islandWindow.collapse();
         }
     }
@@ -490,10 +604,21 @@ PanelWindow {
         onActivated: islandWindow.cycleHoveredActivity(-1)
     }
 
+    // A focus grab spans all outputs. Keep the per-screen layer on multi-monitor setups.
+    HyprlandFocusGrab {
+        id: dashboardGrab
+        readonly property bool singleScreen: Quickshell.screens.length === 1
+        windows: [islandWindow]
+        // Hyprland clears a grab requested before the layer receives keyboard focus.
+        active: singleScreen && dashboard.expanded && !islandWindow.yieldInput && scrim.Window.active
+        onCleared: if (singleScreen && dashboard.expanded && !islandWindow.yieldInput) dashboard.dismiss()
+    }
+
     // Catch outside clicks without adding the rest of the output to the blur surface.
     PanelWindow {
         screen: islandWindow.targetScreen
-        visible: islandWindow.modalOpen
+        visible: !islandWindow.yieldInput && (islandWindow.pinnedModalOpen
+            || (!dashboardGrab.singleScreen && dashboard.expanded))
         anchors { top: true; bottom: true; left: true; right: true }
         exclusionMode: ExclusionMode.Ignore
         color: "transparent"
@@ -506,6 +631,7 @@ PanelWindow {
     Item {
         id: scrim
         anchors.fill: parent
+        opacity: dashboard.childWindowOpen ? 0 : 1
 
         TapHandler {
             enabled: islandWindow.modalOpen
@@ -522,8 +648,20 @@ PanelWindow {
         }
 
         // The capsule morphs between media, OSD and Control Center.
+        Rectangle {
+            id: idleHandle
+            width: Math.min(56, islandWindow.screenWidth)
+            height: 6
+            radius: 3
+            x: islandWindow.capsuleCenterX - width / 2
+            y: islandWindow.topGap
+            color: Tokens.text_secondary
+            visible: islandWindow.handleOnly
+            Accessible.ignored: true
+        }
         Item {
             id: islandContainer
+            opacity: islandWindow.handleOnly ? 0 : 1
             anchors.top: parent.top
             anchors.topMargin: islandWindow.topGapForHeight(islandShape.pillHeight)
             x: islandWindow.capsuleCenterX - width / 2 - dashboard.drawerOffset
@@ -548,12 +686,13 @@ PanelWindow {
                 mediaBounce: islandWindow.mediaBounce
                 expandingDashboard: islandWindow.dashboardExpanded
                 dashboardShowing: islandWindow.dashboardShowing
-                expandingPreview: islandWindow.activeMode === IslandState.State.ACTIVITY_EXPANDED
-                    || islandWindow.activeMode === IslandState.State.EXPANDED
+                expandingPreview: islandWindow.expandedCard || sessionMenu.opened
                 reduceMotion: islandWindow.reduceMotion
                 fillColor: islandWindow.islandColor
-                borderColor: hoverHandler.hovered && !islandWindow.dashboardShowing
-                    ? Qt.tint(Tokens.panelLine, Qt.alpha(Tokens.text_primary, 0.12)) : Tokens.panelLine
+                borderColor: fileDrop.containsDrag ? Tokens.accent : islandWindow.quietPill
+                    ? Qt.alpha("white", hoverHandler.hovered ? 0.21 : 0.08)
+                    : hoverHandler.hovered && !islandWindow.dashboardShowing
+                        ? Qt.tint(Tokens.panelLine, Qt.alpha(Tokens.text_primary, 0.12)) : Tokens.panelLine
                 wallpaperScreen: islandWindow.targetScreen
                 wallpaperStrength: 0
                 wallpaperOrigin: panelWeight > 0
@@ -563,6 +702,19 @@ PanelWindow {
                 panelOpacity: DashboardMaterial.Tokens.panelOpacity
                 panelRefraction: DashboardMaterial.Tokens.glassRimAccentWeight
                 showAntiCorners: false
+            }
+
+            Rectangle {
+                // Keep text contrast independent of the windows behind the shelf.
+                anchors.fill: parent
+                radius: islandShape.r
+                visible: islandWindow.showingShelf && (Tokens.dark || coverTint.colored)
+                opacity: Math.max(0, Math.min(1, (height - 48) / 100))
+                gradient: Gradient {
+                    orientation: coverTint.colored ? Gradient.Horizontal : Gradient.Vertical
+                    GradientStop { position: 0; color: coverTint.colored ? Qt.alpha(coverTint.ink, Tokens.dark ? 0.20 : 0.13) : "transparent" }
+                    GradientStop { position: 1; color: coverTint.colored ? "transparent" : Qt.alpha(Tokens.accent, 0.11) }
+                }
             }
 
             IslandSpring {
@@ -575,7 +727,7 @@ PanelWindow {
             DragHandler {
                 id: gesture
                 target: null
-                enabled: islandWindow.compact && !islandWindow.activeAlert
+                enabled: islandWindow.compact && !islandWindow.activeAlert && !fileDrop.containsDrag
                 property real distance: 0
                 onActiveTranslationChanged: if (active) distance = activeTranslation.x
                 onCanceled: distance = 0
@@ -593,14 +745,16 @@ PanelWindow {
                 z: 1
                 anchors.fill: parent
                 acceptedButtons: Qt.NoButton
-                enabled: islandWindow.hoverTabEnabled && !islandWindow.activeAlert
+                enabled: islandWindow.hoverTabEnabled && !activityContent.item?.focusRulerHovered
                 property real delta: 0
                 onEnabledChanged: if (!enabled) delta = 0
                 onWheel: event => {
-                    delta += event.angleDelta.y;
-                    if (Math.abs(delta) >= 120) {
+                    if (event.phase === Qt.ScrollBegin || event.phase === Qt.ScrollEnd) delta = 0;
+                    delta += IslandState.wheelSteps(event.angleDelta.y, event.pixelDelta.y,
+                        event.phase === Qt.NoScrollPhase, height);
+                    if (Math.abs(delta) >= 1) {
                         islandWindow.cycleHoveredActivity(delta < 0 ? 1 : -1);
-                        delta = 0;
+                        delta %= 1;
                     }
                 }
             }
@@ -614,13 +768,15 @@ PanelWindow {
                     } else {
                         islandWindow.hoverTabDismissed = false;
                         hoverDwell.stop();
-                        if (islandWindow.hoverPreview || islandWindow.hoverActivityKey) hoverGrace.restart();
+                        if (!islandWindow.interactionHeld && (islandWindow.hoverPreview || islandWindow.hoverActivityKey))
+                            hoverGrace.restart();
                     }
                 }
             }
 
             MouseArea {
                 anchors.fill: parent
+                id: idleAction
                 cursorShape: Qt.PointingHandCursor
                 enabled: !islandWindow.dashboardExpanded && (islandWindow.activeMode === IslandState.State.IDLE
                     || islandWindow.activeMode === IslandState.State.OSD)
@@ -632,35 +788,74 @@ PanelWindow {
             }
 
             TapHandler {
-                enabled: !islandWindow.dashboardExpanded
+                id: rightPress
+                enabled: !islandWindow.dashboardShowing && !sessionMenu.opened && FileTray.islandShortcut && !islandWindow.trayOpen
                 acceptedButtons: Qt.RightButton
-                onTapped: {
-                    islandWindow.collapse();
-                    islandWindow.requestDashboard("");
+                onTapped: islandWindow.showTray()
+            }
+
+            DropArea {
+                id: fileDrop
+                anchors.fill: parent
+                enabled: islandWindow.shelfEnabled && islandWindow.dragEnabled && FileTray.islandShortcut
+                    && !islandWindow.dashboardShowing && !sessionMenu.opened && !islandWindow.yieldInput
+                    && !islandWindow.looking && !islandWindow.dragSession?.busy
+                    && (!islandWindow.suppressBanners || islandWindow.modalOpen)
+                onEntered: drag => {
+                    drag.accepted = drag.hasUrls && !!(drag.supportedActions & Qt.CopyAction);
+                    if (drag.accepted) hoverDwell.stop();
+                }
+                onDropped: drop => {
+                    if (!drop.hasUrls || !(drop.supportedActions & Qt.CopyAction)) return;
+                    const urls = Array.from(drop.urls);
+                    if (!urls.length || urls.some(url => !/^file:\/\/(?:localhost)?\//i.test(String(url)))) return;
+                    islandWindow.showTray();
+                    if (!islandWindow.trayOpen) return;
+                    FileTray.addUrls(urls);
+                    drop.accept(Qt.CopyAction);
                 }
             }
 
             // Fixed target-size content is clipped by the animated body, not squeezed.
             Item {
                 id: contentViewport
+                readonly property bool expanding: motion.mode === IslandState.State.EXPANDED
+                    || motion.mode === IslandState.State.POWER_MENU
                 enabled: !islandWindow.dashboardShowing && !islandWindow.minimal && motion.current
-                    && opacity > (motion.mode === IslandState.State.EXPANDED ? 0.5 : 0.9)
+                    && opacity > (expanding ? 0.5 : 0.9)
                 // The compact player is entirely in mediaIdentity.
                 opacity: motion.mode === IslandState.State.MEDIA ? 0 : islandContainer.stripOpacity * motion.opacity
                 visible: opacity > 0
-                scale: motion.mode === IslandState.State.EXPANDED
+                scale: expanding
                     ? 1 - Math.min(0.025, 6 / Math.max(1, motion.dimensions.width)) * (1 - opacity) : 1
                 transform: Translate {
-                    y: motion.mode === IslandState.State.EXPANDED ? -8 * (1 - contentViewport.opacity) : 0
+                    y: contentViewport.expanding ? -8 * (1 - contentViewport.opacity) : 0
                 }
-                x: (parent.width - width) / 2
+                anchors.horizontalCenter: parent.horizontalCenter
                 width: visible ? islandContainer.stripWidth : 0
                 height: visible ? islandContainer.stripHeight : 0
                 clip: true
 
+                PowerMenu {
+                    id: sessionMenu
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: Math.min(implicitWidth, islandWindow.capsuleWidthLimit)
+                    height: Math.min(implicitHeight, Math.max(1, (islandWindow.targetScreen?.height ?? 1080) - 20))
+                    visible: motion.mode === IslandState.State.POWER_MENU
+                    enabled: opened && !islandWindow.yieldInput
+                    reduceMotion: islandWindow.reduceMotion
+                    onOpenedChanged: if (opened) {
+                        // The menu replaces the outgoing dashboard instead of becoming its header.
+                        dashboard.closing = false;
+                        dismissTimer.stop();
+                        islandWindow.osdAlert = null;
+                        notificationBanners.dismissAll();
+                    }
+                }
+
                 RowLayout {
                     id: idleContent
-                    visible: motion.mode === IslandState.State.IDLE
+                    visible: motion.mode === IslandState.State.IDLE && !islandWindow.shelfEnabled
                     anchors.centerIn: parent
                     spacing: Tokens.spaceSm
                     Text {
@@ -704,7 +899,9 @@ PanelWindow {
                             property real displayedProgress: islandWindow.osdFill
                             Behavior on displayedProgress {
                                 enabled: !islandWindow.reduceMotion && osdContent.visible && !osdContent.microphone
-                                NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
+                                onEnabledChanged: if (!enabled && animation?.running)
+                                    osdRing.displayedProgress = Qt.binding(() => islandWindow.osdFill)
+                                NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
                             }
                             ShapePath {
                                 fillColor: "transparent"
@@ -752,6 +949,8 @@ PanelWindow {
                 Loader {
                     id: activityContent
                     active: motion.shownPayload !== null
+                    asynchronous: islandWindow.hoverPreview && !islandWindow.reduceMotion
+                    visible: status === Loader.Ready
                     anchors.centerIn: parent
                     width: motion.dimensions.width
                     height: motion.dimensions.height
@@ -763,6 +962,7 @@ PanelWindow {
                     onLoaded: {
                         item.activity = Qt.binding(() => motion.shownPayload);
                         item.identity = Qt.binding(() => motion.shownIdentity);
+                        item.focusDraft = Qt.binding(() => islandWindow.focusDraft);
                         item.expanded = Qt.binding(() => motion.mode === IslandState.State.ACTIVITY_EXPANDED);
                         item.otherCount = Qt.binding(() => Math.max(0, islandWindow.activeChoices.length
                             - (islandWindow.presentation === "split" ? 1 : 0)
@@ -777,20 +977,18 @@ PanelWindow {
                 Connections {
                     target: activityContent.item
                     function onOpened(): void { islandWindow.pinActivity(motion.shownIdentity); }
-                    function onDismissed(): void {
-                        if (islandWindow.hoverPreview) islandWindow.hoverTabDismissed = true;
-                        islandWindow.collapse();
+                    function onDismissed(): void { islandWindow.dismissCard(); }
+                    function onNextRequested(): void { islandWindow.selectNextActivity(); }
+                    function onFocusDraftEdited(value: var): void {
+                        if (motion.current) islandWindow.focusDraft = value;
                     }
-                    function onNextRequested(): void {
-                        if (islandWindow.hoverPreview) islandWindow.cycleHoveredActivity(1);
-                        else if (islandWindow.nextActivity) islandWindow.pinActivity(islandWindow.nextActivity.key);
+                    function onFocusStartRequested(minutes: int, isBreak: bool): void {
+                        if (motion.current && islandWindow.primaryActivity?.status === "ready"
+                            && islandWindow.primaryActivity.kind === "focus")
+                            islandWindow.focusStartRequested(minutes, isBreak);
                     }
                     function onControlRequested(action: string): void {
-                        if (action.startsWith("start-focus:")) {
-                            if (motion.current && islandWindow.primaryActivity?.status === "ready"
-                                && islandWindow.primaryActivity.kind === "focus")
-                                islandWindow.focusStartRequested(Number(action.slice("start-focus:".length)));
-                        } else if (action === "start-stopwatch") {
+                        if (action === "start-stopwatch") {
                             if (motion.current && islandWindow.primaryActivity?.id === "stopwatch-ready")
                                 islandWindow.stopwatchStartRequested();
                         } else if (action === "browse-media") {
@@ -798,7 +996,15 @@ PanelWindow {
                                 islandWindow.collapse();
                                 islandWindow.browseMediaRequested();
                             }
-                        } else islandWindow.activityControl(motion.shownIdentity, action);
+                        } else if (motion.current || motion.shownPayload?.kind !== "focus") {
+                            const resetFocus = action === "reset" && motion.shownPayload?.kind === "focus";
+                            const pinned = islandWindow.activityExpanded;
+                            islandWindow.activityControl(motion.shownIdentity, action);
+                            if (resetFocus && islandWindow.activityChoices.some(choice => choice.key === islandWindow.focusReadyKey)) {
+                                if (pinned) islandWindow.pinnedActivityKey = islandWindow.focusReadyKey;
+                                else if (islandWindow.hoverPreview) islandWindow.hoverActivityKey = islandWindow.focusReadyKey;
+                            }
+                        }
                     }
                 }
 
@@ -809,13 +1015,14 @@ PanelWindow {
                     focus: islandWindow.isPinned
                     visible: motion.mode === IslandState.State.EXPANDED
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: Tokens.spaceMd
-                    width: Math.max(1, islandWindow.capsuleWidth(IslandState.State.EXPANDED) - 32)
-                    height: IslandState.targetDimensions(IslandState.State.EXPANDED).height - 24
+                    y: islandWindow.expandedInset
+                    width: Math.max(1, islandWindow.capsuleWidth(IslandState.State.EXPANDED) - 2 * islandWindow.expandedInset)
+                    height: islandWindow.trackingHeight - 2 * islandWindow.expandedInset
                     // Follow the opening rim without laying out the timeline on every frame.
                     transformOrigin: Item.Top
-                    scale: !visible || islandWindow.reduceMotion ? 1 : Math.max(0, Math.min(1,
-                        (parent.width - 32) / width, (parent.height - 24) / height))
+                    scale: islandWindow.reduceMotion ? 1 : Math.max(0, Math.min(1,
+                        (parent.width - 2 * islandWindow.expandedInset) / width,
+                        (parent.height - 2 * islandWindow.expandedInset) / height))
                     opacity: Math.max(0, Math.min(1, (scale - 0.5) * 3))
 
                     readonly property bool seekAvailable: Media.activePlayer !== null
@@ -828,6 +1035,10 @@ PanelWindow {
                     sourceComponent: ColumnLayout {
                         id: playerControls
                         spacing: 4
+                        readonly property bool narrow: expandedMediaContent.width < 244
+                        readonly property bool seeking: progressBarTrack.pressed
+                        readonly property string actionHint: [shuffle, previous, primaryPlay, nextTrack, repeatMode]
+                            .find(button => button.enabled && button.hovered)?.text ?? ""
 
                         // MPRIS reports position on demand between player events.
                         Timer {
@@ -850,8 +1061,7 @@ PanelWindow {
                             visible: Media.length > 0
                             spacing: 6
                             Text {
-                                text: Media.formatTime(progressBarTrack.pressed
-                                    ? progressBarTrack.valueAt(progressBarTrack.position) : Media.position)
+                                text: Media.formatTime(Media.position)
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.textSmall
                                 font.features: { "tnum": 1 }
@@ -862,7 +1072,7 @@ PanelWindow {
                                 objectName: "mediaSeekTimeline"
                                 Layout.fillWidth: true
                                 implicitHeight: 20
-                                horizontalPadding: 4
+                                horizontalPadding: 0
                                 enabled: expandedMediaContent.seekAvailable
                                 hoverEnabled: true
                                 live: false
@@ -870,7 +1080,50 @@ PanelWindow {
                                 value: Media.position
                                 stepSize: 1
                                 Accessible.name: qsTr("Playback position")
+                                readonly property real travel: Math.max(1, availableWidth - handle.width)
+                                readonly property real pointerFraction: Math.max(0, Math.min(1,
+                                    (seekHover.point.position.x - leftPadding - handle.width / 2) / travel))
+                                readonly property real previewPosition: pressed ? position
+                                    : mirrored ? 1 - pointerFraction : pointerFraction
+                                readonly property real previewX: leftPadding + handle.width / 2
+                                    + travel * (mirrored ? 1 - previewPosition : previewPosition)
+                                HoverHandler {
+                                    id: seekHover
+                                    enabled: progressBarTrack.enabled
+                                    cursorShape: Qt.PointingHandCursor
+                                }
+                                Text {
+                                    id: seekHint
+                                    objectName: "mediaSeekPreview"
+                                    visible: progressBarTrack.enabled && (progressBarTrack.pressed
+                                        ? progressBarTrack.seekingPlayer === Media.activePlayer : seekHover.hovered)
+                                    Accessible.ignored: true
+                                    x: Math.min(parent.width - width, Math.max(mediaIdentity.artSize + Tokens.spaceSm
+                                        - parent.x, progressBarTrack.previewX - width / 2))
+                                    y: -14
+                                    height: 18
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    verticalAlignment: Text.AlignVCenter
+                                    text: visible ? Media.formatTime(progressBarTrack.valueAt(progressBarTrack.previewPosition)) : ""
+                                    font.family: Tokens.fontFamily
+                                    font.pixelSize: Tokens.textSmall
+                                    font.weight: Font.DemiBold
+                                    font.features: { "tnum": 1 }
+                                    color: Tokens.on_accent
+                                    Rectangle {
+                                        z: -1
+                                        anchors.fill: parent
+                                        radius: height / 2
+                                        color: coverTint.ink
+                                    }
+                                }
                                 property var seekingPlayer: null
+                                onEnabledChanged: if (!enabled) seekingPlayer = null
+                                Connections {
+                                    target: Media
+                                    function onActivePlayerChanged(): void { progressBarTrack.seekingPlayer = null; }
+                                }
                                 Connections {
                                     target: progressBarTrack.seekingPlayer
                                     function onTrackChanged(): void { progressBarTrack.seekingPlayer = null; }
@@ -882,31 +1135,45 @@ PanelWindow {
                                     }
                                     const sameTrack = seekingPlayer && seekingPlayer === Media.activePlayer;
                                     seekingPlayer = null;
-                                    if (sameTrack && enabled && islandWindow.activeMode === IslandState.State.EXPANDED)
+                                    if (sameTrack && enabled && islandWindow.activeMode === IslandState.State.EXPANDED) {
                                         Media.setPosition(valueAt(position));
+                                    } else {
+                                        // Slider applies the drag locally on release even when the seek was cancelled.
+                                        value = Qt.binding(() => Media.position);
+                                    }
                                 }
-                                onMoved: if (!pressed) Media.setPosition(value)
+                                onMoved: if (!pressed && islandWindow.activeMode === IslandState.State.EXPANDED)
+                                    Media.setPosition(value)
                                 background: Rectangle {
-                                    x: progressBarTrack.leftPadding
+                                    x: progressBarTrack.leftPadding + progressBarTrack.handle.width / 2
                                     y: (progressBarTrack.height - height) / 2
-                                    width: progressBarTrack.availableWidth
-                                    height: 4
-                                    radius: 2
-                                    color: Tokens.surface_high
+                                    width: progressBarTrack.travel
+                                    height: progressBarTrack.pressed ? 6 : 4
+                                    radius: height / 2
+                                    color: Qt.alpha(islandShape.foreground, 0.14)
                                     Rectangle {
                                         width: parent.width * progressBarTrack.position
                                         x: progressBarTrack.mirrored ? parent.width - width : 0
                                         height: parent.height
                                         radius: parent.radius
-                                        color: Tokens.accent
+                                        color: coverTint.ink
+                                    }
+                                    Rectangle {
+                                        visible: seekHint.visible && !progressBarTrack.pressed
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        x: progressBarTrack.previewX - parent.x - width / 2
+                                        width: 2
+                                        height: 10
+                                        radius: 1
+                                        color: islandShape.foreground
                                     }
                                 }
                                 handle: Rectangle {
                                     width: 8; height: 8; radius: 4
                                     x: progressBarTrack.leftPadding + progressBarTrack.visualPosition
-                                        * progressBarTrack.availableWidth - width / 2
+                                        * progressBarTrack.travel
                                     y: (progressBarTrack.height - height) / 2
-                                    color: Tokens.accent
+                                    color: coverTint.ink
                                     opacity: progressBarTrack.enabled && (progressBarTrack.hovered
                                         || progressBarTrack.pressed || progressBarTrack.visualFocus) ? 1 : 0
                                     scale: 0.75 + 0.25 * opacity
@@ -927,9 +1194,11 @@ PanelWindow {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 6
+                            spacing: playerControls.narrow ? 2 : 6
                             IslandButton {
+                                id: shuffle
                                 objectName: "mediaShuffleButton"
+                                accent: coverTint.ink
                                 text: qsTr("Shuffle")
                                 glyph: "󰒟"
                                 enabled: expandedMediaContent.shuffleAvailable
@@ -940,7 +1209,10 @@ PanelWindow {
                             }
                             Item { Layout.fillWidth: true }
                             IslandButton {
+                                id: previous
                                 objectName: "mediaPreviousButton"
+                                horizontalPadding: playerControls.narrow ? 2 : 6
+                                accent: coverTint.ink
                                 glyphObjectName: "mediaPreviousActionLabel"
                                 text: Media.canPrev ? qsTr("Previous track") : qsTr("Back 10 seconds")
                                 glyph: !Media.canPrev && expandedMediaContent.seekAvailable ? "−10s" : "󰒮"
@@ -954,10 +1226,11 @@ PanelWindow {
                             IslandButton {
                                 id: primaryPlay
                                 objectName: "mediaPlayButton"
-                                Layout.preferredWidth: 58
+                                accent: coverTint.ink
+                                Layout.preferredWidth: playerControls.narrow ? 46 : 58
                                 Layout.preferredHeight: 36
-                                leftInset: 8
-                                rightInset: 8
+                                leftInset: playerControls.narrow ? 4 : 8
+                                rightInset: leftInset
                                 topInset: 4
                                 bottomInset: 4
                                 prominent: true
@@ -968,7 +1241,10 @@ PanelWindow {
                                 onClicked: Media.togglePlaying()
                             }
                             IslandButton {
+                                id: nextTrack
                                 objectName: "mediaNextButton"
+                                horizontalPadding: playerControls.narrow ? 2 : 6
+                                accent: coverTint.ink
                                 glyphObjectName: "mediaNextActionLabel"
                                 text: Media.canNext ? qsTr("Next track") : qsTr("Forward 10 seconds")
                                 glyph: !Media.canNext && expandedMediaContent.seekAvailable ? "+10s" : "󰒭"
@@ -981,7 +1257,9 @@ PanelWindow {
                             }
                             Item { Layout.fillWidth: true }
                             IslandButton {
+                                id: repeatMode
                                 objectName: "mediaLoopButton"
+                                accent: coverTint.ink
                                 text: Media.activePlayer?.loopState === Media.loopTrack ? qsTr("Repeat track")
                                     : highlighted ? qsTr("Repeat playlist") : qsTr("Repeat off")
                                 glyph: Media.activePlayer?.loopState === Media.loopTrack ? "󰑗" : "󰑖"
@@ -998,7 +1276,7 @@ PanelWindow {
                 id: mediaIdentity
                 objectName: "islandMediaIdentity"
                 enabled: !islandWindow.dashboardShowing
-                x: (parent.width - width) / 2
+                anchors.horizontalCenter: parent.horizontalCenter
                 width: visible ? islandContainer.stripWidth : 0
                 height: visible ? islandContainer.stripHeight : 0
                 clip: true
@@ -1007,6 +1285,20 @@ PanelWindow {
                 readonly property real expansion: Math.max(0, Math.min(1,
                     (height - islandWindow.idleHeight) / (islandWindow.trackingHeight - islandWindow.idleHeight)))
                 readonly property real artSize: 24 + 30 * expansion
+                readonly property bool browser: islandWindow.shelfEnabled
+                    && IslandState.isBrowserPlayer(Media.activePlayer?.desktopEntry || Media.activePlayer?.identity)
+                property string failedCover: ""
+                readonly property bool useIcon: islandWindow.shelfEnabled && !!islandWindow.playerIcon
+                    && (!shownTrack.art || shownTrack.art === failedCover || (browser && expansion < 0.5))
+                readonly property real clockOpacity: islandWindow.shelfEnabled ? Math.max(0, 1 - 5 * expansion) : 0
+
+                IslandArtworkTint {
+                    id: coverTint
+                    artwork: expandedArtwork
+                    enabled: islandWindow.shelfEnabled && !mediaIdentity.useIcon && !islandWindow.efficiencyPresentation
+                    reduceMotion: islandWindow.reduceMotion
+                }
+
                 readonly property var track: ({
                     title: Media.trackTitle,
                     detail: Media.trackArtist || Media.trackAlbum || Media.activePlayer?.identity || "",
@@ -1048,7 +1340,7 @@ PanelWindow {
                         property: "trackTravel"
                         from: 1
                         to: 0
-                        duration: 190
+                        duration: Tokens.popupEnterMotion
                         easing.type: Easing.OutQuad
                     }
                 }
@@ -1061,7 +1353,9 @@ PanelWindow {
                     y: trackControl.y + (trackControl.height - height) / 2
                     height: 16 + 6 * mediaIdentity.expansion
                     spacing: 2
-                    visible: !islandWindow.isPinned || !islandWindow.nextActivity
+                    visible: opacity > 0
+                    opacity: 1 - mediaIdentity.expansion
+                    readonly property bool paused: islandWindow.shelfEnabled && !Media.isPlaying
                     readonly property real amplitude: !mediaIdentity.visible || islandWindow.reduceMotion ? 0 :
                         Math.sqrt(Math.max(0, Math.min(1, islandWindow.audioPeak)))
                     Accessible.role: Accessible.StaticText
@@ -1073,11 +1367,13 @@ PanelWindow {
                             required property int index
                             required property real modelData
                             width: 3
-                            height: 3 + (Media.isPlaying ? (3 + 18 * mediaWaveform.amplitude) * modelData : 0)
+                            opacity: !mediaWaveform.paused || index === 1 || index === 3 ? 1 : 0
+                            height: mediaWaveform.paused ? 12 : 3 + (Media.isPlaying ? (6 + 15 * mediaWaveform.amplitude) * modelData : 0)
                                 * (0.75 + 0.25 * mediaIdentity.expansion)
                             anchors.verticalCenter: parent.verticalCenter
                             radius: width / 2
-                            color: Media.isPlaying ? islandShape.foreground : islandShape.mutedForeground
+                            color: islandWindow.shelfEnabled ? coverTint.ink
+                                : Media.isPlaying ? islandShape.foreground : islandShape.mutedForeground
                             Behavior on height {
                                 enabled: islandWindow.waveformActive
                                 NumberAnimation { duration: 75 + index * 11; easing.type: Easing.OutQuad }
@@ -1086,23 +1382,56 @@ PanelWindow {
                     }
                 }
 
-                IslandButton {
-                    visible: islandWindow.isPinned && !!islandWindow.nextActivity && motion.targetingMedia
-                    enabled: visible && contentViewport.enabled
+                Text {
+                    objectName: "islandMediaClock"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: trackControl.y + (trackControl.height - height) / 2
+                    visible: opacity > 0
+                    opacity: mediaIdentity.clockOpacity
+                    text: visible ? Qt.formatTime(islandWindow.islandDate, "hh:mm") : ""
+                    font.family: Tokens.fontFamily
+                    font.features: { "tnum": 1 }
+                    font.pixelSize: Tokens.textBody
+                    font.weight: Font.DemiBold
+                    color: islandShape.foreground
+                    Accessible.role: Accessible.StaticText
+                }
+
+                RowLayout {
+                    id: mediaActions
+                    visible: motion.mode === IslandState.State.EXPANDED && motion.targetingMedia && opacity > 0
+                    enabled: visible && contentViewport.enabled && opacity > 0.9
+                    opacity: Math.max(0, 2 * mediaIdentity.expansion - 1)
                     anchors.right: parent.right
-                    anchors.rightMargin: Tokens.spaceMd
-                    y: Tokens.spaceSm
-                    glyph: "󰒭"
-                    text: qsTr("Next activity: %1").arg(islandWindow.nextActivity?.title ?? "")
-                    onClicked: if (islandWindow.nextActivity) islandWindow.pinActivity(islandWindow.nextActivity.key)
+                    anchors.rightMargin: islandWindow.expandedInset
+                    y: islandWindow.expandedInset
+                    spacing: Tokens.spaceXs
+                    IslandButton {
+                        visible: !!islandWindow.nextActivity
+                        Layout.maximumWidth: 116
+                        glyph: mediaIdentity.width >= 340 ? islandWindow.nextActivity?.title ?? "" : qsTr("Next")
+                        text: qsTr("Next activity: %1").arg(islandWindow.nextActivity?.title ?? "")
+                        font.family: Tokens.fontFamily
+                        font.pixelSize: Tokens.textSmall
+                        horizontalPadding: 10
+                        restingFill: Qt.alpha(islandShape.foreground, 0.08)
+                        onClicked: islandWindow.selectNextActivity()
+                    }
+                    IslandButton {
+                        glyph: "󰅖"
+                        text: qsTr("Dismiss media")
+                        restingFill: Qt.alpha(islandShape.foreground, 0.08)
+                        onClicked: islandWindow.dismissCard()
+                    }
                 }
 
                 T.AbstractButton {
                     id: trackControl
                     objectName: "islandMediaTrack"
-                    x: Tokens.spaceSm * (1 + mediaIdentity.expansion)
-                    y: Tokens.spaceXs + Tokens.spaceMd * mediaIdentity.expansion
-                    width: Math.max(0, mediaIdentity.width - 2 * x - Tokens.rowHeight)
+                    x: Tokens.spaceSm + (islandWindow.expandedInset - Tokens.spaceSm) * mediaIdentity.expansion
+                    y: Tokens.spaceXs + (islandWindow.expandedInset - Tokens.spaceXs) * mediaIdentity.expansion
+                    width: Math.max(0, mediaIdentity.width - 2 * x
+                        - (mediaActions.visible ? mediaActions.width + Tokens.spaceSm : Tokens.rowHeight))
                     height: mediaIdentity.artSize
                     readonly property bool canRaise: islandWindow.isPinned && Media.activePlayer?.canRaise === true
                     enabled: motion.targetingMedia && (!islandWindow.isPinned || canRaise) && mediaIdentity.opacity > 0.5
@@ -1126,14 +1455,36 @@ PanelWindow {
                             opacity: mediaIdentity.trackOpacity
                             transformOrigin: Item.TopLeft
                             Rectangle {
+                                id: sleeve
                                 anchors.fill: parent
-                                radius: Tokens.cardRadius
+                                radius: islandWindow.shelfEnabled
+                                    ? 27 + (Tokens.cardRadius - 27) * mediaIdentity.expansion : Tokens.cardRadius
                                 color: Tokens.cardFill
+
+                                RotationAnimator on rotation {
+                                    running: islandWindow.shelfEnabled && mediaIdentity.visible && !mediaIdentity.useIcon
+                                        && !mediaIdentity.browser && expandedArtwork.status === Image.Ready
+                                        && islandWindow.activeMode === IslandState.State.MEDIA && !islandWindow.minimal
+                                        && mediaIdentity.expansion === 0 && !islandWindow.reduceMotion
+                                        && !islandWindow.efficiencyPresentation && Media.isPlaying
+                                    from: 0
+                                    to: 360
+                                    duration: 14000
+                                    loops: Animation.Infinite
+                                    onStopped: sleeve.rotation = 0
+                                }
 
                                 Image {
                                     id: expandedArtwork
                                     anchors.fill: parent
-                                    source: motion.showingMedia && islandWindow.hasMedia ? mediaIdentity.shownTrack.art : ""
+                                    source: !motion.showingMedia || !islandWindow.hasMedia ? ""
+                                        : mediaIdentity.useIcon ? islandWindow.playerIcon : mediaIdentity.shownTrack.art
+                                    onStatusChanged: {
+                                        if (!mediaIdentity.useIcon && status === Image.Error)
+                                            mediaIdentity.failedCover = mediaIdentity.shownTrack.art;
+                                        else if (!mediaIdentity.useIcon && status === Image.Ready)
+                                            mediaIdentity.failedCover = "";
+                                    }
                                     sourceSize: Qt.size(Math.ceil(54 * Screen.devicePixelRatio),
                                                         Math.ceil(54 * Screen.devicePixelRatio))
                                     fillMode: Image.PreserveAspectCrop
@@ -1181,7 +1532,9 @@ PanelWindow {
                             width: Math.max(0, parent.width - x)
                             height: trackTitle.implicitHeight
                                 + (trackDetail.implicitHeight + Tokens.spaceXs) * mediaIdentity.expansion
-                            opacity: mediaIdentity.trackOpacity
+                            visible: opacity > 0
+                            opacity: mediaIdentity.trackOpacity * (islandWindow.shelfEnabled
+                                ? Math.max(0, Math.min(1, (mediaIdentity.expansion - 0.2) * 2.5)) : 1)
                             transform: Translate { y: mediaIdentity.trackOffset }
                             layer.enabled: !islandWindow.efficiencyPresentation && !islandWindow.reduceMotion
                                 && mediaIdentity.visible && trackTransition.running
@@ -1209,13 +1562,15 @@ PanelWindow {
                                 id: trackDetail
                                 y: trackTitle.implicitHeight + Tokens.spaceXs
                                 width: parent.width
+                                readonly property string hint: mediaActions.enabled && width >= 90
+                                    ? islandWindow.expandedPlayer?.actionHint ?? "" : ""
                                 text: inlineOsdTimer.running
                                     ? qsTr("%1 · %2").arg(islandWindow.osdTitle).arg(islandWindow.osdReadout)
-                                    : mediaIdentity.shownTrack.detail
+                                    : hint || mediaIdentity.shownTrack.detail
                                 textFormat: Text.PlainText
                                 font.family: Tokens.fontFamily
                                 font.pixelSize: Tokens.textSmall
-                                color: !inlineOsdTimer.running ? Tokens.text_secondary
+                                color: !inlineOsdTimer.running ? (hint ? coverTint.ink : Tokens.text_secondary)
                                     : islandWindow.osdKind === "microphone" && islandWindow.osdProgress === 0
                                         ? Tokens.danger : Tokens.accent
                                 elide: Text.ElideRight
@@ -1225,6 +1580,36 @@ PanelWindow {
                         }
                     }
                 }
+            }
+
+            Loader {
+                id: shelfTray
+                active: islandWindow.trayOpen
+                focus: active
+                anchors.centerIn: parent
+                width: islandWindow.shelfSize.tray
+                height: islandWindow.currentDims.height
+                enabled: active && opacity > 0.95 && !islandWindow.yieldInput
+                scale: active ? Math.min(1, islandShape.pillWidth / width, islandShape.pillHeight / height) : 1
+                opacity: active ? Math.max(0, (scale - 0.78) / 0.22) : 0
+                source: active ? "IslandTray.qml" : ""
+                onLoaded: {
+                    item.dragSession = Qt.binding(() => islandWindow.dragSession);
+                    item.dragEnabled = Qt.binding(() => islandWindow.dragEnabled);
+                    item.manageRequested.connect(islandWindow.requestFileTray);
+                    item.capturesRequested.connect(islandWindow.requestCaptures);
+                    item.dismissed.connect(islandWindow.collapse);
+                }
+                onEnabledChanged: if (enabled && item) item.initialFocus()
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: islandShape.r
+                visible: fileDrop.containsDrag
+                color: Qt.alpha(Tokens.accent, 0.22)
+                border.color: Tokens.accent
+                border.width: 2
             }
 
             IslandSatellite {
@@ -1261,6 +1646,10 @@ PanelWindow {
         Dashboard {
             id: dashboard
             anchors.fill: parent
+            shellPresentation: islandWindow.shellPresentation
+            dragSession: islandWindow.dragSession
+            dragEnabled: islandWindow.dragEnabled
+            notificationController: islandWindow.notificationController
             surface: islandContainer
             shape: islandShape
             reduceMotion: islandWindow.reduceMotion
@@ -1273,6 +1662,8 @@ PanelWindow {
                 return Math.max(0, Math.min(1, h));
             }
             onRequestSettings: islandWindow.requestSettings()
+            onRequestRecording: islandWindow.requestRecording()
+            onRequestPowerMenu: islandWindow.requestPowerMenu()
             onExpandedChanged: {
                 if (expanded) {
                     islandWindow.collapse();

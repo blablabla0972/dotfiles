@@ -54,7 +54,7 @@ class WifiDrawerRedesignTests(unittest.TestCase):
         self.require("NetworkConnectivity.Limited")
         self.require("NetworkConnectivity.Portal")
         self.require("NetworkConnectivity.None")
-        self.require('text: "Internet"')
+        self.require('text: qsTr("Internet")')
 
     def test_connection_and_available_networks_are_separate_and_identity_based(self):
         self.require("readonly property var connectedNetwork")
@@ -62,9 +62,9 @@ class WifiDrawerRedesignTests(unittest.TestCase):
         self.require("} else if (decorated[j].known) {")
         self.require("known.push(sortedNetwork)")
         self.require("nearby.push(sortedNetwork)")
-        self.require('text: "Current connection"')
-        self.require('root.settingsPage ? qsTr("Saved networks") : "Saved & in range"')
-        self.require('text: "Nearby networks"')
+        self.require('text: qsTr("Current connection")')
+        self.require('root.settingsPage ? qsTr("Saved networks") : qsTr("Saved & in range")')
+        self.require('text: qsTr("Nearby networks")')
         self.require("root.selectedNetwork === network")
         self.require("root.pendingNetwork === network")
         self.require("network.device.name")
@@ -78,22 +78,24 @@ class WifiDrawerRedesignTests(unittest.TestCase):
         self.require("else network.connect()")
         self.require("ConnectionFailReason.NoSecrets")
         self.require("echoMode: root.showPassword ? TextInput.Normal : TextInput.Password")
-        self.require('text: "Cancel"')
+        self.require('text: qsTr("Cancel")')
         self.require('text: root.showPassword ? qsTr("Hide") : qsTr("Show")')
         self.require("function clearPassword()")
         self.require("root.clearPassword()")
         self.require("root.promptForPassword(network")
 
     def test_forget_is_confirmed_and_uses_native_network_object(self):
-        self.require('text: "Forget saved profiles…"')
-        self.require('text: "Remove all saved profiles for this network?"')
+        self.require('text: qsTr("Forget saved profiles…")')
+        self.require('text: qsTr("Remove all saved profiles for this network?")')
         self.require("function requestForget(network)")
         self.require("function forgetNetwork(network)")
         self.require_regex(r"function forgetNetwork\(network\)[\s\S]*?network\.forget\(\)")
         self.require("function finishForget(success)")
         self.require("onKnownChanged()")
         self.forbid("nmcli")
-        self.forbid("Process {")
+        self.require('command: ["nm-connection-editor"]')
+        self.forbid('command: ["nmcli"')
+        self.forbid('command: ["sh", "-c"')
 
     def test_scan_ownership_hotspot_and_adapter_lifecycle_are_guarded(self):
         self.require('import "../services"')
@@ -117,9 +119,9 @@ class WifiDrawerRedesignTests(unittest.TestCase):
         self.require("Component.onDestruction")
 
     def test_focusable_controls_and_no_external_network_commands(self):
-        self.require('Accessible.name: "Wi-Fi power"')
-        self.require('Accessible.name: "Refresh nearby Wi-Fi networks"')
-        self.require('Accessible.name: "Open Hotspot tab"')
+        self.require('Accessible.name: qsTr("Wi-Fi power")')
+        self.require('Accessible.name: qsTr("Refresh nearby Wi-Fi networks")')
+        self.require('Accessible.name: qsTr("Open Hotspot tab")')
         self.require("if (visible) forceActiveFocus()")
         self.forbid_regex(r"\b(?:bash|sh)\s+-c\b")
         self.forbid("eval(")

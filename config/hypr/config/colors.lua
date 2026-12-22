@@ -1,5 +1,6 @@
 -- Read Matugen's active mode; generated files remain owned by the theme pipeline.
-local config_home = os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")
+local config_home = os.getenv("XDG_CONFIG_HOME")
+if not config_home or config_home:sub(1, 1) ~= "/" then config_home = os.getenv("HOME") .. "/.config" end
 local file = assert(io.open(config_home .. "/hypr/colors.conf", "r"))
 local colors = {}
 for line in file:lines() do

@@ -7,9 +7,11 @@ import "../theme"
 T.AbstractButton {
     id: control
     property var themeColors: Tokens
+    property color accent: themeColors.accent
     property string glyph: text
     property bool prominent: false
     property bool highlighted: false
+    property color restingFill: "transparent"
     property string glyphObjectName: ""
     property real glyphHorizontalOffset: 0
     implicitWidth: Math.max(implicitHeight, label.implicitWidth + leftPadding + rightPadding)
@@ -36,10 +38,11 @@ T.AbstractButton {
     background: Rectangle {
         scale: control.pressScale
         radius: height / 2
-        color: control.prominent ? (control.down ? Qt.darker(control.themeColors.accent, 1.12) : control.themeColors.accent)
+        color: control.prominent ? Qt.tint(control.accent, Qt.alpha(control.themeColors.on_accent,
+                control.down ? 0.18 : control.hovered ? 0.09 : 0))
             : control.down ? control.themeColors.pressedFill
             : control.hovered ? control.themeColors.hoverFill
-            : control.highlighted ? control.themeColors.selectedFill : "transparent"
+            : control.highlighted ? control.themeColors.selectedFill : control.restingFill
         border.width: control.visualFocus ? 2 : 0
         border.color: control.prominent ? control.themeColors.on_accent : control.themeColors.focus_ring
         Behavior on color {
@@ -56,7 +59,7 @@ T.AbstractButton {
         textFormat: Text.PlainText
         font: control.font
         color: control.prominent ? control.themeColors.on_accent
-            : control.highlighted || control.hovered ? control.themeColors.accent : control.themeColors.text_primary
+            : control.highlighted || control.hovered ? control.accent : control.themeColors.text_primary
         Behavior on color {
             enabled: !Tokens.reduceMotion
             ColorAnimation { duration: control.down ? Tokens.pressMotion : Tokens.fastMotion }

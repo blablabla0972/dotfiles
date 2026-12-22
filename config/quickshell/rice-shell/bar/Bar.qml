@@ -20,6 +20,7 @@ PanelWindow {
     property bool reduceMotion: false
     property string connectivityMenuPage: ""
     readonly property bool connectivityMenuOpen: connectivityMenuPage !== ""
+    readonly property date islandDate: minuteClock.date
     readonly property int outputWidth: targetScreen?.width ?? 1920
     readonly property int sideMargin: Tokens.spaceMd
     readonly property int barInset: IslandState.barTopInset(outputWidth)
@@ -27,10 +28,12 @@ PanelWindow {
         - 2 * Tokens.spaceSm - (barInset ? 0 : IslandState.targetDimensions(IslandState.State.ACTIVITY).width))
     readonly property int leftBudget: Math.floor(remainingWidth * (barInset ? 0.30 : 0.5))
     readonly property int rightBudget: remainingWidth - leftBudget
-    readonly property var battery: UPower.displayDevice
+    readonly property var battery: SystemTelemetry.battery
     readonly property bool wifiEnabled: Networking.wifiEnabled && Networking.wifiHardwareEnabled
     readonly property bool wifiConnected: wifiEnabled && Networking.devices.values.some(
         device => device.type === DeviceType.Wifi && device.connected)
+    readonly property bool wiredConnected: Networking.devices.values.some(
+        device => device.type === DeviceType.Wired && device.connected)
     readonly property string wifiStatusText: !Networking.wifiHardwareEnabled ? qsTr("Unavailable")
         : !wifiEnabled ? qsTr("Off") : wifiConnected ? qsTr("Connected") : qsTr("On")
     readonly property var bluetoothAdapter: Bluetooth.defaultAdapter
@@ -40,6 +43,7 @@ PanelWindow {
     readonly property string bluetoothStatusText: !bluetoothAdapter ? qsTr("Unavailable")
         : !bluetoothEnabled ? qsTr("Off") : bluetoothConnected ? qsTr("Connected") : qsTr("On")
 
+    signal requestSettings(string route)
     signal requestLauncher()
     signal requestDashboard(string tab)
     signal requestSideDrawer(string type)
@@ -53,10 +57,28 @@ PanelWindow {
     margins.top: barInset
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.namespace: "rice-bar"
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: statusTray.keyboardMode ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+    mask: Region {
+        Region { item: workspacesSurface; radius: Math.floor(workspacesSurface.radius) }
+        Region { item: statusSurface; radius: Math.floor(statusSurface.radius) }
+    }
+    readonly property bool trayMenuOpen: statusTray.contextMenu.visible
+    readonly property bool trayFocused: statusTray.keyboardMode || trayMenuOpen
+    function focusTray(): void { statusTray.moveFocus(1, -1); }
+    function releaseTray(): void { statusTray.releaseFocus(); }
 
     Component.onCompleted: {
         if (Networking.canCheckConnectivity) Networking.checkConnectivity();
+    }
+
+    function shortcut(label: string, glyph: string, route: string): var {
+        return { text: label, glyph, enabled: true, triggered: () => barRoot.requestSettings(route) };
+    }
+
+    function openShortcuts(icon: Item, actions: var): void {
+        statusTray.contextMenu.openShortcuts(icon, actions.concat([
+            barRoot.shortcut(qsTr("Top Bar Settings"), "󰒓", "shell#top-bar")
+        ]));
     }
 
     component Overflow: Flickable {
@@ -116,8 +138,14 @@ PanelWindow {
                 glyph: true
                 label: qsTr("Open launcher")
                 tint: workspacesSurface.foreground
-                suppressTooltip: barRoot.connectivityMenuOpen
+                suppressTooltip: barRoot.connectivityMenuOpen || barRoot.trayMenuOpen
                 onClicked: barRoot.requestLauncher()
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: barRoot.openShortcuts(parent, [
+                        barRoot.shortcut(qsTr("Launcher Settings"), "󰕰", "launcher")
+                    ])
+                }
             }
 
             Rectangle {
@@ -130,6 +158,7 @@ PanelWindow {
             Overflow {
                 id: workspaceOverflow
                 row: workspaces
+                scrollLocked: workspaces.wheelLocked
                 ink: workspacesSurface.foreground
 
                 Workspaces {
@@ -163,23 +192,38 @@ PanelWindow {
                 reduceMotion: barRoot.reduceMotion
                 visible: ScreenRecorder.recording
                 text: "●"
-                label: qsTr("Screen recording in progress")
+                label: !ScreenRecorder.statusKnown ? qsTr("Recording status unavailable; last known active")
+                    : ScreenRecorder.stopping || ScreenRecorder.state === "deactivating" ? qsTr("Stopping screen recording")
+                    : ScreenRecorder.activity?.output ? qsTr("Screen recording in progress") : qsTr("Waiting for recorder")
                 tint: Tokens.danger
                 onClicked: barRoot.requestDashboard("Home")
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: barRoot.openShortcuts(parent, [
+                        barRoot.shortcut(qsTr("Recording Shortcuts"), "󰌌", "keyboard#shortcuts")
+                    ])
+                }
             }
 
             CaptureIndicators {
                 Layout.minimumWidth: implicitWidth
                 foreground: statusSurface.foreground
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: barRoot.openShortcuts(parent, [
+                        barRoot.shortcut(qsTr("Microphone Settings"), "󰍬", "sound#microphone"),
+                        barRoot.shortcut(qsTr("Display Settings"), "󰍹", "display")
+                    ])
+                }
             }
 
             Overflow {
                 id: statusOverflow
                 row: statusTools
                 ink: statusSurface.foreground
-                scrollLocked: barRoot.connectivityMenuOpen
+                scrollLocked: barRoot.connectivityMenuOpen || barRoot.trayMenuOpen
                 visible: barRoot.presentation.showTray || barRoot.presentation.showConnectivity
-                    || (barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery)
+                    || (barRoot.presentation.showBattery && SystemTelemetry.hasBattery)
 
                 WheelHandler {
                     enabled: statusOverflow.interactive
@@ -199,6 +243,7 @@ PanelWindow {
                     StatusTray {
                         reduceMotion: barRoot.reduceMotion
                         id: statusTray
+                        onRevealIcon: icon => statusOverflow.reveal(icon)
                         objectName: "bar-system-tray"
                         visible: barRoot.presentation.showTray
                         hideNetworkApplet: barRoot.presentation.showConnectivity
@@ -212,13 +257,22 @@ PanelWindow {
                         onActiveFocusChanged: if (activeFocus) statusOverflow.reveal(internetPill)
                         objectName: "bar-connectivity"
                         visible: barRoot.presentation.showConnectivity
-                        text: "󰖩"
+                        text: barRoot.wiredConnected ? "󰈀" : "󰖩"
                         glyph: true
-                        label: qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
-                        tint: barRoot.wifiConnected ? statusSurface.foreground
+                        label: barRoot.wiredConnected
+                            ? (barRoot.wifiConnected ? qsTr("Ethernet and Wi-Fi connected") : qsTr("Ethernet connected"))
+                            : qsTr("Wi-Fi · %1").arg(barRoot.wifiStatusText)
+                        tint: barRoot.wiredConnected || barRoot.wifiConnected ? statusSurface.foreground
                             : statusSurface.mutedForeground
-                        selected: barRoot.connectivityMenuPage === "wifi"
-                        suppressTooltip: barRoot.connectivityMenuOpen
+                        selected: barRoot.connectivityMenuPage === "wifi" || statusTray.contextMenu.owner === internetPill
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: barRoot.openShortcuts(parent, [
+                                barRoot.shortcut(qsTr("Wi-Fi Settings"), "󰖩", "network#wifi"),
+                                barRoot.shortcut(qsTr("Hotspot Settings"), "󰐻", "network#hotspot")
+                            ])
+                        }
+                        suppressTooltip: barRoot.connectivityMenuOpen || barRoot.trayMenuOpen
                         onClicked: {
                             statusOverflow.reveal(internetPill);
                             barRoot.requestConnectivityMenu("wifi", internetPill);
@@ -235,8 +289,14 @@ PanelWindow {
                         glyph: true
                         label: qsTr("Bluetooth · %1").arg(barRoot.bluetoothStatusText)
                         tint: barRoot.bluetoothConnected ? statusSurface.foreground : statusSurface.mutedForeground
-                        selected: barRoot.connectivityMenuPage === "bluetooth"
-                        suppressTooltip: barRoot.connectivityMenuOpen
+                        selected: barRoot.connectivityMenuPage === "bluetooth" || statusTray.contextMenu.owner === bluetoothPill
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: barRoot.openShortcuts(parent, [
+                                barRoot.shortcut(qsTr("Bluetooth Settings"), "󰂯", "bluetooth")
+                            ])
+                        }
+                        suppressTooltip: barRoot.connectivityMenuOpen || barRoot.trayMenuOpen
                         onClicked: {
                             statusOverflow.reveal(bluetoothPill);
                             barRoot.requestConnectivityMenu("bluetooth", bluetoothPill);
@@ -246,10 +306,17 @@ PanelWindow {
                     RowLayout {
                         id: batteryStatus
                         objectName: "bar-battery"
-                        visible: barRoot.presentation.showBattery && barRoot.battery.ready && barRoot.battery.isLaptopBattery
+                        visible: barRoot.presentation.showBattery && SystemTelemetry.hasBattery
                         spacing: Tokens.spaceXs
                         Accessible.role: Accessible.StaticText
-                        Accessible.name: qsTr("Battery %1%").arg(Math.round(barRoot.battery.percentage * 100))
+                        Accessible.name: qsTr("Battery %1%").arg(SystemTelemetry.charge)
+                        TapHandler {
+                            acceptedButtons: Qt.RightButton
+                            onTapped: barRoot.openShortcuts(parent, [
+                                barRoot.shortcut(qsTr("Battery Settings"), "󰁹", "power-input#battery"),
+                                barRoot.shortcut(qsTr("Power Mode"), "󰓅", "power-input#power-profile")
+                            ])
+                        }
 
                         Text {
                             text: barRoot.battery.state === UPowerDeviceState.Charging ? "󰂄" : "󰁹"
@@ -259,7 +326,7 @@ PanelWindow {
                         }
 
                         Text {
-                            text: qsTr("%1%").arg(Math.round(barRoot.battery.percentage * 100))
+                            text: qsTr("%1%").arg(SystemTelemetry.charge)
                             font.family: Tokens.fontFamily
                             font.pixelSize: Tokens.textSmall
                             font.features: ({ tnum: 1 })
@@ -285,8 +352,14 @@ PanelWindow {
                 textObjectName: "bar-clock-text"
                 text: Qt.formatDateTime(minuteClock.date, barRoot.presentation.showClockSeconds ? "hh:mm:ss" : "hh:mm")
                 label: qsTr("%1 · Open Control Center").arg(Qt.locale().toString(minuteClock.date, Locale.LongFormat))
-                suppressTooltip: barRoot.connectivityMenuOpen
+                suppressTooltip: barRoot.connectivityMenuOpen || barRoot.trayMenuOpen
                 onClicked: barRoot.requestDashboard("")
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: barRoot.openShortcuts(parent, [
+                        barRoot.shortcut(qsTr("Clock Settings"), "󰥔", "shell#shell-showClockSeconds")
+                    ])
+                }
 
                 SystemClock {
                     id: minuteClock

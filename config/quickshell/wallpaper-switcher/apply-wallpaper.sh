@@ -13,7 +13,7 @@ script="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/scripts/generate-theme.py"
 errors=$(mktemp)
 trap 'rm -f -- "$errors"' EXIT
 status=0
-python3 "$script" --apply-wallpaper --request-id "$request_id" --json "$wallpaper" 2>"$errors" || status=$?
+timeout --kill-after=30s 150s python3 "$script" --apply-wallpaper --request-id "$request_id" --json "$wallpaper" 2>"$errors" || status=$?
 cat -- "$errors" >&2
 if (( status != 0 )); then
     if command -v notify-send >/dev/null 2>&1; then

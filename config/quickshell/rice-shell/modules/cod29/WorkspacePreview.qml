@@ -3,7 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import "../../theme"
 
-Rectangle {
+Item {
     id: preview
     required property var workspace
     required property var strip
@@ -16,7 +16,13 @@ Rectangle {
     readonly property real ratio: Math.min(width / Math.max(1, outputWidth), height / Math.max(1, outputHeight))
     readonly property real insetX: (width - outputWidth * ratio) / 2
     readonly property real insetY: (height - outputHeight * ratio) / 2
-    radius: 5
-    color: Tokens.background
-    clip: true
+    // Back only the area used by the native image, including on rotated outputs.
+    Rectangle {
+        x: preview.viewport.x
+        y: preview.viewport.y
+        width: preview.viewport.width
+        height: preview.viewport.height
+        radius: 5
+        color: "#000000"
+    }
 }

@@ -23,10 +23,16 @@ PanelWindow {
     property bool closing: false
     property var closingSnapshot: null
 
-    Timer {
-        id: closeTimer
-        interval: launcherWindow.reducedMotion ? 0 : Tokens.fastMotion + 12
-        onTriggered: launcherWindow.visible = false
+    onClosingChanged: {
+        if (!visible) return;
+        if (closing) fade.stop();
+        else resultsBody.sync();
+        reveal.retarget();
+    }
+    onReducedMotionChanged: {
+        if (!visible || !reducedMotion) return;
+        resultsBody.settle();
+        reveal.retarget();
     }
 
     anchors {
@@ -75,7 +81,7 @@ PanelWindow {
     readonly property string searchHint: modes[activeRequest.scope === "calculator" ? "=" : mode]?.[1]
         ?? (activeRequest.scope === "web" ? qsTr("Search the web")
         : Search.bySource[activeRequest.scope] ? qsTr("Search %1").arg(categoryLabel(activeRequest.scope).toLowerCase())
-        : qsTr("Search apps, files, and settings"))
+        : qsTr("Search apps, files and windows, or type > for commands"))
     property bool reduceMotion: false
     readonly property bool reducedMotion: reduceMotion || Quickshell.env("RICE_LAUNCHER_REDUCED_MOTION") === "1"
     readonly property string pendingConfirmation: confirmationExpiry.running ? confirmationExpiry.key : ""
@@ -123,22 +129,23 @@ PanelWindow {
     signal copyResultRequested(string result, string expression)
 
     component LauncherMotion: NumberAnimation {
-        property bool animateChanges: !launcherWindow.reducedMotion
+        property bool animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion
+        readonly property bool frozen: launcherWindow.closing
         property bool ready: false
 
-        function settle(): void {
+        function update(): void {
+            if (!ready) return;
             stop();
-            target[property] = to;
+            if (frozen || target[property] === to) return;
+            if (animateChanges && (target as Item).visible) start();
+            else target[property] = to;
         }
 
-        onToChanged: {
-            if (!ready) return;
-            if (animateChanges) restart();
-            else settle();
-        }
-        onAnimateChangesChanged: if (ready && !animateChanges) settle();
+        onToChanged: update()
+        onFrozenChanged: update()
+        onAnimateChangesChanged: if (!animateChanges) update()
         Component.onCompleted: {
-            settle();
+            target[property] = to;
             ready = true;
         }
     }
@@ -167,9 +174,11 @@ PanelWindow {
         interval: 500
     }
 
+    readonly property alias searchSources: sources
     UniversalSources {
         id: sources
-        active: launcherWindow.visible && !launcherWindow.closing && launcherWindow.universalMode
+        // Keep the current result identities through a reversal. File previews close separately.
+        active: launcherWindow.visible && launcherWindow.universalMode
         warm: launcherWindow.visible && !launcherWindow.closing
         search: launcherWindow.activeRequest
         store: launcherWindow.store
@@ -184,7 +193,7 @@ PanelWindow {
     UniversalActions {
         id: universalActions
         launcher: launcherWindow
-        sources: sources
+        sources: launcherWindow.searchSources
     }
 
     readonly property var appCategories: ["Internet", "Development", "Multimedia", "System", "Settings"]
@@ -201,7 +210,7 @@ PanelWindow {
     function resetSelection(): void {
         selectedIndex = filteredApps.length ? 0 : -1;
         selectedKey = resultKey(filteredApps[selectedIndex]);
-        if (appList && !closing) appList.positionViewAtBeginning();
+        if (appList && !closing && !resultsBody.switching) appList.positionViewAtBeginning();
     }
 
     function selectCategory(category: string): void {
@@ -216,38 +225,40 @@ PanelWindow {
     function groupLabel(index: int): string {
         const item = displayedRows[index];
         if (!item) return "";
-        if (contextApp) return "";
-        if (actionsMode) {
-            if (query !== ":") return index ? "" : qsTr("Actions");
+        const page = resultsBody.page;
+        if (page.context) return "";
+        if (page.mode === ":") {
+            if (!page.allActions) return index ? "" : qsTr("Actions");
             return displayedRows[index - 1]?.category === item.category ? "" : item.category || "";
         }
-        if (mode) return index === 0 && item.kind === "history" ? qsTr("History") : "";
-        if (index === 0 && topHit) return qsTr("Top Hit");
+        if (page.mode) return index === 0 && item.kind === "history" ? qsTr("History") : "";
+        if (index === 0 && page.topHit) return qsTr("Top Hit");
         const kind = entry => entry?.kind === "quick-action" ? "actions" : entry?.kind || "apps";
         const group = kind(item);
-        if (index > 0 && !(index === 1 && topHit) && group === kind(displayedRows[index - 1])) return "";
+        if (index > 0 && !(index === 1 && page.topHit) && group === kind(displayedRows[index - 1])) return "";
         if (group === "actions") return qsTr("Actions");
-        if (index === 0 && homeMode) return qsTr("Suggested");
-        return group === "apps" && !Search.bySource[selectedCategory] && selectedCategory !== "All"
-            ? categoryLabel(selectedCategory) : categoryLabel(group);
+        if (index === 0 && page.home) return qsTr("Suggested");
+        return group === "apps" && !Search.bySource[page.category] && page.category !== "All"
+            ? categoryLabel(page.category) : categoryLabel(group);
     }
 
     readonly property bool topHit: universalMode && !activeRequest.scope
-        && displayedRows.length > 0 && (["calculator", "units", "colors"].includes(displayedRows[0].kind)
-            || LauncherSearch.normalize(displayedRows[0].name) === LauncherSearch.normalize(activeRequest.query))
+        && filteredApps.length > 0 && (["calculator", "units", "colors"].includes(filteredApps[0].kind)
+            || LauncherSearch.normalize(filteredApps[0].name) === LauncherSearch.normalize(activeRequest.query))
 
     // Filter desktop entries based on search query and category
     readonly property var allApps: DesktopEntries.applications ? DesktopEntries.applications.values : []
     readonly property var indexedApps: sharedIndex ?? LauncherSearch.indexApps(allApps)
     readonly property var categoryApps: selectedCategory === "All" || Search.bySource[selectedCategory] ? indexedApps
         : indexedApps.filter(record => LauncherSearch.matchesCategory(record.app, selectedCategory))
-    readonly property var alphabeticalApps: categoryApps.map(record => record.app)
-        .sort((a, b) => a.name.localeCompare(b.name))
+    readonly property var alphabeticalApps: categoryApps.slice()
+        .sort((a, b) => a.order - b.order).map(record => record.app)
     readonly property var zeroStateApps: {
         if (!sources.enabled("apps")) return [];
         const byId = new Map(alphabeticalApps.map(app => [app.id, app]));
-        const recent = (store?.recents || []).slice()
-            .sort((a, b) => (store?.frequency?.[b] || 0) - (store?.frequency?.[a] || 0));
+        // LauncherStore already keeps recents in MRU order. Re-sorting by total
+        // frequency makes stale, frequently-used apps displace what was opened last.
+        const recent = (store?.recents || []).slice();
         let priority = (store?.favorites || []).concat(recent).filter(id => byId.has(id));
         if (!priority.length && selectedCategory === "All")
             priority = ["firefox", "org.mozilla.firefox", "org.kde.dolphin", "thunar",
@@ -277,7 +288,11 @@ PanelWindow {
         return universalActions.entries(actionTarget);
     }
     readonly property var filteredApps: contextApp ? Search.filterActions(actionRows, actionInput.text) : searchResults
-    readonly property var displayedRows: closing && closingSnapshot ? closingSnapshot.rows : filteredApps
+    readonly property var displayedRows: resultsBody.page.rows
+    readonly property int homeTileCount: homeMode && zeroStateApps.slice(0, 6).every(app => !!app.icon)
+        ? Math.min(6, zeroStateApps.length) : 0
+    readonly property var homeTileApps: homeMode ? zeroStateApps.slice(0, homeTileCount) : []
+    readonly property int homeListOffset: homeMode && homeTileCount > 2 ? homeTileCount : 0
     readonly property var searchResults: {
         if (calculatorMode) {
             const history = store?.calculations || [];
@@ -324,13 +339,13 @@ PanelWindow {
 
     function toggle(): void {
         if (closing) {
-            closeTimer.stop();
             session++;
             activationGuard.stop();
             if (contextApp) closeContext();
             feedback = "";
             closing = false;
             closingSnapshot = null;
+            Qt.callLater(syncSelection);
             searchInput.forceActiveFocus();
         } else if (visible) dismiss();
         else visible = true;
@@ -339,9 +354,8 @@ PanelWindow {
     function dismiss(): void {
         if (!visible || closing) return;
         cancelConfirmation();
-        closingSnapshot = {rows: filteredApps, index: selectedIndex};
+        closingSnapshot = {page: resultsBody.page, index: appList.currentIndex, status: card.status};
         closing = true;
-        closeTimer.restart();
     }
 
     function cycleCategory(step: int): void {
@@ -355,13 +369,8 @@ PanelWindow {
     function executeCommand(cmd: string): void {
         if (!cmd) return;
         const terminal = (Quickshell.env("TERMINAL") || "").trim() || "alacritty";
-        const args = ["uwsm", "app", "--", terminal, "-e", "bash", "-c", cmd];
-        try {
-            Quickshell.execDetached(args);
-            dismiss();
-        } catch (e) {
-            console.warn("Command execution failed: " + e);
-        }
+        const entry = { command: [terminal, "-e", "bash", "-c", cmd] };
+        universalActions.startApplication(LaunchCommand.launchContext(entry, terminal, Quickshell.env("HOME")), "");
     }
 
     function isFavorite(app): bool {
@@ -413,10 +422,9 @@ PanelWindow {
         if (row < 0) return;
         const revision = actionRevision;
         Qt.callLater(() => {
-            if (closing || !visible || revision !== actionRevision) return;
-            appList.forceLayout();
-            const maximum = Math.max(0, appList.contentHeight - appList.height);
-            appList.contentY = appList.originY + Math.max(0, Math.min(snapshot.scroll, maximum));
+            if (closing || !visible || revision !== actionRevision || selectedKey !== snapshot.key) return;
+            if (resultsBody.switching) resultsBody.pendingScroll = snapshot.scroll;
+            else resultsBody.restoreScroll(snapshot.scroll);
         });
     }
 
@@ -487,7 +495,27 @@ PanelWindow {
     }
 
     function handleKey(event): void {
+        const field = contextApp ? actionInput : searchInput;
+        if (field.inputMethodComposing) return;
         const {key, modifiers, isAutoRepeat} = event;
+        if (field.consumeImeShortcut(event)) {
+            event.accepted = true;
+            return;
+        }
+        if (!contextApp && card.showingPreview && !modifiers) {
+            if (key === Qt.Key_Space) {
+                previewOpen = false;
+                event.accepted = true;
+                return;
+            }
+            // A navigation key can arrive before the outgoing list has faded.
+            if (resultsBody.switching && [Qt.Key_Left, Qt.Key_Right, Qt.Key_PageUp, Qt.Key_PageDown].includes(key))
+                resultsBody.settle();
+            if (previewLoader.pane?.navigateKey(key)) {
+                event.accepted = true;
+                return;
+            }
+        }
         switch (key) {
         case Qt.Key_Escape:
             if (contextApp) backFromActions();
@@ -517,6 +545,8 @@ PanelWindow {
                 if (key === Qt.Key_K) { if (!isAutoRepeat) openContext(selectedResult); }
                 else if (key === Qt.Key_Space) { if (!isAutoRepeat) togglePreview(selectedResult); }
                 else if (key === Qt.Key_P && appMode) { if (!isAutoRepeat) toggleFavorite(selectedResult); }
+                else if (key === Qt.Key_N && filteredApps.length)
+                    selectedIndex = Math.min(filteredApps.length - 1, selectedIndex + 1);
                 else return;
             } else if (key === Qt.Key_Right && !modifiers && searchInput.cursorPosition === searchInput.length
                     && ["path", "folders"].includes(activeRequest.scope) && selectedResult?.directory)
@@ -567,6 +597,10 @@ PanelWindow {
         }
         const item = selectedResult;
         if (!visible || closing || !item || item.disabled) return;
+        if (card.showingPreview && item.path) {
+            if (resultsBody.switching || previewLoader.pane?.result !== item) resultsBody.settle();
+            if (!previewLoader.pane?.previewAllowed || previewLoader.pane.result !== item) return;
+        }
         const guarded = item.kind === "calculator" || item.kind === "quick-action";
         if (guarded && activationGuard.running) return;
         if (item.confirm && needsConfirmation(resultKey(item),
@@ -585,10 +619,17 @@ PanelWindow {
     function launchApp(app, desktopAction = null): void {
         const item = desktopAction || app;
         if (typeof item.execute !== "function") return;
-        const command = !desktopAction && LaunchCommand.launchContext(app, Quickshell.env("TERMINAL"), Quickshell.env("HOME"));
-        if (command) Quickshell.execDetached(command);
-        else item.execute();
-        store?.recordLaunch(app.id);
+        const entry = desktopAction ? {command: item.command, runInTerminal: app.runInTerminal,
+            workingDirectory: app.workingDirectory} : app;
+        const command = LaunchCommand.launchContext(entry, Quickshell.env("TERMINAL"), Quickshell.env("HOME"));
+        try {
+            if (command) return universalActions.startApplication(command, app.id);
+            else item.execute();
+        } catch (error) {
+            feedback = qsTr("Could not launch application");
+            return;
+        }
+        // Native D-Bus-only activation does not acknowledge a successful start.
         dismiss();
     }
 
@@ -597,6 +638,11 @@ PanelWindow {
         if (item?.action) return "quick:" + item.action + ":" + (item.argument ?? "");
         if (item?.id) return (item.kind || "apps") + ":" + item.id;
         return item?.kind === "history" ? "history:" + item.expression : "";
+    }
+
+    function iconSource(icon: string): string {
+        if (!icon) return "";
+        return icon.includes("/") ? icon : Quickshell.iconPath(icon, true);
     }
 
     function outlineIcon(item): string {
@@ -619,6 +665,7 @@ PanelWindow {
     onFilteredAppsChanged: Qt.callLater(syncSelection)
 
     function syncSelection(): void {
+        if (closing) return;
         if (!selectedKey) {
             const first = filteredApps.length ? 0 : -1;
             if (selectedIndex !== first) resetSelection();
@@ -633,15 +680,16 @@ PanelWindow {
     onSelectedIndexChanged: {
         selectedKey = resultKey(filteredApps[selectedIndex]);
         cancelConfirmation();
-        if (appList && !closing && selectedIndex >= 0 && selectedIndex < filteredApps.length) {
-            appList.positionViewAtIndex(selectedIndex, ListView.Contain);
+        if (resultsBody) resultsBody.pendingScroll = -1;
+        if (appList && !closing && !resultsBody.switching && selectedIndex >= 0 && selectedIndex < filteredApps.length) {
+            const row = selectedIndex - homeListOffset;
+            if (row >= 0) appList.positionViewAtIndex(row, ListView.Contain);
         }
     }
     onSelectedKeyChanged: cancelConfirmation()
     onSelectedCategoryChanged: cancelConfirmation()
 
     onVisibleChanged: {
-        closeTimer.stop();
         cancelConfirmation();
         closing = false;
         closingSnapshot = null;
@@ -660,10 +708,70 @@ PanelWindow {
             selectedCategory = "All";
             resetSelection();
             searchInput.forceActiveFocus();
-        }
+        } else previewOpen = false;
+        resultsBody.settle();
+        reveal.retarget();
     }
 
     component SearchInput: TextField {
+        id: field
+
+        property int imeShortcut: 0
+        property var pendingEnter: null
+        onInputMethodComposingChanged: {
+            pendingEnter = null;
+            imeShortcut = 0;
+            commitGuard.settled = false;
+            if (inputMethodComposing) commitGuard.stop();
+            else if (activeFocus) {
+                commitGuard.restart();
+                Qt.callLater(() => commitGuard.settled = true);
+            }
+        }
+        onActiveFocusChanged: if (!activeFocus) {
+            commitGuard.stop();
+            imeShortcut = 0;
+            pendingEnter = null;
+        }
+        Keys.onReleased: event => {
+            const enter = pendingEnter;
+            if (event.isAutoRepeat && enter && event.key === enter.key && event.nativeScanCode === enter.scan) return;
+            pendingEnter = null;
+            if (event.isAutoRepeat) return;
+            // A letter can be released after its commit. A separate Space,
+            // number or shortcut release finishes the IME interaction.
+            if (event.key < Qt.Key_A || event.key > Qt.Key_Z) commitGuard.stop();
+            if (enter && activeFocus && !inputMethodComposing && event.key === enter.key
+                    && event.nativeScanCode === enter.scan && !(event.modifiers & ~Qt.KeypadModifier)
+                    && enter.revision === launcherWindow.actionRevision && enter.item === launcherWindow.selectedResult)
+                launcherWindow.launchSelected();
+        }
+
+        function consumeImeShortcut(event): bool {
+            const { key, isAutoRepeat } = event;
+            if (isAutoRepeat && key === imeShortcut) return true;
+            pendingEnter = null;
+            imeShortcut = 0;
+            if (!commitGuard.running) return false;
+            commitGuard.stop();
+            if (![Qt.Key_Return, Qt.Key_Enter, Qt.Key_Escape, Qt.Key_Tab, Qt.Key_Backtab,
+                    Qt.Key_Up, Qt.Key_Down, Qt.Key_Right].includes(key)) return false;
+            imeShortcut = key;
+            // A mouse commit has no key release. Accept a later, independent
+            // Return only on a matching native pair. Fcitx forwards one half
+            // with scan code zero, including when a held Return starts repeating.
+            if (commitGuard.settled && (key === Qt.Key_Return || key === Qt.Key_Enter) && !isAutoRepeat
+                    && !(event.modifiers & ~Qt.KeypadModifier) && event.nativeScanCode && launcherWindow.selectedResult)
+                pendingEnter = {key, scan: event.nativeScanCode, item: launcherWindow.selectedResult, revision: launcherWindow.actionRevision};
+            return true;
+        }
+
+        Timer {
+            id: commitGuard
+            property bool settled: false
+            interval: 1000 // Fcitx can defer a held Return until the first repeat (~500 ms).
+        }
+
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         Layout.fillHeight: true
@@ -746,10 +854,10 @@ PanelWindow {
             readonly property color muted: neutral.text_secondary ?? (Tokens.dark ? "#c4c4c4" : "#4c515a")
             readonly property color surface: neutral[Tokens.dark ? "surface_low" : "surface"]
                 ?? (Tokens.dark ? "#191919" : "#f3f4f6")
-            readonly property color line: Qt.alpha(foreground, Tokens.dark ? 0.10 : 0.11)
-            readonly property color hoverFill: Qt.alpha(foreground, Tokens.dark ? 0.09 : 0.07)
-            readonly property color selectionFill: Qt.alpha(foreground, Tokens.dark ? 0.16 : 0.11)
-            readonly property int headerHeight: 64
+            readonly property color line: Qt.alpha(foreground, Tokens.dark ? 0.08 : 0.10)
+            readonly property color hoverFill: Qt.alpha(foreground, Tokens.dark ? 0.06 : 0.06)
+            readonly property color selectionFill: Qt.alpha(foreground, Tokens.dark ? 0.11 : 0.10)
+            readonly property int headerHeight: 56
             readonly property int footerHeight: 43
             readonly property int rowHeight: 44
             readonly property int headingHeight: 25
@@ -758,13 +866,22 @@ PanelWindow {
             readonly property bool showingPreview: launcherWindow.previewOpen
                 && launcherWindow.previewAvailable && !launcherWindow.contextApp
             readonly property bool previewIsPrimary: ["packages", "system"].includes(launcherWindow.selectedResult?.kind)
-            readonly property bool splitPreview: showingPreview && width >= 536
+            readonly property bool splitPreview: resultsBody.page.preview && width >= 536
             readonly property bool searching: launcherWindow.contextApp ? !!universalActions.actionLoading
                 : launcherWindow.universalMode && sources.loading
             property bool slowSearch: false
-            readonly property bool showEmpty: appList.rowCount === 0
+            readonly property bool showEmpty: !launcherWindow.filteredApps.length
                 && (!!launcherWindow.contextApp || !!launcherWindow.query || !!sources.error || searching)
-            readonly property string status: launcherWindow.feedback
+            readonly property string emptyText: !showEmpty || (searching && !slowSearch) ? ""
+                : launcherWindow.contextApp
+                ? (searching ? qsTr("Checking available actions…")
+                    : universalActions.actionError || (actionInput.length
+                        ? qsTr("No matching actions") : qsTr("No actions available")))
+                : searching ? qsTr("Searching…")
+                : sources.error || (launcherWindow.actionsMode ? qsTr("No matching actions")
+                    : !launcherWindow.activeRequest.query ? launcherWindow.searchHint : qsTr("No matching results"))
+            readonly property string status: launcherWindow.closing && launcherWindow.closingSnapshot
+                ? launcherWindow.closingSnapshot.status : launcherWindow.feedback
                 || (launcherWindow.contextApp && launcherWindow.store?.saveFailed ? qsTr("Launcher state could not be saved") : "")
                 || (!launcherWindow.contextApp && appList.rowCount ? sources.error : "")
                 || (slowSearch && appList.rowCount ? qsTr("Searching…") : "")
@@ -774,11 +891,19 @@ PanelWindow {
                 ? "browse" : launcherWindow.selectedCategory)
             readonly property var scopes: ["All"].concat(launcherWindow.homeMode || scope === "browse" ? ["browse"] : [],
                 launcherWindow.categories.slice(1), Object.keys(launcherWindow.modes))
-            readonly property int actionHeaderHeight: launcherWindow.contextApp ? 36 : 0
+            readonly property int actionHeaderHeight: resultsBody.page.context ? 36 : 0
+            readonly property int homeTileHeight: launcherWindow.homeTileCount ? 104 : 0
             readonly property real listHeight: {
-                if (launcherWindow.editingLink) return 96;
+                if (resultsBody.page.editing) return 96;
+                if (launcherWindow.homeMode) {
+                    const homeRows = Math.min(appList.rowCount, 7);
+                    let homeSize = homeTileHeight + homeRows * rowHeight + 2 * listPadding;
+                    for (let i = 0; i < homeRows; i++)
+                        if (launcherWindow.groupLabel(i)) homeSize += headingHeight;
+                    return homeSize;
+                }
                 const rows = Math.min(appList.rowCount, 7);
-                if (!rows) return showEmpty ? 60 : 0;
+                if (!rows) return resultsBody.page.empty ? 60 : 0;
                 let size = rows * rowHeight + 2 * listPadding;
                 for (let i = 0; i < rows; i++)
                     if (launcherWindow.groupLabel(i)) size += headingHeight;
@@ -786,18 +911,31 @@ PanelWindow {
             }
             readonly property real viewportHeight: parent.height || Screen.height
             readonly property real availableBodyHeight: Math.max(0, viewportHeight - y - headerHeight - footerHeight - 16)
+            readonly property real listViewport: Math.min(listHeight, resultsBody.page.preview && !splitPreview
+                ? Math.max(0, availableBodyHeight - Math.min(216, availableBodyHeight / 2))
+                : availableBodyHeight - actionHeaderHeight)
             property real bodyHeight: 0
             property real openProgress: 0
+            // Overshoot only the shape. At rest the transform is exactly the identity.
+            readonly property real lift: (1 - openProgress) * (1 - 2 * openProgress)
+            readonly property real stretch: Math.max(-0.01, Math.min(0.01, reveal.velocity * 0.00055))
+                * 4 * openProgress * (1 - openProgress)
 
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.round(Math.min(194, Math.max(12, (viewportHeight - 466) * 0.36)))
-            width: Math.max(0, Math.min(608, (parent.width || Screen.width) - 24))
+            y: Math.round(Math.min(194, Math.max(12, viewportHeight / 8)))
+            width: Math.max(0, Math.min(800, (parent.width || Screen.width) - 32))
             height: headerHeight + bodyHeight + footerHeight
             enabled: !launcherWindow.closing
             onEnabledChanged: if (!enabled) scopePicker.popup.close()
-            transformOrigin: Item.Top
             opacity: openProgress
-            scale: 0.982 + 0.018 * openProgress
+            transform: [
+                Scale {
+                    origin.x: card.width / 2
+                    xScale: 1 - 0.03 * card.lift - card.stretch
+                    yScale: 1 - 0.03 * card.lift + card.stretch
+                },
+                Translate { y: -10 * card.lift }
+            ]
 
             onSearchingChanged: slowSearch = false
             Timer { interval: 140; running: card.searching; onTriggered: card.slowSearch = true }
@@ -805,18 +943,51 @@ PanelWindow {
             LauncherMotion {
                 target: card
                 property: "bodyHeight"
-                to: Math.min(card.availableBodyHeight, card.actionHeaderHeight + (card.showingPreview
+                to: Math.min(card.availableBodyHeight, card.actionHeaderHeight + (resultsBody.page.preview
                     ? card.splitPreview ? Math.max(272, card.listHeight) : card.listHeight + 216 : card.listHeight))
-                animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion
-                duration: Tokens.surfaceMotion
-                easing.type: Easing.OutCubic
+                duration: resultsBody.opacity < 1 ? 100 : Tokens.fastMotion
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0.22, 0.64, 0.24, 1, 1, 1]
             }
-            LauncherMotion {
-                target: card
-                property: "openProgress"
-                to: launcherWindow.visible && !launcherWindow.closing ? 1 : 0
-                duration: launcherWindow.closing ? Tokens.fastMotion : Tokens.surfaceMotion
-                easing.type: Easing.OutCubic
+            NumberAnimation {
+                id: reveal
+                target: reveal
+                property: "phase"
+                from: 0
+                to: 1
+                property real phase: 0
+                property real goal: 0
+                property real offset: 0
+                property real slope: 0
+                property real velocity: 0
+
+                function retarget(): void {
+                    stop();
+                    goal = launcherWindow.visible && !launcherWindow.closing ? 1 : 0;
+                    offset = card.openProgress - goal;
+                    if (!launcherWindow.visible || launcherWindow.reducedMotion || !offset) {
+                        velocity = 0;
+                        card.openProgress = goal;
+                        if (launcherWindow.closing) launcherWindow.visible = false;
+                        return;
+                    }
+                    const full = Tokens.fastMotion;
+                    duration = Math.max(48, Math.round(full * Math.sqrt(Math.abs(offset))));
+                    // Match the incoming velocity on a turn. Seed only a fresh departure.
+                    const speed = velocity || (goal ? 15 : -18);
+                    slope = 5 * offset + speed * duration / 1000;
+                    start();
+                }
+
+                onPhaseChanged: {
+                    // (offset + slope*t) * (1-t)^5 ends at rest, independent of frame rate.
+                    const u = 1 - phase;
+                    const u4 = u * u * u * u;
+                    const distance = offset + slope * phase;
+                    card.openProgress = Math.max(0, Math.min(1, goal + distance * u4 * u));
+                    velocity = (slope * u - 5 * distance) * u4 * 1000 / duration;
+                }
+                onFinished: if (launcherWindow.closing) launcherWindow.visible = false
             }
 
             RectangularShadow {
@@ -831,14 +1002,25 @@ PanelWindow {
                 id: frostedSurface
                 anchors.fill: parent
                 radius: Tokens.panelRadius + 2
-                color: Qt.alpha(card.surface, Tokens.dark ? 0.88 : 0.91)
+                color: card.surface
                 border.color: card.line
                 antialiasing: true
             }
 
+            Rectangle {
+                id: headerSurface
+                x: card.inset - 2
+                y: 10
+                width: card.width - 2 * x
+                height: card.headerHeight - 2 * y
+                radius: Tokens.cardRadius
+                color: Qt.alpha(card.foreground, Tokens.dark ? 0.065 : 0.045)
+                border.color: Qt.alpha(card.foreground, 0.06)
+            }
+
             RowLayout {
                 id: searchRow
-                x: card.inset + 4
+                x: card.inset + 6
                 width: card.width - 2 * x
                 height: card.headerHeight
                 spacing: Tokens.spaceSm
@@ -1024,15 +1206,6 @@ PanelWindow {
                 }
             }
 
-            Rectangle {
-                visible: card.bodyHeight > 0
-                x: 1
-                y: card.headerHeight - 1
-                width: card.width - 2
-                height: 1
-                color: card.line
-            }
-
             Item {
                 id: resultsBody
                 x: card.inset - 2
@@ -1040,9 +1213,84 @@ PanelWindow {
                 width: card.width - 2 * x
                 height: card.bodyHeight
                 clip: true
+                transform: Translate { y: 3 * (1 - resultsBody.opacity) }
+
+                // Keep one live search model. Only the list being painted lags a semantic switch.
+                readonly property string requested: launcherWindow.contextApp
+                    ? "actions/" + (launcherWindow.actionPage?.kind || "")
+                    : (launcherWindow.browseAll && card.scope === "All" ? "browse" : card.scope)
+                        + (card.showingPreview ? "/preview" : "")
+                readonly property var current: ({
+                    key: requested, rows: launcherWindow.filteredApps,
+                    context: launcherWindow.actionTarget, mode: launcherWindow.mode, category: launcherWindow.selectedCategory,
+                    home: launcherWindow.homeMode, topHit: launcherWindow.topHit, allActions: launcherWindow.query === ":",
+                    preview: card.showingPreview, editing: launcherWindow.editingLink, action: launcherWindow.actionPage?.kind,
+                    empty: card.showEmpty, emptyText: card.emptyText, loading: card.searching
+                })
+                property var committed: ({key: "All", rows: []})
+                readonly property bool switching: committed.key !== requested
+                readonly property var page: launcherWindow.closing && launcherWindow.closingSnapshot
+                    ? launcherWindow.closingSnapshot.page : committed
+                property real pendingScroll: -1
+
+                function restoreScroll(offset: real): void {
+                    appList.forceLayout();
+                    const maximum = Math.max(0, appList.contentHeight - appList.height);
+                    appList.contentY = appList.originY + Math.max(0, Math.min(offset, maximum));
+                }
+
+                function commit(): void {
+                    committed = current;
+                    if (pendingScroll >= 0) restoreScroll(pendingScroll);
+                    else if (appList.currentIndex >= 0) appList.positionViewAtIndex(appList.currentIndex, ListView.Contain);
+                    pendingScroll = -1;
+                }
+
+                function settle(): void {
+                    fade.stop();
+                    if (switching) commit();
+                    else committed = current;
+                    opacity = 1;
+                }
+
+                function sync(): void {
+                    if (launcherWindow.closing) return;
+                    if (!launcherWindow.visible || launcherWindow.reducedMotion || !card.openProgress || current.editing) {
+                        settle();
+                        return;
+                    }
+                    if (switching && opacity === 0) commit();
+                    else if (!switching) committed = current;
+                    const goal = switching ? 0 : 1;
+                    if (fade.running && fade.to === goal) return;
+                    fade.stop();
+                    if (opacity === goal) return;
+                    fade.to = goal;
+                    fade.start();
+                }
+
+                onCurrentChanged: {
+                    if (launcherWindow.closing) return;
+                    // Coalesce derived query and source updates before laying out the list.
+                    if (launcherWindow.reducedMotion || !card.openProgress) committed = current;
+                    else Qt.callLater(sync);
+                }
+                onSwitchingChanged: if (switching) appList.lastIndex = appList.currentIndex
+                onRequestedChanged: pendingScroll = -1
+                NumberAnimation {
+                    id: fade
+                    target: resultsBody
+                    property: "opacity"
+                    duration: to ? 80 : 36
+                    easing.type: to ? Easing.OutCubic : Easing.InQuad
+                    onFinished: if (!to) {
+                        resultsBody.commit();
+                        resultsBody.sync();
+                    }
+                }
 
                 RowLayout {
-                    visible: !!launcherWindow.contextApp
+                    visible: !!resultsBody.page.context
                     x: 10
                     width: parent.width - 2 * x
                     height: card.actionHeaderHeight
@@ -1053,21 +1301,21 @@ PanelWindow {
                         Layout.preferredWidth: 20
                         Layout.preferredHeight: 20
                         sourceSize: Qt.size(24, 24)
-                        readonly property string icon: launcherWindow.actionTarget?.icon || ""
-                        readonly property string glyph: launcherWindow.outlineIcon(launcherWindow.actionTarget)
-                        source: !glyph && icon ? Quickshell.iconPath(icon) || (icon.includes("/") ? icon : "") : ""
+                        readonly property string icon: resultsBody.page.context?.icon || ""
+                        readonly property string glyph: launcherWindow.outlineIcon(resultsBody.page.context)
+                        source: glyph ? "" : launcherWindow.iconSource(icon)
                         fillMode: Image.PreserveAspectFit
                         Text {
                             anchors.centerIn: parent
                             visible: parent.status !== Image.Ready
-                            text: targetIcon.glyph || launcherWindow.actionTarget?.glyph || "󰅂"
+                            text: targetIcon.glyph || resultsBody.page.context?.glyph || "󰅂"
                             color: card.muted
                             font.family: targetIcon.glyph ? launcherWindow.interfaceIconFont : Tokens.iconFamily
                             font.pixelSize: 16
                         }
                     }
                     LauncherLabel {
-                        text: launcherWindow.actionTarget?.name || ""
+                        text: resultsBody.page.context?.name || ""
                         font.pixelSize: Tokens.textBody
                         font.weight: Font.DemiBold
                         Accessible.role: Accessible.Heading
@@ -1077,23 +1325,32 @@ PanelWindow {
                         horizontalAlignment: Text.AlignRight
                         color: card.muted
                         font.pixelSize: Tokens.textSmall
-                        text: launcherWindow.actionPage?.kind === "workspaces" ? qsTr("Move to workspace")
-                            : launcherWindow.actionPage?.kind === "windows" ? qsTr("Choose a window")
-                            : launcherWindow.actionTarget?.comment || launcherWindow.actionTarget?.genericName || ""
+                        text: resultsBody.page.action === "workspaces" ? qsTr("Move to workspace")
+                            : resultsBody.page.action === "windows" ? qsTr("Choose a window")
+                            : resultsBody.page.context?.comment || resultsBody.page.context?.genericName || ""
                         visible: !!text
                     }
                 }
                 ListView {
                     id: appList
-                    visible: !launcherWindow.editingLink
-                    y: card.actionHeaderHeight + card.listPadding
+                    visible: !resultsBody.page.editing
+                    y: card.actionHeaderHeight + card.listPadding + card.homeTileHeight
                     width: card.splitPreview ? Math.round(resultsBody.width * 0.53) - 6 : resultsBody.width
                     // Clip the list during resize without re-laying out its delegates on each frame.
-                    height: Math.max(0, Math.min(card.listHeight, card.availableBodyHeight - card.actionHeaderHeight)
-                        - 2 * card.listPadding)
-                    readonly property int rowCount: launcherWindow.displayedRows.length
+                    height: Math.max(0, card.listViewport - 2 * card.listPadding - card.homeTileHeight)
+                    readonly property int rowCount: Math.max(0, launcherWindow.displayedRows.length - launcherWindow.homeListOffset)
+                    // Resolve the first icon URL before opening, without creating a hidden delegate.
+                    readonly property string firstIcon: launcherWindow.iconSource(launcherWindow.displayedRows[0]?.icon || "")
                     model: ScriptModel { values: Array.from({length: appList.rowCount}, (_, i) => i) }
-                    currentIndex: launcherWindow.closing ? launcherWindow.closingSnapshot?.index ?? -1 : launcherWindow.selectedIndex
+                    // Do not invalidate every row and heading when only the selection moves.
+                    property int lastIndex: -1
+                    // A selected item can load its icon before this monitor ever shows the launcher.
+                    currentIndex: !launcherWindow.visible ? -1
+                        : launcherWindow.closing && launcherWindow.closingSnapshot ? launcherWindow.closingSnapshot.index
+                        : resultsBody.switching ? lastIndex
+                        : launcherWindow.selectedIndex < launcherWindow.homeListOffset ? -1
+                        : Math.min(rowCount - 1, launcherWindow.selectedIndex - launcherWindow.homeListOffset)
+                    enabled: !resultsBody.switching
                     reuseItems: true
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
@@ -1103,26 +1360,37 @@ PanelWindow {
                         id: selectionHighlight
                         readonly property var row: appList.currentItem
                         width: appList.width
-                        height: card.rowHeight
+                        height: card.rowHeight - 2
                         visible: !!row && appList.currentIndex >= 0
-                        radius: Tokens.controlRadius + 1
+                        radius: Tokens.cardRadius - 2
                         color: card.selectionFill
+                        border.color: Qt.alpha(Tokens.accent_focus, Tokens.dark ? 0.34 : 0.26)
+                        Rectangle {
+                            x: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: 18
+                            radius: 1.5
+                            color: Qt.alpha(card.foreground, 0.82)
+                        }
                         LauncherMotion {
                             target: selectionHighlight
                             property: "y"
-                            to: selectionHighlight.row ? selectionHighlight.row.y + selectionHighlight.row.topPadding : 0
-                            animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion
-                            duration: 100
-                            easing.type: Easing.OutCubic
+                            to: selectionHighlight.row ? selectionHighlight.row.y + selectionHighlight.row.topPadding + 1 : 0
+                            animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion && resultsBody.opacity > 0
+                            duration: 90
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: [0.25, 0.85, 0.24, 1.04, 1, 1]
                         }
                     }
                     delegate: ItemDelegate {
                         id: appDelegate
                         required property int index
-                        readonly property var result: launcherWindow.displayedRows[index]
-                        readonly property string heading: launcherWindow.groupLabel(index)
+                        readonly property var result: launcherWindow.displayedRows[index + launcherWindow.homeListOffset]
+                        readonly property string heading: launcherWindow.groupLabel(index + launcherWindow.homeListOffset)
                         readonly property string detail: result?.kind ? result.comment || "" : ""
-                        readonly property bool favorite: launcherWindow.appMode && launcherWindow.isFavorite(result)
+                        readonly property bool favorite: !resultsBody.page.mode && !resultsBody.page.context
+                            && launcherWindow.isFavorite(result)
                         property var pressedResult: null
 
                         visible: index >= 0 && !!result
@@ -1130,8 +1398,9 @@ PanelWindow {
                         height: card.rowHeight + topPadding
                         topPadding: heading ? card.headingHeight : 0
                         bottomPadding: 0
-                        topInset: topPadding
-                        leftPadding: 10
+                        topInset: topPadding + 1
+                        bottomInset: 1
+                        leftPadding: 13
                         rightPadding: 12
                         text: result?.name || ""
                         enabled: visible && !result.disabled
@@ -1140,20 +1409,27 @@ PanelWindow {
                         Accessible.role: Accessible.ListItem
                         Accessible.selected: highlighted
                         Accessible.description: detail + (favorite ? qsTr(" · Favorite") : "")
+                        hoverEnabled: true
                         onPressed: pressedResult = result
                         onCanceled: pressedResult = null
                         onClicked: {
                             const unchanged = !pressedResult || pressedResult === result;
                             pressedResult = null;
-                            if (!unchanged) return;
-                            launcherWindow.selectedIndex = index;
+                            if (!unchanged || result !== launcherWindow.filteredApps[index + launcherWindow.homeListOffset]) return;
+                            launcherWindow.selectedIndex = index + launcherWindow.homeListOffset;
                             launcherWindow.launchSelected();
                         }
 
                         background: Rectangle {
-                            radius: Tokens.controlRadius + 1
-                            color: appDelegate.hovered && !appDelegate.highlighted ? card.hoverFill : "transparent"
-                            Behavior on color { ColorAnimation { duration: launcherWindow.reducedMotion ? 0 : 90 } }
+                            id: rowFeedback
+                            radius: Tokens.cardRadius - 2
+                            color: card.foreground
+                            LauncherMotion {
+                                target: rowFeedback
+                                property: "opacity"
+                                to: appDelegate.down ? 0.12 : appDelegate.hovered && !appDelegate.highlighted ? 0.07 : 0
+                                duration: Tokens.pressMotion
+                            }
                         }
                         LauncherLabel {
                             x: appDelegate.leftPadding
@@ -1168,7 +1444,15 @@ PanelWindow {
                             Accessible.role: Accessible.Heading
                         }
                         contentItem: RowLayout {
-                            spacing: 10
+                            id: rowContent
+                            spacing: 11
+                            LauncherMotion {
+                                target: rowContent
+                                property: "scale"
+                                to: appDelegate.down ? 0.986 : 1
+                                duration: Tokens.pressMotion
+                                easing.type: Easing.OutCubic
+                            }
 
                             Rectangle {
                                 id: iconCell
@@ -1176,21 +1460,23 @@ PanelWindow {
                                 Layout.preferredHeight: 30
                                 radius: 7
                                 readonly property string glyph: launcherWindow.outlineIcon(appDelegate.result)
-                                color: appDelegate.result?.swatch || "transparent"
+                                color: appDelegate.result?.swatch || (appDelegate.result?.kind && resultIcon.status !== Image.Ready
+                                    ? Qt.alpha(card.foreground, 0.065) : "transparent")
                                 Image {
                                     id: resultIcon
                                     anchors.fill: parent
                                     asynchronous: true
-                                    source: !iconCell.glyph && appDelegate.result?.icon
-                                        ? Quickshell.iconPath(appDelegate.result.icon) || appDelegate.result.icon : ""
-                                    sourceSize: Qt.size(Math.ceil(width * Screen.devicePixelRatio), Math.ceil(height * Screen.devicePixelRatio))
+                                    readonly property string icon: appDelegate.result?.icon || ""
+                                    source: iconCell.glyph ? "" : appDelegate.index === 0
+                                        ? appList.firstIcon : launcherWindow.iconSource(icon)
+                                    sourceSize: Qt.size(Math.ceil(30 * Screen.devicePixelRatio), Math.ceil(30 * Screen.devicePixelRatio))
                                     fillMode: Image.PreserveAspectFit
                                 }
                                 Text {
                                     anchors.centerIn: parent
                                     visible: !appDelegate.result?.swatch && resultIcon.status !== Image.Ready
                                     text: iconCell.glyph || appDelegate.result?.glyph
-                                        || (launcherWindow.contextApp ? "󰅂" : "󰀻")
+                                        || (resultsBody.page.context ? "󰅂" : "󰀻")
                                     font.family: iconCell.glyph ? launcherWindow.interfaceIconFont : Tokens.iconFamily
                                     font.pixelSize: iconCell.glyph ? 18 : 19
                                     color: iconCell.glyph && appDelegate.highlighted ? card.foreground : card.muted
@@ -1225,9 +1511,92 @@ PanelWindow {
                         TapHandler {
                             acceptedButtons: Qt.RightButton
                             enabled: !launcherWindow.contextApp
+                            property var candidate: null
+                            onPressedChanged: if (pressed) candidate = appDelegate.result
+                            onCanceled: candidate = null
                             onTapped: {
-                                launcherWindow.selectedIndex = appDelegate.index;
+                                const unchanged = candidate === appDelegate.result;
+                                candidate = null;
+                                if (!unchanged || appDelegate.result !== launcherWindow.filteredApps[appDelegate.index + launcherWindow.homeListOffset]) return;
+                                launcherWindow.selectedIndex = appDelegate.index + launcherWindow.homeListOffset;
                                 launcherWindow.openContext(appDelegate.result);
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    id: homeTiles
+                    visible: launcherWindow.homeTileCount > 0 && !resultsBody.page.context
+                    x: 10
+                    y: card.actionHeaderHeight
+                    width: parent.width - 20
+                    height: card.homeTileHeight
+
+                    LauncherLabel {
+                        x: 12
+                        y: 3
+                        width: parent.width - 24
+                        height: 18
+                        text: qsTr("Suggested")
+                        color: card.muted
+                        font.pixelSize: Tokens.textSmall
+                        font.weight: Font.DemiBold
+                    }
+
+                    Row {
+                        x: 6
+                        y: 24
+                        width: parent.width - 12
+                        height: 76
+                        spacing: 6
+                        Repeater {
+                            model: launcherWindow.homeTileApps
+                            delegate: ItemDelegate {
+                                id: tile
+                                required property int index
+                                required property var modelData
+                                width: (parent.width - 5 * parent.spacing) / 6
+                                height: 76
+                                hoverEnabled: true
+                                highlighted: launcherWindow.selectedIndex === index
+                                onClicked: {
+                                    launcherWindow.selectedIndex = index;
+                                    launcherWindow.launchSelected();
+                                }
+                                TapHandler {
+                                    acceptedButtons: Qt.RightButton
+                                    onTapped: {
+                                        launcherWindow.selectedIndex = tile.index;
+                                        launcherWindow.openContext(tile.modelData);
+                                    }
+                                }
+                                background: Rectangle {
+                                    radius: Tokens.cardRadius
+                                    color: tile.highlighted ? card.selectionFill
+                                        : tile.hovered ? card.hoverFill : "transparent"
+                                }
+                                Column {
+                                    anchors.fill: parent
+                                    anchors.margins: 6
+                                    spacing: 5
+                                    Image {
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        width: 30
+                                        height: 30
+                                        source: launcherWindow.iconSource(tile.modelData.icon || "")
+                                        sourceSize: Qt.size(60, 60)
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+                                    LauncherLabel {
+                                        width: parent.width
+                                        text: tile.modelData.name || ""
+                                        horizontalAlignment: Text.AlignHCenter
+                                        font.pixelSize: Tokens.textSmall
+                                        color: tile.highlighted ? card.foreground : card.muted
+                                        elide: Text.ElideRight
+                                    }
+                                }
                             }
                         }
                     }
@@ -1235,27 +1604,28 @@ PanelWindow {
 
                 RowLayout {
                     id: emptyState
-                    visible: !launcherWindow.editingLink && appList.count === 0
-                        && card.showEmpty && (!card.searching || card.slowSearch)
+                    visible: !resultsBody.page.editing && !!resultsBody.page.emptyText
+                    LauncherMotion {
+                        target: emptyState
+                        property: "opacity"
+                        to: emptyState.visible ? 1 : 0
+                        animateChanges: launcherWindow.visible && !launcherWindow.reducedMotion && resultsBody.opacity === 1
+                        duration: 96
+                        easing.type: Easing.OutCubic
+                    }
                     x: 10
                     y: card.actionHeaderHeight
                     width: parent.width - 2 * x
-                    height: Math.min(card.listHeight, parent.height)
+                    height: Math.min(card.listViewport, parent.height)
                     spacing: Tokens.spaceMd
                     Text {
-                        text: card.searching ? "󰔟" : "󰍉"
+                        text: resultsBody.page.loading ? "󰔟" : "󰍉"
                         color: card.muted
                         font.family: Tokens.iconFamily
                         font.pixelSize: 20
                     }
                     LauncherLabel {
-                        text: launcherWindow.contextApp
-                            ? (card.searching ? qsTr("Checking available actions…")
-                                : universalActions.actionError || (actionInput.length
-                                    ? qsTr("No matching actions") : qsTr("No actions available")))
-                            : card.searching ? qsTr("Searching…")
-                            : sources.error || (launcherWindow.actionsMode ? qsTr("No matching actions")
-                                : !launcherWindow.activeRequest.query ? launcherWindow.searchHint : qsTr("No matching results"))
+                        text: resultsBody.page.emptyText
                         color: card.muted
                         font.pixelSize: Tokens.textBody
                         Accessible.role: Accessible.StaticText
@@ -1263,7 +1633,8 @@ PanelWindow {
                 }
 
                 ColumnLayout {
-                    visible: launcherWindow.editingLink
+                    visible: resultsBody.page.editing
+                    enabled: launcherWindow.editingLink
                     x: 9
                     y: card.actionHeaderHeight
                     width: parent.width - 2 * x
@@ -1294,22 +1665,45 @@ PanelWindow {
                 }
 
                 Rectangle {
-                    visible: card.showingPreview
+                    visible: resultsBody.page.preview
                     x: card.splitPreview ? appList.width + 6 : 0
-                    y: card.splitPreview ? 0 : Math.min(card.listHeight, parent.height)
+                    y: card.splitPreview ? 0 : Math.min(card.listViewport, parent.height)
                     width: card.splitPreview ? 1 : parent.width
                     height: card.splitPreview ? parent.height : 1
                     color: card.line
                 }
                 Loader {
-                    active: card.showingPreview
+                    id: previewLoader
+                    // Release protected file previews and playing media as soon as focus leaves.
+                    active: launcherWindow.visible && resultsBody.page.preview
+                        && !((launcherWindow.closing || resultsBody.switching) && selected?.path)
+                    readonly property UniversalPreview pane: item as UniversalPreview
+                    enabled: !resultsBody.switching
+                    readonly property var selected: launcherWindow.displayedRows[appList.currentIndex]
+                    readonly property var rows: !active || !selected ? []
+                        : selected.path ? launcherWindow.displayedRows.filter(row => !!row.path) : [selected]
+                    readonly property int rowIndex: rows.indexOf(selected)
+                    function syncPreview(): void {
+                        if (pane) pane.setSelection(rows, rowIndex);
+                    }
+                    onRowsChanged: syncPreview()
+                    onRowIndexChanged: syncPreview()
+                    onLoaded: syncPreview()
                     x: card.splitPreview ? appList.width + 13 : 0
-                    y: card.splitPreview ? card.listPadding : Math.min(card.listHeight, parent.height)
+                    y: card.splitPreview ? card.listPadding : Math.min(card.listViewport, parent.height)
                     width: Math.max(0, parent.width - x)
                     height: Math.max(0, parent.height - y - card.listPadding)
                     sourceComponent: UniversalPreview {
-                        result: launcherWindow.selectedResult
                         exclusions: launcherWindow.store?.excludedPaths || []
+                        canOpen: true
+                        onOpenRequested: row => {
+                            if (row === launcherWindow.selectedResult && !resultsBody.switching)
+                                launcherWindow.launchSelected();
+                        }
+                        onFileChanged: row => {
+                            const index = launcherWindow.filteredApps.indexOf(row);
+                            if (index >= 0) launcherWindow.selectedIndex = index;
+                        }
                         onClosed: { launcherWindow.previewOpen = false; searchInput.forceActiveFocus(); }
                     }
                 }

@@ -19,7 +19,7 @@ Item {
     property color animatedBorderColor: borderColor
     Behavior on animatedBorderColor {
         enabled: !root.reduceMotion
-        ColorAnimation { duration: 150 }
+        ColorAnimation { duration: Tokens.fastMotion }
     }
     property ShellScreen wallpaperScreen: null
     property point wallpaperOrigin: Qt.point(0, 0)
@@ -45,6 +45,7 @@ Item {
     IslandSpring {
         id: spring
         renderWindow: root.Window.window
+        syncClock: ElapsedTimer {}
         presentationLeadMs: Math.min(7, 1000 / Math.max(1, root.Screen.refreshRate))
         target: root.targetGeometry
         contracting: root.contracting

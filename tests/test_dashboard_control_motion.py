@@ -12,7 +12,7 @@ from test_island_monitor_dispatch import extract_qml_block
 
 ROOT = Path(__file__).resolve().parents[1]
 DASHBOARD = ROOT / "config/quickshell/rice-shell/dashboard"
-QML_TEST = shutil.which("qmltestrunner") or shutil.which("/usr/lib/qt6/bin/qmltestrunner")
+QML_TEST = shutil.which("/usr/lib/qt6/bin/qmltestrunner") or shutil.which("qmltestrunner")
 
 
 @unittest.skipUnless(QML_TEST, "Qt Quick Test runner required")
@@ -238,6 +238,60 @@ TestCase {
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
             self.assertNotRegex(output, r"ReferenceError|TypeError|Binding loop")
+
+    def test_osd_interrupt_settles_and_preserves_binding(self):
+        with tempfile.TemporaryDirectory(prefix="rice-osd-motion-") as directory:
+            base = Path(directory)
+            offline_material(base)
+            source = (DASHBOARD.parent / "island/Island.qml").read_text()
+            ring = extract_qml_block(source, "Shape {\n                            id: osdRing")
+            (base / "tst_osd.qml").write_text("""pragma ComponentBehavior: Bound
+import QtQuick
+import QtQuick.Shapes
+import QtTest
+import "theme"
+
+TestCase {
+    id: islandWindow
+    name: "OsdMotion"
+    when: windowShown
+    visible: true
+    width: 32; height: 32
+    property bool reduceMotion: false
+    property real osdFill: 0.2
+
+    Item {
+        id: osdContent
+        anchors.fill: parent
+        property bool microphone: false
+        readonly property color ink: "white"
+        """ + ring + """
+    }
+
+    function test_interrupt() {
+        for (const mode of ["hidden", "microphone", "reduced"]) {
+            osdFill = 0.9;
+            tryVerify(() => osdRing.displayedProgress > 0.2 && osdRing.displayedProgress < 0.9);
+            if (mode === "hidden") osdContent.visible = false;
+            if (mode === "microphone") osdContent.microphone = true;
+            if (mode === "reduced") reduceMotion = true;
+            compare(osdRing.displayedProgress, 0.9, mode);
+            osdFill = 0.2;
+            compare(osdRing.displayedProgress, 0.2, mode);
+            osdContent.visible = true;
+            osdContent.microphone = false;
+            reduceMotion = false;
+            compare(osdRing.displayedProgress, 0.2);
+        }
+    }
+}
+""")
+            result = subprocess.run([QML_TEST, "-input", str(base / "tst_osd.qml")],
+                                    env=isolated_qs_env(base), capture_output=True, text=True, timeout=10)
+            output = result.stdout + result.stderr
+            self.assertEqual(result.returncode, 0, output)
+            self.assertNotRegex(output, r"ReferenceError|TypeError|Binding loop")
+
 
     def test_wifi_scan_feedback_only_runs_for_visible_affordance(self):
         with tempfile.TemporaryDirectory(prefix="rice-wifi-motion-") as directory:

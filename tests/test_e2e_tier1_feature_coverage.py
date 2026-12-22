@@ -119,25 +119,7 @@ class TestTier1FeatureCoverage(E2EBaseTestCase):
         (self.e2e.config / "rice/theme/matugen.json").write_text(palette_template)
 
         # Provide a minimal matugen config.toml in config
-        matugen_conf = self.e2e.config / "matugen/config.toml"
-        matugen_conf.parent.mkdir(parents=True, exist_ok=True)
-        matugen_conf.write_text("""
-[config.wallpaper]
-set = false
-command = ""
-
-[templates.hypr]
-input_path = "colors.conf"
-output_path = "~/.config/hypr/colors.conf"
-
-[templates.rice]
-input_path = "matugen.json"
-output_path = "~/.config/rice/theme/matugen.json"
-
-[templates.micro]
-input_path = "adaptive.micro"
-output_path = "~/.config/micro/colorschemes/adaptive.micro"
-""")
+        self.e2e.write_matugen_config()
 
         proc = self.e2e.run_generate_theme("--theme-mode-changed")
         self.assertEqual(proc.returncode, 0, f"Theme mode change failed: {proc.stderr}\n{proc.stdout}")

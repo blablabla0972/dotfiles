@@ -15,6 +15,40 @@ QtObject {
     readonly property bool isValid: isValidCandidate(parsedData)
     readonly property bool hasWallpaperAccent: isValid && parsedData.colors.accent_focus !== undefined
 
+    function isObject(value): bool {
+        return !!value && typeof value === "object" && !Array.isArray(value);
+    }
+
+    function isValidBase(data): bool {
+        if (!isObject(data)) return false;
+        const roles = {
+            neutral: ["background", "surface_low", "surface", "surface_high", "text_primary", "text_secondary",
+                "outline", "outline_strong", "accent", "on_accent", "shadow"],
+            semantic: ["danger", "on_danger", "warning", "success", "info"],
+            terminal: ["terminal_background", "ansi_black", "ansi_bright_black", "ansi_blue", "ansi_cyan", "ansi_magenta"]
+        };
+        const hex = /^#[0-9a-fA-F]{6}$/;
+        const opacity = value => typeof value === "number" && isFinite(value) && value >= 0 && value <= 1;
+        return ["dark", "light"].every(mode => {
+            const scheme = data[mode];
+            return isObject(scheme) && Object.keys(roles).every(group => isObject(scheme[group])
+                && roles[group].every(role => typeof scheme[group][role] === "string" && hex.test(scheme[group][role]))
+                && Object.values(scheme[group]).every(color => typeof color === "string" && hex.test(color)))
+                && isObject(scheme.materials) && ["bar", "panel", "notification"].every(name => opacity(scheme.materials[name]))
+                && ["shell", "dashboard"].every(name => {
+                    const variant = scheme[name];
+                    return variant === undefined || (isObject(variant)
+                        && (variant.colors === undefined || (isObject(variant.colors) && Object.values(variant.colors)
+                            .every(color => typeof color === "string" && /^#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?$/.test(color))))
+                        && (variant.materials === undefined || (isObject(variant.materials)
+                            && Object.values(variant.materials).every(opacity))));
+                });
+        });
+    }
+
+    readonly property var shellColors: baseSchemes[mode]?.shell?.colors ?? ({})
+    readonly property var dashboardColors: baseSchemes[mode]?.dashboard?.colors ?? ({})
+
     function isValidCandidate(data): bool {
         if (!data || typeof data !== "object" || Array.isArray(data)
             || data.schema_version !== 1 || (data.mode !== "dark" && data.mode !== "light"))
@@ -50,10 +84,10 @@ QtObject {
     readonly property bool dark: mode !== "light"
     // An older transaction still supplies the selected mode during migration.
     readonly property var colors: hasWallpaperAccent ? parsedData.colors : fixedColors(mode)
-    readonly property color background: dark ? "#000000" : colors.background ?? "#121318"
-    readonly property color surface_low: dark ? "#080808" : colors.surface_low ?? background
-    readonly property color surface: dark ? "#0c0c0c" : colors.surface ?? background
-    readonly property color surface_high: dark ? "#141414" : colors.surface_high ?? surface
+    readonly property color background: shellColors.background ?? (dark && !baseSchemes.dark ? "#000000" : colors.background ?? "#121318")
+    readonly property color surface_low: shellColors.surface_low ?? (dark && !baseSchemes.dark ? "#080808" : colors.surface_low ?? background)
+    readonly property color surface: shellColors.surface ?? (dark && !baseSchemes.dark ? "#0c0c0c" : colors.surface ?? background)
+    readonly property color surface_high: shellColors.surface_high ?? (dark && !baseSchemes.dark ? "#141414" : colors.surface_high ?? surface)
     readonly property color text_primary: colors.text_primary ?? "#F3F3F4"
     readonly property color text_secondary: colors.text_secondary ?? text_primary
     readonly property color accent: colors.accent ?? text_primary
@@ -68,8 +102,9 @@ QtObject {
     readonly property color scrim: colors.shadow ?? "#08090B"
 
     readonly property real barOpacity: materialOpacity("bar")
-    readonly property real panelOpacity: dark ? 0.94 : materialOpacity("panel")
-    readonly property real notificationOpacity: dark ? panelOpacity : materialOpacity("notification")
+    readonly property real panelOpacity: materialOpacity("panel")
+    readonly property real notificationOpacity: materialOpacity("notification")
+    readonly property real dashboardOpacity: baseSchemes[mode]?.dashboard?.materials?.panel ?? panelOpacity
     readonly property color menuSurface: surface
     readonly property color menuSurfaceTop: surface_high
     readonly property color menuText: text_primary
@@ -117,7 +152,9 @@ QtObject {
     }
 
     function materialOpacity(name: string): real {
-        return (hasWallpaperAccent ? parsedData.materials?.[name]?.opacity : undefined)
+        return baseSchemes[mode]?.shell?.materials?.[name]
+            ?? (dark && !baseSchemes.dark && name !== "bar" ? 0.94 : undefined)
+            ?? (hasWallpaperAccent ? parsedData.materials?.[name]?.opacity : undefined)
             ?? baseSchemes[mode]?.materials?.[name] ?? 1.0;
     }
 
@@ -138,12 +175,19 @@ QtObject {
         }
     }
 
-    Component.onCompleted: {
+    function loadBase(): void {
         const raw = baseFile.text();
         if (raw) {
-            try { baseSchemes = JSON.parse(raw); }
-            catch (error) { console.warn("Ignoring malformed Rice Dark/Light tokens"); }
+            try {
+                const candidate = JSON.parse(raw);
+                if (isValidBase(candidate)) baseSchemes = candidate;
+                else console.warn("Ignoring invalid Rice Dark/Light tokens");
+            } catch (error) { console.warn("Ignoring malformed Rice Dark/Light tokens"); }
         }
+    }
+
+    Component.onCompleted: {
+        loadBase();
         loadTheme();
     }
 
@@ -151,7 +195,10 @@ QtObject {
         id: baseFile
         path: root.configHome + "/rice/theme/neutral.json"
         blockLoading: true
+        watchChanges: true
         printErrors: false
+        onLoaded: root.loadBase()
+        onFileChanged: reload()
     }
 
     property FileView _themeWatcher: FileView {

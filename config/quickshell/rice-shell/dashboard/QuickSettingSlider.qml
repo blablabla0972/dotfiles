@@ -25,8 +25,22 @@ FocusScope {
     signal valueRequested(real value)
 
     implicitHeight: root.compact ? 68 : root.temperatureScale ? 50 : 64
-    activeFocusOnTab: root.available || root.activeFocus
+    enabled: root.available || root.activeFocus
+    activeFocusOnTab: root.available
+    onAvailableChanged: {
+        if (available || !activeFocus) return;
+        const next = nextItemInFocusChain(true);
+        if (next && next !== root) next.forceActiveFocus(Qt.TabFocusReason);
+        else focus = false;
+    }
 
+    readonly property real minimumValue: 0
+    readonly property real maximumValue: root.maximum
+    readonly property real stepSize: root.step
+    Accessible.focusable: root.available
+    Accessible.focused: root.activeFocus
+    Accessible.onIncreaseAction: root.adjust(root.step)
+    Accessible.onDecreaseAction: root.adjust(-root.step)
     Accessible.role: Accessible.Slider
     Accessible.name: root.label
     Accessible.description: root.available ? root.valueText : qsTr("Unavailable")
@@ -240,7 +254,7 @@ FocusScope {
         // Resubmit the target to stop an animation already in flight.
         onEnabledChanged: if (!enabled && animation?.running)
             root.displayedValue = Qt.binding(() => root.displayTarget)
-        NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
     }
 
     function adjust(delta: real): void {

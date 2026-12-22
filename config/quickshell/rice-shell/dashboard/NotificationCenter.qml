@@ -7,6 +7,8 @@ import QtQuick.Layouts
 import QtQuick.Templates as T
 import "../island" as Island
 import "../services"
+import "../services/NotificationPolicy.js" as Policy
+import "../settings/Registry.js" as Registry
 import "material"
 
 Item {
@@ -16,6 +18,55 @@ Item {
     readonly property bool hasNotifications: notificationCount > 0
     readonly property bool dndActive: DesktopControls.doNotDisturb
     property var expandedNotificationId: null
+    property var notificationController: null
+    property var expandedGroups: ({})
+    property string replyEditorKey: notificationController?.editor?.key ?? ""
+
+    function openReply(notificationId: int, generation: int): void {
+        notificationController?.openReply(notificationId, generation);
+    }
+
+    onReplyEditorKeyChanged: {
+        replyInput.text = notificationController?.editorText ?? "";
+        if (replyEditorKey && replyInput.enabled) replyInput.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    Component.onCompleted: syncRows()
+    Component.onDestruction: notificationController?.suspendReply()
+    onExpandedGroupsChanged: syncRows()
+
+    Connections {
+        target: DesktopControls
+        function onNotificationHistoryChanged() { root.syncRows(); }
+    }
+
+    ListModel { id: rows }
+
+    function syncRows(): void {
+        const desired = [];
+        const grouped = Quickshell.env("RICE_NOTIFICATION_GROUPS") !== "0";
+        for (const group of Policy.groups(DesktopControls.notificationHistory, grouped)) {
+            if (group.key) desired.push({ rowKey: group.rowKey, groupRow: true, payload: JSON.stringify({
+                rowKey: group.rowKey, key: group.key, appName: group.entries[0].appName,
+                entries: group.entries.map(entry => ({ id: entry.id, generation: entry.generation }))
+            }) });
+            const shown = expandedGroups[group.rowKey] ? group.entries : group.entries.slice(0, 1);
+            for (const entry of shown)
+                desired.push({ rowKey: "entry:" + entry.id, groupRow: false, payload: JSON.stringify(entry) });
+        }
+        const wanted = new Set(desired.map(row => row.rowKey));
+        for (let index = rows.count - 1; index >= 0; index--)
+            if (!wanted.has(rows.get(index).rowKey)) rows.remove(index);
+        desired.forEach((row, index) => {
+            let found = index;
+            while (found < rows.count && rows.get(found).rowKey !== row.rowKey) found++;
+            if (found === rows.count) rows.insert(index, row);
+            else {
+                if (found !== index) rows.move(found, index, 1);
+                if (rows.get(index).payload !== row.payload) rows.setProperty(index, "payload", row.payload);
+            }
+        });
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -82,6 +133,78 @@ Item {
             color: Tokens.cardLine
         }
 
+        ColumnLayout {
+            visible: !!root.replyEditorKey
+            Layout.fillWidth: true
+            Layout.rightMargin: 10
+            spacing: 8
+
+            Text {
+                Layout.fillWidth: true
+                color: Tokens.text_secondary
+                wrapMode: Text.Wrap
+                font.pixelSize: Tokens.textSmall
+                text: root.notificationController?.replyStatus
+                    || qsTr("Closing or reloading Dashboard discards drafts.")
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                TextField {
+                    id: replyInput
+                    Layout.fillWidth: true
+                    enabled: root.notificationController?.editorUsable ?? false
+                    maximumLength: 4096
+                    implicitHeight: 36
+                    leftPadding: Tokens.spaceMd
+                    rightPadding: Tokens.spaceMd
+                    color: Tokens.text_primary
+                    font.family: Tokens.fontFamily
+                    font.pixelSize: Tokens.textBody
+                    placeholderTextColor: Tokens.text_secondary
+                    selectionColor: Tokens.accent
+                    selectedTextColor: Tokens.on_accent
+                    background: Rectangle {
+                        radius: Tokens.controlRadius
+                        color: Tokens.panelFill
+                        border.color: replyInput.activeFocus ? Tokens.focus_ring : Tokens.cardLine
+                    }
+                    placeholderText: qsTr("Reply")
+                    Accessible.name: placeholderText
+                    onTextEdited: root.notificationController?.saveDraft(text)
+                    onAccepted: if (sendReply.enabled) sendReply.clicked()
+                    onEnabledChanged: {
+                        text = enabled ? root.notificationController?.editorText ?? "" : "";
+                        if (enabled) forceActiveFocus(Qt.TabFocusReason);
+                    }
+                    Keys.onEscapePressed: root.notificationController?.cancelReply()
+                    Connections {
+                        target: root.notificationController
+                        function onEditorTextChanged() {
+                            const saved = root.notificationController?.editorText ?? "";
+                            if (saved !== replyInput.text) replyInput.text = saved;
+                        }
+                    }
+                }
+
+                AlertButton {
+                    id: sendReply
+                    text: qsTr("Send")
+                    enabled: replyInput.enabled && Policy.validReply(replyInput.text)
+                    onClicked: {
+                        const editor = root.notificationController?.editor;
+                        if (editor) DesktopControls.notificationReplyRequested(editor.id, editor.generation, replyInput.text);
+                    }
+                }
+
+                AlertButton {
+                    text: qsTr("Cancel")
+                    onClicked: root.notificationController?.cancelReply()
+                }
+            }
+        }
+
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -94,7 +217,7 @@ Item {
                 spacing: 8
                 boundsBehavior: Flickable.StopAtBounds
                 keyNavigationEnabled: false
-                model: DesktopControls.notificationHistory
+                model: rows
                 ScrollBar.vertical: ScrollBar {
                     policy: ScrollBar.AsNeeded
                     parent: notificationList.parent
@@ -112,7 +235,7 @@ Item {
                 }
                 removeDisplaced: Transition {
                     enabled: !Tokens.reduceMotion
-                    NumberAnimation { property: "y"; duration: 180; easing.type: Easing.OutCubic }
+                    NumberAnimation { property: "y"; duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
                 }
 
                 function focusAdjacent(delta: int): void {
@@ -127,19 +250,22 @@ Item {
 
                 delegate: Rectangle {
                     id: entry
-                    required property var modelData
+                    required property string payload
+                    required property bool groupRow
                     required property int index
+                    readonly property var modelData: JSON.parse(payload)
+                    readonly property bool grouped: groupRow && modelData.entries.length > 1
                     readonly property bool expanded: root.expandedNotificationId === modelData.id
                     readonly property bool hasDetails: expanded || summaryPreview.truncated || bodyPreview.truncated
 
                     width: Math.max(0, ListView.view.width - 10)
-                    height: entryContent.implicitHeight + 24
+                    height: groupRow ? groupContent.implicitHeight + 12 : entryContent.implicitHeight + 24
                     radius: Tokens.cardRadius
                     color: openButton.down ? Tokens.pressedFill
                         : openButton.hovered ? Qt.tint(Tokens.dashboardCard, Qt.alpha(Tokens.text_primary, 0.07))
                         : Tokens.dashboardCard
                     border.width: 1
-                    border.color: openButton.visualFocus ? Tokens.focus_ring
+                    border.color: (openButton.visualFocus || groupButton.visualFocus) ? Tokens.focus_ring
                         : Tokens.cardLine
 
                     function resolveAppIcon(): string {
@@ -158,7 +284,7 @@ Item {
                     }
 
                     function focusOpen(): void {
-                        openButton.forceActiveFocus(Qt.TabFocusReason);
+                        (groupRow ? (grouped ? groupButton : muteButton) : openButton).forceActiveFocus(Qt.TabFocusReason);
                     }
 
                     function reveal(item: Item): void {
@@ -176,6 +302,7 @@ Item {
                     T.AbstractButton {
                         id: openButton
                         objectName: "notification-open-" + entry.modelData.id
+                        visible: !entry.groupRow
                         anchors.fill: parent
                         focusPolicy: Qt.StrongFocus
                         hoverEnabled: true
@@ -189,7 +316,71 @@ Item {
                     }
 
                     RowLayout {
+                        id: groupContent
+                        visible: entry.groupRow
+                        x: 10
+                        y: 6
+                        width: Math.max(0, entry.width - 2 * x)
+                        spacing: 6
+
+                        Text {
+                            visible: !entry.grouped
+                            Layout.fillWidth: true
+                            text: entry.modelData.appName || qsTr("Unknown app")
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            font.family: Tokens.fontFamily
+                            font.pixelSize: Tokens.textSmall
+                            color: Tokens.text_secondary
+                        }
+
+                        AlertButton {
+                            id: groupButton
+                            visible: entry.grouped
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: entry.grouped
+                                ? qsTr("%1 · %2 notifications").arg(entry.modelData.appName || qsTr("Unknown app"))
+                                    .arg(entry.modelData.entries.length)
+                                : ""
+                            symbol: root.expandedGroups[entry.modelData.rowKey] ? "󰅃" : "󰅀"
+                            Accessible.description: entry.grouped ? qsTr("Expand or collapse app notifications") : ""
+                            onVisualFocusChanged: if (visualFocus) {
+                                notificationList.currentIndex = entry.index;
+                                entry.reveal(groupButton);
+                            }
+                            onClicked: {
+                                if (!entry.grouped) return;
+                                const key = entry.modelData.rowKey;
+                                root.expandedGroups = Object.assign({}, root.expandedGroups, { [key]: !root.expandedGroups[key] });
+                            }
+                        }
+
+                        AlertButton {
+                            id: muteButton
+                            readonly property string appKey: entry.modelData.key ?? ""
+                            readonly property bool muted: !!appKey && DesktopControls.notificationMutes?.[appKey] === true
+                            visible: !!appKey
+                            enabled: muted || Object.keys(DesktopControls.notificationMutes ?? {}).length < 128
+                            text: muted ? qsTr("Unmute") : qsTr("Mute")
+                            Accessible.name: text + " " + (entry.modelData.appName || qsTr("Unknown app"))
+                            onVisualFocusChanged: if (visualFocus) {
+                                notificationList.currentIndex = entry.index;
+                                entry.reveal(muteButton);
+                            }
+                            onClicked: DesktopControls.notificationMuteRequested(appKey, !muted)
+                        }
+
+                        AlertButton {
+                            visible: entry.grouped
+                            text: qsTr("Dismiss group")
+                            onClicked: DesktopControls.dismissNotifications(entry.modelData.entries.slice())
+                        }
+                    }
+
+                    RowLayout {
                         id: entryContent
+                        visible: !entry.groupRow
                         x: 14
                         y: 12
                         width: Math.max(0, entry.width - 2 * x)
@@ -250,7 +441,7 @@ Item {
                                     text: entry.modelData.time || ""
                                     font.family: Tokens.fontFamily
                                     font.pixelSize: Tokens.textSmall
-                                    color: Qt.tint(Tokens.text_secondary, Qt.alpha(Tokens.dashboardCard, 0.17))
+                                    color: Registry.readable(Tokens.text_secondary, entry.color, 4.5)
                                 }
                             }
 
@@ -303,6 +494,14 @@ Item {
                                         entry.expanded ? null : entry.modelData.id
                                 }
 
+                                AlertButton {
+                                    visible: entry.modelData.hasInlineReply === true
+                                        && (root.notificationController?.canReply(entry.modelData.id, entry.modelData.generation) ?? false)
+                                    height: 30
+                                    text: qsTr("Reply")
+                                    onClicked: root.openReply(entry.modelData.id, entry.modelData.generation)
+                                }
+
                                 Repeater {
                                     model: entry.modelData.actions || []
                                     delegate: AlertButton {
@@ -326,6 +525,7 @@ Item {
                         id: dismissButton
                         themeColors: Tokens
                         objectName: "notification-dismiss-" + entry.modelData.id
+                        visible: !entry.groupRow
                         anchors.top: parent.top
                         anchors.right: parent.right
                         anchors.topMargin: 7

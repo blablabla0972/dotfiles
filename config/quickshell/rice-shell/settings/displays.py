@@ -273,13 +273,14 @@ def revert(directory, raw, data, outputs, *, force=False):
             raise Invalid("recovery_unconfirmed")
         output = output_for(inventory(), old["name"])
     predicate = matches if same_topology else matches_mode
-    if output and identity(output) == data["targetIdentity"] and not predicate(output, old):
-        if force or predicate(output, data["new"]):
+    if output and identity(output) == data["targetIdentity"]:
+        # An interrupted preview may still be queued while the old mode is visible.
+        if force or predicate(output, data["new"]) or (same_topology and matches(output, old)):
             restored = old if same_topology else {**old, **{key: output[key] for key in ("x", "y", "transform")}}
             apply_rule(restored)
             if not verify_rule(restored, data["targetIdentity"], require_position=same_topology):
                 raise Invalid("recovery_unconfirmed")
-        else:
+        elif not predicate(output, old):
             raise Invalid("external_display_change")
     clear_pending(directory, raw)
     return {"status": "reverted"}

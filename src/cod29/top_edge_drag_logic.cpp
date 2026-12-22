@@ -1,4 +1,6 @@
 #include "cod29/top_edge_drag_logic.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace Cod29 {
 
@@ -181,7 +183,10 @@ Action StateMachine::onPointerMotion(
             // Hysteresis exit check:
             // Strip closes below the visible strip and its hysteresis margin
             // or moves outside monitor horizontal bounds
-            const double exitY = output.y + output.topInset + m_config.stripHeight + m_config.exitHysteresis;
+            // Keep in sync with TopEdgeWorkspaceStrip.qml.
+            const double height = m_config.stripHeight > 0 ? m_config.stripHeight
+                : std::clamp(std::round(output.h * 0.25), 152., 250.);
+            const double exitY = output.y + output.topInset + height + m_config.exitHysteresis;
             const bool outsideX = (pointer.x < output.x) || (pointer.x >= (output.x + output.w));
             const bool outsideY = (pointer.y < output.y) || (pointer.y > exitY);
 

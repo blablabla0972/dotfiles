@@ -20,24 +20,71 @@ Row {
     property color ink: Tokens.accent
     property color inverseInk: Tokens.on_accent
     // Hyprland's workspace model includes persistent 1–5 and active additions; named workspaces have negative IDs.
-    readonly property var workspaceItems: {
-        if (!targetMonitor) return [];
-        var items = [];
-        var all = workspaceList || [];
-        for (var i = 0; i < all.length; i++) {
-            var workspace = all[i];
-            if (workspace && workspace.id > 0 && workspace.monitor
-                    && workspace.monitor.name === targetMonitor.name)
-                items.push(workspace);
-        }
-        if (activeWorkspace && activeWorkspace.id > 0
-                && items.every(workspace => workspace.id !== activeWorkspace.id))
-            items.push(activeWorkspace);
-        return items.sort((a, b) => a.id - b.id);
+    function ordinary(workspace: var): bool {
+        if (!workspace) return false;
+        const name = workspace.name ?? "";
+        return workspace.id > 0 || (workspace.id < 0 && !!name
+            && name !== "special" && !name.startsWith("special:"));
     }
 
+    function workspaceOrder(a: var, b: var): real {
+        return (a.id < 0) - (b.id < 0) || a.id - b.id;
+    }
+
+    // Switching focus leaves the monitor's ordered list intact.
+    readonly property var monitorItems: {
+        if (!targetMonitor) return [];
+        const name = targetMonitor.name;
+        return (workspaceList || []).filter(ws => ordinary(ws) && ws.monitor?.name === name)
+            .sort(workspaceOrder);
+    }
+
+    readonly property var workspaceItems: {
+        const active = activeWorkspace;
+        if (!ordinary(active) || monitorItems.some(ws => ws.id === active.id))
+            return monitorItems;
+        // Hyprland may publish focus before the workspace appears in the list.
+        return monitorItems.concat([active]).sort(workspaceOrder);
+    }
+
+    ListModel {
+        id: workspaceModel
+        dynamicRoles: true
+    }
+
+    function syncWorkspaceModel(): void {
+        const next = root.workspaceItems;
+        for (let i = 0; i < next.length; ++i) {
+            const wanted = next[i];
+            const current = i < workspaceModel.count ? workspaceModel.get(i).modelData : null;
+            if (current === wanted) continue;
+            if (current?.id === wanted.id) {
+                workspaceModel.setProperty(i, "modelData", wanted);
+                continue;
+            }
+            let existing = -1;
+            for (let j = i + 1; j < workspaceModel.count; ++j) {
+                if (workspaceModel.get(j).modelData?.id === wanted.id) {
+                    existing = j;
+                    break;
+                }
+            }
+            if (existing < 0) {
+                workspaceModel.insert(i, { modelData: wanted });
+            } else {
+                workspaceModel.move(existing, i, 1);
+                if (workspaceModel.get(i).modelData !== wanted)
+                    workspaceModel.setProperty(i, "modelData", wanted);
+            }
+        }
+        if (workspaceModel.count > next.length)
+            workspaceModel.remove(next.length, workspaceModel.count - next.length);
+    }
+
+    onWorkspaceItemsChanged: syncWorkspaceModel()
+
     function activateWorkspace(workspace: var): void {
-        if (!targetMonitor || !workspace || workspace.id <= 0 || !workspace.monitor
+        if (!targetMonitor || !ordinary(workspace) || !workspace.monitor
                 || workspace.monitor.name !== targetMonitor.name)
             return;
         if (typeof workspace.activate === "function") workspace.activate();
@@ -52,11 +99,18 @@ Row {
         activateWorkspace(items[nextIndex]);
     }
 
+    property string lastPublishedBounds: ""
     onXChanged: publishButtonBounds.restart()
     onWidthChanged: publishButtonBounds.restart()
-    onMonitorIdChanged: publishButtonBounds.restart()
+    onMonitorIdChanged: {
+        lastPublishedBounds = "";
+        publishButtonBounds.restart();
+    }
     onFocusedWsIdChanged: Qt.callLater(revealActive)
-    Component.onCompleted: publishButtonBounds.restart()
+    Component.onCompleted: {
+        syncWorkspaceModel();
+        publishButtonBounds.restart();
+    }
 
     function revealActive(): void {
         if (!viewport?.overflowing) return;
@@ -96,8 +150,11 @@ Row {
                 const end = Math.min(right, x + button.width);
                 if (end > start) bounds.push(`{${button.wsId},${start},${end - start}}`);
             }
+            const payload = bounds.join(",");
+            if (payload === root.lastPublishedBounds) return;
+            root.lastPublishedBounds = payload;
             Quickshell.execDetached(["hyprctl", "eval",
-                `local mission = hl.plugin.hymission; if mission and mission.set_workspace_bar then mission.set_workspace_bar(${root.monitorId},{${bounds.join(",")}}) end`]);
+                `local mission = hl.plugin.hymission; if mission and mission.set_workspace_bar then mission.set_workspace_bar(${root.monitorId},{${payload}}) end`]);
         }
     }
 
@@ -105,13 +162,17 @@ Row {
         target: Hyprland
         function onRawEvent(event): void {
             if (event.name === "riceworkspacedrop") root.dropWorkspaceId = Number(event.data) || 0;
-            if (event.name === "configreloaded") publishButtonBounds.restart();
+            if (event.name === "configreloaded") {
+                root.lastPublishedBounds = "";
+                publishButtonBounds.restart();
+            }
         }
     }
 
     Repeater {
         id: workspaceButtons
-        model: root.workspaceItems
+        // Preserve delegate identity when Hyprland publishes a new workspace snapshot.
+        model: workspaceModel
         onItemAdded: publishButtonBounds.restart()
         onItemRemoved: publishButtonBounds.restart()
 
@@ -126,7 +187,7 @@ Row {
             width: 23
             height: 28
             Accessible.role: Accessible.Button
-            Accessible.name: qsTr("Workspace %1").arg(wsId)
+            Accessible.name: qsTr("Workspace %1").arg(modelData.name || wsId)
             Accessible.description: isCurrent ? qsTr("Current workspace")
                 : isOccupied ? qsTr("Contains windows") : qsTr("Empty workspace")
             Accessible.onPressAction: root.activateWorkspace(wsBadge.modelData)
@@ -137,7 +198,7 @@ Row {
                 property real emphasis: wsBadge.isCurrent || wsBadge.isDropTarget ? 1 : 0
                 Behavior on emphasis {
                     enabled: !root.reduceMotion
-                    SmoothedAnimation { velocity: 9; maximumEasingTime: 48 }
+                    NumberAnimation { duration: Tokens.pressMotion; easing.type: Easing.OutCubic }
                 }
                 width: dot + (21 - dot) * emphasis
                 height: dot + (20 - dot) * emphasis
@@ -146,7 +207,7 @@ Row {
                     : Qt.alpha(root.ink, wsBadge.isOccupied ? 0.72 : 0.35)
                 Behavior on color {
                     enabled: !root.reduceMotion
-                    ColorAnimation { duration: Tokens.fastMotion }
+                    ColorAnimation { duration: Tokens.pressMotion }
                 }
             }
 
@@ -163,7 +224,7 @@ Row {
                 visible: wsBadge.isCurrent || wsBadge.isDropTarget
                 horizontalAlignment: Text.AlignHCenter
                 elide: Text.ElideRight
-                text: root.viewport && root.viewport.width < root.implicitWidth
+                text: wsBadge.wsId > 0 && root.viewport && root.viewport.width < root.implicitWidth
                     ? wsBadge.wsId : wsBadge.modelData.name || wsBadge.wsId
                 color: wsBadge.isDropTarget ? root.inverseInk : root.ink
                 font.family: Tokens.fontFamily
@@ -179,10 +240,28 @@ Row {
         }
     }
 
-    // Scroll wheel on workspaces to cycle
-    WheelHandler {
-        onWheel: (event) => {
-            if (event.angleDelta.y !== 0) root.cycleWorkspace(event.angleDelta.y > 0 ? 1 : -1);
+    // Horizontal gestures belong to the overflow rail. One badge height or one detent moves once.
+    property real wheelSteps: 0
+    property bool wheelLocked: false
+    function scroll(angle: real, pixels: real): void {
+        wheelSteps += pixels ? pixels / Math.max(1, height) : angle / 120;
+        if (Math.abs(wheelSteps) >= 1) {
+            cycleWorkspace(Math.sign(wheelSteps));
+            wheelSteps %= 1;
         }
     }
+    WheelHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        // Blocking a phase can suppress subsequent pixel-only updates in Qt Quick.
+        blocking: false
+        onActiveChanged: if (!active) { root.wheelSteps = 0; root.wheelLocked = false; }
+        onWheel: event => {
+            const pixels = event.pixelDelta;
+            const delta = pixels.x || pixels.y ? pixels : event.angleDelta;
+            root.wheelLocked = Math.abs(delta.y) > Math.abs(delta.x);
+            if (!root.wheelLocked) return;
+            root.scroll(event.angleDelta.y, pixels.y);
+        }
+    }
+    HoverHandler { onHoveredChanged: if (!hovered) root.wheelSteps = 0 }
 }

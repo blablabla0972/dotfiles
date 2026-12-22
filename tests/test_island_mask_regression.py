@@ -90,8 +90,8 @@ class IslandMaskNativeRegression(unittest.TestCase):
         return json.loads(match.group(1))
 
     def test_input_region_follows_modal_and_releases_while_closing(self):
-        self.assertIn("readonly property bool modalOpen: isPinned || dashboard.expanded", self.island)
-        self.assertIn("readonly property bool dashboardShowing: dashboard.expanded || dashboard.closing", self.island)
+        modal_bindings = "\n".join(re.search(rf"readonly property bool {name}: .*", self.island)[0]
+                                   for name in ("dashboardShowing", "pinnedModalOpen", "modalOpen"))
         self.assertIn("readonly property real r:", self.shape)
         region = qml_block(self.island, "mask: Region {").replace(
             "mask: Region {", "property var maskRegion: Region {", 1
@@ -106,13 +106,17 @@ ShellRoot {
         width: 1000; height: 700
         readonly property real topGap: 6
         readonly property real targetTopGap: topGap
+        property bool handleOnly: false
+        property bool yieldInput: false
+        Item { id: idleHandle; x: 368; y: 5; width: 44; height: 5 }
         readonly property real capsuleCenterX: 390
         readonly property var currentDims: ({ width: 138, height: 32, radius: 16 })
         property bool isPinned: false
         property bool activityExpanded: false
         property bool releasingActivity: false
-        readonly property bool dashboardShowing: dashboard.expanded || dashboard.closing
-        readonly property bool modalOpen: isPinned || dashboard.expanded || activityExpanded
+        property bool trayOpen: false
+        QtObject { id: sessionMenu; property bool opened: false }
+        @@MODAL_BINDINGS@@
 
         QtObject {
             id: dashboard
@@ -152,11 +156,18 @@ ShellRoot {
         }
         Component.onCompleted: {
             const idle = sample();
+            handleOnly = true;
+            const handle = sample();
+            handleOnly = false;
             isPinned = true;
             const pinned = sample();
             isPinned = false;
             dashboard.expanded = true;
             const expanded = sample();
+            yieldInput = true;
+            const yielded = sample();
+            yieldInput = false;
+            const returned = sample();
             dashboard.closing = true;
             dashboard.expanded = false;
             const closing = sample();
@@ -178,17 +189,22 @@ ShellRoot {
             activityExpanded = true;
             const activity = sample();
             activityExpanded = false;
+            sessionMenu.opened = true;
+            const power = sample();
+            sessionMenu.opened = false;
             releasingActivity = true;
             islandShape.morphing = true;
             const activityClosing = sample();
-            console.log("NATIVE_MASK:" + JSON.stringify({idle, pinned, expanded, closing, closingMoved,
-                closed, shifted, activity, activityClosing}));
+            console.log("NATIVE_MASK:" + JSON.stringify({idle, handle, pinned, expanded, yielded, returned, closing, closingMoved,
+                closed, shifted, activity, activityClosing, power}));
             Qt.quit();
         }
     }
 }
-""".replace("@@REGION@@", region)
+""".replace("@@REGION@@", region).replace("@@MODAL_BINDINGS@@", modal_bindings)
         values = self.run_native(qml)
+        self.assertEqual([values["handle"][v] for v in ("x", "y", "width", "height", "fullscreen")],
+                         [368, 5, 44, 5, False])
         for state in ("idle", "closed"):
             with self.subTest(state=state):
                 self.assertFalse(values[state]["fullscreen"])
@@ -196,10 +212,13 @@ ShellRoot {
                 self.assertEqual(values[state]["width"], 300)
                 self.assertEqual(values[state]["height"], 90)
                 self.assertEqual(values[state]["bottomRadius"], 14)
-        for state in ("pinned", "expanded"):
+        for state in ("pinned", "expanded", "power"):
             with self.subTest(state=state):
                 self.assertTrue(values[state]["fullscreen"])
                 self.assertEqual(values[state]["bottomRadius"], 0)
+        self.assertEqual([values["yielded"][key] for key in ("fullscreen", "width", "height")],
+                         [False, 0, 0])
+        self.assertEqual(values["returned"], values["expanded"])
         self.assertTrue(values["closing"]["showing"])
         self.assertFalse(values["closing"]["modal"])
         self.assertFalse(values["closing"]["fullscreen"])
@@ -384,15 +403,17 @@ ShellRoot {
             const closing = dashboard.dismissed;
             dashboard.closing = false;
             isPinned = true;
-            tap(30, 200); // outside: collapse pinned island
-            console.log("NATIVE_MASK:" + JSON.stringify({idle, inside, outside, closing, collapsed}));
+            tap(456, 78); // the activity button is inside the expanded capsule
+            const switching = collapsed;
+            tap(456, 122); // the area below the capsule is outside, with no invisible toolbar
+            console.log("NATIVE_MASK:" + JSON.stringify({idle, inside, outside, closing, switching, collapsed}));
             Qt.quit();
         }
     }
 }
 """.replace("@@BODY@@", body).replace("@@DISMISS@@", dismiss)
         self.assertEqual(self.run_native(qml), {
-            "idle": 0, "inside": 0, "outside": 1, "closing": 1, "collapsed": 1,
+            "idle": 0, "inside": 0, "outside": 1, "closing": 1, "switching": 0, "collapsed": 1,
         })
 
     def test_dashboard_closing_does_not_leave_mousearea_click_blocker(self):
@@ -525,6 +546,61 @@ ShellRoot {
         self.assertLess(frames["initial"], frames["first"])
         self.assertLess(frames["first"], frames["second"])
         self.assertLess(frames["second"], 390)
+
+    def test_monotonic_samples_retarget_and_reduce_midflight(self):
+        qml = """
+import QtQuick
+import Quickshell
+import "@@ISLAND_DIR@@" as Island
+ShellRoot {
+    Island.IslandSpring { id: a; target: Qt.vector3d(138, 32, 16) }
+    Island.IslandSpring { id: b; target: Qt.vector3d(138, 32, 16) }
+    Island.IslandShape { id: pill; targetGeometry: a.target }
+    Island.IslandContentMotion {
+        id: content; shape: pill; target: "idle"
+        dimensions: ({ width: a.target.x, height: a.target.y })
+    }
+    Timer {
+        interval: 10; running: true
+        onTriggered: {
+            const original = Date.now;
+            let equal = true;
+            let continuous = true;
+            let tick = 0;
+            for (const target of [Qt.vector3d(390,88,20), Qt.vector3d(210,48,16), Qt.vector3d(820,540,32)]) {
+                const position = a.position, velocity = a.velocity;
+                a.target = target;
+                b.target = target;
+                continuous = continuous && a.position.fuzzyEquals(position) && a.velocity.fuzzyEquals(velocity);
+                for (let j=0; j<5; ++j) {
+                    tick++;
+                    a.sample(tick / 144);
+                    Date.now = () => original() + (j % 2 ? 15000 : -8000);
+                    b.sample(tick / 144);
+                    b.sample(tick / 144);
+                    Date.now = original;
+                    equal = equal && a.position.fuzzyEquals(b.position) && a.velocity.fuzzyEquals(b.velocity);
+                }
+            }
+            content.target = "media";
+            content.target = "dashboard";
+            content.targetIdentity = "latest";
+            const moving = a.running && a.velocity.length() > 0;
+            a.reduceMotion = content.reduceMotion = true;
+            a.reduceMotion = content.reduceMotion = false;
+            Qt.callLater(() => {
+                console.log("NATIVE_MASK:" + JSON.stringify({
+                    moving, equal, continuous, settled: !a.running && a.velocity.length() === 0
+                        && a.position.fuzzyEquals(a.target), latest: content.shownIdentity === "latest"
+                        && content.shown === "dashboard"
+                }));
+                Qt.quit();
+            });
+        }
+    }
+}
+""".replace("@@ISLAND_DIR@@", SHAPE.parent.as_uri())
+        self.assertEqual(self.run_native(qml), dict(moving=True, equal=True, continuous=True, settled=True, latest=True))
 
     def test_content_motion_loads_in_native_quickshell(self):
         qml = """

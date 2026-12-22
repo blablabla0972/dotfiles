@@ -199,6 +199,18 @@ assert.equal(sections.connected[0].batteryPercent, 82);
 assert.equal(sections.paired[0].batteryPercent, null);
 assert.equal(sections.connected[0].deviceRef, connected);
 assert.equal(sections.connected[0].adapterRef, adapter);
+const nearby = { ...available, name: paired.name };
+const named = visibleDevices([paired, { ...paired }, nearby, connected]);
+assert.equal(named.length, 3);
+assert.equal(named[0].addressHint, '00:02');
+assert.equal(named[1].addressHint, '00:03');
+assert.equal(named[2].addressHint, '');
+assert.equal(named[0].paired, true);
+assert.equal(named[1].paired, false);
+assert.equal(visibleDevices([paired])[0].addressHint, '');
+const collision = visibleDevices([paired, { ...paired, address: 'CC:00:00:01:00:02' }]);
+assert.notEqual(collision[0].addressHint, collision[1].addressHint);
+assert.notEqual(collision[0].displayName, collision[1].displayName);
 """,
         )
 
@@ -246,6 +258,36 @@ assert.deepEqual(agentProcess.writes, []);
 """,
         )
 
+    def test_display_only_codes_preserve_zeros_and_do_not_send_input(self) -> None:
+        self.run_qml(("isValidMac", "macFromContextLine", "isEventForActiveDevice",
+                      "freshMatch", "finishDeviceAction", "cancelDeviceAction", "handleAgentOutput"), """
+root.isConnecting = true; root.actionStage = 'pair';
+root.activeDeviceMac = 'AA:00:00:00:00:01'; root.activeDeviceName = 'Keyboard';
+root.agentOutputOffset = 0; root.agentOutputTail = '';
+let output = '[CHG] Device AA:00:00:00:00:01 Name: Keyboard\\n[agent] Passkey: 001234\\n';
+handleAgentOutput(output);
+assert.equal(root.pairingPromptType, 'display');
+assert.match(root.pairingPromptText, /001234/);
+output += '[agent] PIN code: 006543\\n';
+handleAgentOutput(output);
+assert.match(root.pairingPromptText, /006543/);
+assert.deepEqual(agentProcess.writes, []);
+output += '[CHG] Device AA:00:00:00:00:01 Paired: yes\\n';
+handleAgentOutput(output);
+assert.equal(root.pairingPromptType, '');
+root.isConnecting = true; root.actionStage = 'pair';
+root.activeDeviceMac = 'AA:00:00:00:00:01'; root.activeDeviceName = 'Keyboard';
+root.agentOutputOffset = 0; root.agentOutputTail = '';
+agentProcess.running = true;
+handleAgentOutput('Attempting to pair with AA:00:00:00:00:01\\n[agent] Passkey: \\x1b[1;34m000\\x1b[0m321\\n');
+assert.match(root.pairingPromptText, /000321/);
+cancelDeviceAction('Pairing cancelled');
+assert.equal(root.pairingPromptText, '');
+assert.equal(root.pairingPromptType, '');
+assert.equal(agentProcess.running, false);
+assert.deepEqual(agentProcess.writes, []);
+""")
+
     def test_pairing_input_is_protocol_bounded_and_line_safe(self) -> None:
         self.run_qml(
             ("validatePairingInput",),
@@ -281,6 +323,31 @@ assert.equal(adapter.discovering, false);
 assert.equal(root.scanOwnedAdapter, null);
 """,
         )
+
+    def test_adapter_loss_during_agent_startup_allows_fresh_retry(self) -> None:
+        self.qml_source = self.qml_source.replace("onBtAdapterChanged:", "function adapterChanged(): void", 1)
+        self.run_qml(("adapterChanged", "cancelDeviceAction", "ensureAgent", "beginDeviceAction", "isValidMac"), """
+root.stopScan = () => {};
+root.discoveryVisible = false;
+root.isPowerPending = false;
+root.actionStage = 'waiting-agent';
+root.isConnecting = true;
+root.activeDeviceRef = null;
+root.finishDeviceAction = () => { root.isConnecting = false; root.actionStage = ''; root.agentReady = false; };
+agentProcess.running = true;
+adapterChanged();
+assert.equal(agentProcess.running, false);
+assert.equal(root.isConnecting, false);
+root.isConnecting = true;
+root.actionStage = 'waiting-agent';
+root.activeDeviceMac = 'AA:00:00:00:00:01';
+root.agentReady = false;
+ensureAgent();
+assert.equal(agentProcess.running, true);
+root.agentReady = true;
+beginDeviceAction();
+assert.deepEqual(agentProcess.writes, ['pair AA:00:00:00:00:01\\n']);
+""")
 
     def test_adapter_power_requests_are_explicit_and_pending_aware(self) -> None:
         self.run_qml(

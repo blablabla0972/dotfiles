@@ -4,6 +4,7 @@ import QtQuick
 import QtQuick.Layouts
 import Quickshell.Services.UPower
 import "material"
+import "../services"
 import "../island" as Island
 
 Rectangle {
@@ -13,16 +14,16 @@ Rectangle {
     color: Tokens.dashboardCard
     border.width: 1
     border.color: Tokens.cardLine
-    readonly property var battery: UPower.displayDevice
-    readonly property bool hasBattery: battery.ready && battery.isLaptopBattery && battery.isPresent
-    readonly property int charge: hasBattery ? Math.round(Math.max(0, Math.min(1, battery.percentage)) * 100) : 0
-    readonly property string powerMode: PowerProfiles.profile === PowerProfile.PowerSaver ? qsTr("Power saver")
-        : PowerProfiles.profile === PowerProfile.Performance ? qsTr("Performance")
-        : PowerProfiles.profile === PowerProfile.Balanced ? qsTr("Balanced") : qsTr("Power mode unavailable")
+    readonly property var battery: SystemTelemetry.battery
+    readonly property bool hasBattery: SystemTelemetry.hasBattery
+    readonly property int charge: SystemTelemetry.charge
+    readonly property string powerMode: SystemTelemetry.profile === PowerProfile.PowerSaver ? qsTr("Power saver")
+        : SystemTelemetry.profile === PowerProfile.Performance ? qsTr("Performance")
+        : SystemTelemetry.profile === PowerProfile.Balanced ? qsTr("Balanced") : qsTr("Power mode unavailable")
     readonly property string status: !hasBattery ? qsTr("No battery detected")
         : battery.state === UPowerDeviceState.Charging ? qsTr("Charging")
         : battery.state === UPowerDeviceState.FullyCharged ? qsTr("Fully charged")
-        : UPower.onBattery ? qsTr("On battery") : qsTr("Plugged in")
+        : SystemTelemetry.usingBattery ? qsTr("On battery") : qsTr("Plugged in")
     signal detailsRequested()
 
     RowLayout {
@@ -35,10 +36,10 @@ Rectangle {
         spacing: Tokens.spaceSm
 
         Text {
-            text: UPower.onBattery ? "󰁹" : "󰂄"
+            text: SystemTelemetry.usingBattery ? "󰁹" : "󰂄"
             font.family: Tokens.iconFamily
             font.pixelSize: 26
-            color: root.hasBattery && UPower.onBattery && root.charge <= 20 ? Tokens.danger : Tokens.accent
+            color: root.hasBattery && SystemTelemetry.usingBattery && root.charge <= 20 ? Tokens.danger : Tokens.accent
             Accessible.ignored: true
         }
 

@@ -17,7 +17,7 @@ class RiceInstallTest(unittest.TestCase):
         spec.loader.exec_module(theme)
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(['bash', str(ROOT / 'install.sh'), '--dry-run', '--no-state'],
-                                    env={**os.environ, 'HOME': directory}, capture_output=True, text=True)
+                                    env={**os.environ, 'XDG_CONFIG_HOME': '', 'XDG_STATE_HOME': '', 'XDG_RUNTIME_DIR': directory, 'HOME': directory}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             for app in {Path(name).parts[0] for name in theme.configured_matugen_outputs(ROOT / 'config')}:
                 self.assertIn(f'{ROOT}/config/{app} {directory}/.config/{app}', result.stdout)
@@ -40,7 +40,7 @@ class RiceInstallTest(unittest.TestCase):
                 state.parent.mkdir(parents=True)
                 state.write_text('live lock layout')
                 result = subprocess.run(['bash', str(repo / 'install.sh'), *options], capture_output=True,
-                                        text=True, env={**os.environ, 'HOME': str(home),
+                                        text=True, env={**os.environ, 'XDG_CONFIG_HOME': '', 'XDG_STATE_HOME': '', 'XDG_RUNTIME_DIR': directory, 'HOME': str(home),
                                         'PATH': str(stub) + os.pathsep + os.environ['PATH']})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(state.read_text(), 'live lock layout')
@@ -55,7 +55,7 @@ class RiceInstallTest(unittest.TestCase):
             state.parent.mkdir(parents=True)
             state.write_text('user native lock settings')
             result = subprocess.run(['bash', str(ROOT / 'install.sh'), '--no-state', 'hypr', 'quickshell', 'rice'],
-                                    env={**os.environ, 'HOME': str(home)}, capture_output=True, text=True)
+                                    env={**os.environ, 'XDG_CONFIG_HOME': '', 'XDG_STATE_HOME': '', 'XDG_RUNTIME_DIR': directory, 'HOME': str(home)}, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(state.read_text(), 'user native lock settings')
             self.assertFalse(state.is_symlink())

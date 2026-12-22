@@ -5,9 +5,49 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import "material"
+import "WidgetRegistry.js" as Cards
 
 Item {
     id: root
+
+    property var layout: null
+    readonly property var slots: layout?.cardOrder ?? Cards.defaults
+    readonly property var visibleCards: slots.filter(key => !layout?.hiddenCards?.includes(key))
+    readonly property var parts: ({
+        profile: profileCard, clock: clockCard, calendar: calendarCard, power: powerCard,
+        player: mediaCard, system: systemCard, controls: controlCard
+    })
+    function slotIds(start, end) {
+        return slots.slice(start, end).filter(key => visibleCards.includes(key));
+    }
+    Component { id: profileCard; ProfileCard {} }
+    Component { id: clockCard; ClockCard {} }
+    Component { id: calendarCard; CalendarCard {} }
+    Component { id: powerCard; PowerSummary { onDetailsRequested: root.requestTab("Power") } }
+    Component { id: systemCard; SystemSummary { onDetailsRequested: root.requestTab("System") } }
+    Component {
+        id: mediaCard
+        PlayerCard { onRequestSideDrawer: type => root.requestSideDrawer(type) }
+    }
+    Component {
+        id: controlCard
+        QuickSettings {
+            layout: root.layout
+            onRequestSideDrawer: type => root.requestSideDrawer(type)
+            onRequestRecording: root.requestRecording()
+        }
+    }
+    component CardSlot: Loader {
+        required property string modelData
+        objectName: "home-" + modelData
+        sourceComponent: root.parts[modelData]
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+        Layout.fillHeight: ["player", "calendar", "controls"].includes(modelData)
+        // The calendar can tighten its week rows when the agenda is full.
+        Layout.minimumHeight: modelData === "calendar" && root.wideLayout
+            ? Math.min(implicitHeight, 215) : implicitHeight
+    }
 
     implicitHeight: homeGrid.implicitHeight
     readonly property bool wideLayout: width >= 820
@@ -25,6 +65,7 @@ Item {
     readonly property real wideSettingsWidth: Math.max(270, wideColumnSpace * 0.31)
 
     signal requestSideDrawer(string type)
+    signal requestRecording()
     signal requestTab(string tab)
 
     Connections {
@@ -59,12 +100,17 @@ Item {
         GridLayout {
             id: homeGrid
             width: homeViewport.width
-            height: Math.max(homeViewport.height, implicitHeight)
+            height: Math.max(homeViewport.height, root.wideLayout ? Layout.minimumHeight : implicitHeight)
             columns: root.wideLayout ? 3 : root.mediumLayout ? 2 : 1
             rowSpacing: Tokens.spaceMd
             columnSpacing: rowSpacing
 
-            QuickSettings {
+            Loader {
+                id: lastCard
+                active: root.visibleCards.includes(root.slots[6])
+                visible: active
+                objectName: "home-" + root.slots[6]
+                sourceComponent: root.parts[root.slots[6]]
                 opacity: root.edgeReveal
                 transform: Translate {
                     x: (root.wideLayout || root.mediumLayout) ? -16 * (1 - root.edgeReveal) : 0
@@ -79,10 +125,10 @@ Item {
                 Layout.preferredWidth: root.wideLayout
                     ? root.wideSettingsWidth
                     : root.mediumLayout ? (homeGrid.width - homeGrid.columnSpacing) * 0.48 : homeGrid.width
-                onRequestSideDrawer: (type) => root.requestSideDrawer(type)
             }
 
             ColumnLayout {
+                visible: centerCards.count > 0
                 Layout.column: root.wideLayout ? 1 : 0
                 Layout.row: root.wideLayout || root.mediumLayout ? 0 : 1
                 Layout.fillWidth: true
@@ -95,19 +141,15 @@ Item {
                         : homeGrid.width
                 spacing: homeGrid.rowSpacing
 
-                PlayerCard {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.minimumHeight: implicitHeight
-                }
-
-                SystemSummary {
-                    Layout.fillWidth: true
-                    onDetailsRequested: root.requestTab("System")
+                Repeater {
+                    id: centerCards
+                    model: root.slotIds(4, 6)
+                    delegate: CardSlot {}
                 }
             }
 
             GridLayout {
+                visible: sideCards.count > 0
                 opacity: root.edgeReveal
                 transform: Translate {
                     x: root.wideLayout ? 16 * (1 - root.edgeReveal) : 0
@@ -123,32 +165,25 @@ Item {
                     ? root.wideColumnSpace * 0.25
                     : homeGrid.width
                 columns: root.mediumLayout ? 2 : 1
-                rowSpacing: homeGrid.rowSpacing
+                rowSpacing: root.wideLayout ? Tokens.spaceSm : homeGrid.rowSpacing
                 columnSpacing: rowSpacing
 
-                ProfileCard {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.alignment: Qt.AlignTop
+                Repeater {
+                    id: sideCards
+                    model: root.slotIds(0, 4)
+                    delegate: CardSlot {
+                        Layout.columnSpan: root.mediumLayout && !["profile", "clock"].includes(modelData) ? 2 : 1
+                    }
                 }
-
-                ClockCard {
-                    Layout.fillWidth: true
-                }
-
-                CalendarCard {
-                    Layout.columnSpan: root.mediumLayout ? 2 : 1
-                    Layout.fillWidth: true
-                    Layout.fillHeight: root.wideLayout
-                    Layout.minimumWidth: 0
-                    Layout.minimumHeight: implicitHeight
-                }
-
-                PowerSummary {
-                    Layout.fillWidth: true
-                    Layout.columnSpan: root.mediumLayout ? 2 : 1
-                    onDetailsRequested: root.requestTab("Power")
-                }
+            }
+            Text {
+                visible: !root.visibleCards.length
+                Layout.columnSpan: homeGrid.columns
+                Layout.fillWidth: true
+                color: Tokens.text_secondary
+                text: qsTr("All cards are hidden. Choose Edit Home to show them.")
+                wrapMode: Text.Wrap
+                horizontalAlignment: Text.AlignHCenter
             }
         }
     }

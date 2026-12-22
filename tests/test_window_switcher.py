@@ -59,6 +59,7 @@ hl = {
     bind = function(key, action, flags) binds[key] = {action, flags} end,
     dispatch = function(action) table.insert(actions, action) end,
     config = function() end,
+    on = function() end,
     dsp = setmetatable({
         exec_cmd = function(command) return command end,
         global = function(name) return name end,

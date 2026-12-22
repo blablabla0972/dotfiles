@@ -37,7 +37,7 @@ _MINIMUMS = {
 @cache
 def _schemes():
     with Path(__file__).with_name("neutral.json").open(encoding="utf-8") as stream:
-        return json.load(stream)
+        return validate_schemes(json.load(stream))
 
 
 def load_scheme(mode):
@@ -68,6 +68,41 @@ def _number(value, lower, upper, name):
             or not lower <= value <= upper or not math.isfinite(value)):
         raise ValueError(f"{name} must be finite and in [{lower}, {upper}]")
     return float(value)
+
+
+def validate_schemes(data):
+    roles = {
+        "neutral": ("background", "surface_low", "surface", "surface_high", "text_primary", "text_secondary",
+                    "outline", "outline_strong", "accent", "on_accent", "shadow"),
+        "semantic": ("danger", "on_danger", "warning", "success", "info"),
+        "terminal": ("terminal_background", "ansi_black", "ansi_bright_black", "ansi_blue", "ansi_cyan", "ansi_magenta"),
+    }
+    for mode in ("dark", "light"):
+        scheme = data.get(mode) if isinstance(data, dict) else None
+        if not isinstance(scheme, dict):
+            raise ValueError(f"Missing {mode} color scheme")
+        for group, required in roles.items():
+            values = scheme.get(group)
+            if not isinstance(values, dict) or not all(role in values for role in required):
+                raise ValueError(f"Missing {mode} {group} colors")
+            for value in values.values():
+                hex_to_srgb(value)
+        materials = scheme.get("materials")
+        if not isinstance(materials, dict):
+            raise ValueError(f"Missing {mode} materials")
+        for name in ("bar", "panel", "notification"):
+            _number(materials.get(name), 0, 1, name)
+        for name in ("shell", "dashboard"):
+            variant = scheme.get(name, {})
+            if not isinstance(variant, dict) or not all(isinstance(variant.get(group, {}), dict)
+                                                       for group in ("colors", "materials")):
+                raise ValueError(f"Invalid {mode} {name} variant")
+            for color in variant.get("colors", {}).values():
+                if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", color):
+                    raise ValueError(f"Invalid {mode} {name} variant color")
+            for key, value in variant.get("materials", {}).items():
+                _number(value, 0, 1, key)
+    return data
 
 
 def composite_rgb(foreground: str, background: str, alpha: float) -> str:

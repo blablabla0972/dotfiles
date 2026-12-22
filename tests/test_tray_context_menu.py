@@ -24,6 +24,7 @@ ShellRoot {
         id: bar
         property int barInset: 0
         implicitWidth: 800; implicitHeight: 48; visible: true
+        Item { id: builtIn; width: 24; height: 24; x: 360 }
     }
     TrayContextMenu { id: menu; anchorWindow: bar }
     TestCase { id: input; when: false }
@@ -67,6 +68,10 @@ ShellRoot {
                 menu.visible = true;
                 root.phase++;
             } else if (root.phase === 1) {
+                menu.clickX = 400;
+                root.check(Math.abs(menu.anchor.rect.x + menu.width / 2 - 400) <= 1,
+                    "the menu should center on its icon");
+                menu.clickX = 790;
                 root.check(menu.height >= root.rows.implicitHeight + 16,
                     "a 48px bar clips app actions: popup height=" + menu.height);
                 root.check(menu.anchor.rect.y >= bar.height,
@@ -92,11 +97,12 @@ ShellRoot {
                 many[4].buttonType = QsMenuButtonType.RadioButton;
                 many[4].checkState = Qt.Checked;
                 many[5].hasChildren = true;
+                many[6].text = "One very long app menu label that should expand up to the limit";
                 root.repeater.model = many;
                 bar.barInset = Math.max(0, bar.screen.height - bar.height - 416);
                 menu.visible = true;
                 root.phase++;
-            } else {
+            } else if (root.phase === 2) {
                 const viewport = input.findChild(menu.contentItem, "trayMenuViewport");
                 root.check(menu.height <= Math.min(520, bar.screen.height - bar.height - bar.barInset - 16),
                     "long app menu exceeds available screen height");
@@ -107,7 +113,25 @@ ShellRoot {
                 root.check(root.indicator(3) === "○" && root.indicator(4) === "●",
                     "radio button states are incorrect");
                 root.check(root.indicator(5) === "›", "submenu arrow is missing");
+                root.check(menu.width > 244 && menu.width <= 320, "menu width must adapt to long entries");
+                menu.moveSelection(-1);
+                root.check(menu.selectedIndex === 29 && viewport.contentY > 0, "last item must scroll into view");
+                menu.moveSelection(1);
+                root.check(menu.selectedIndex === 0 && viewport.contentY === 0, "selection must wrap");
                 menu.closeMenu();
+                root.quitTriggered = false;
+                root.repeater.model = Qt.binding(() => menu.shortcuts);
+                menu.openShortcuts(builtIn, [{text: "Bluetooth Settings", glyph: "󰂯", enabled: true,
+                    triggered: () => {
+                        root.check(!menu.visible, "settings must receive focus after the popup closes");
+                        root.quitTriggered = true;
+                    }}]);
+                root.phase++;
+            } else {
+                root.check(menu.visible && menu.owner === builtIn && menu.ownerValid, "invalid built-in anchor");
+                root.check(root.repeater.count === 1, "missing shortcut row");
+                input.mouseClick(menu.contentItem, 96, 24, Qt.LeftButton);
+                root.check(root.quitTriggered && !menu.shortcuts.length && !menu.owner, "shortcut leaked on close");
                 console.log("TRAY_REGRESSION_OK");
                 Qt.quit();
             }
@@ -139,7 +163,7 @@ class TrayContextMenuTest(unittest.TestCase):
             self.assertIn("TRAY_REGRESSION_OK", output, output)
             errors = [line for line in output.splitlines()
                       if "ERROR" in line or "TRAY_REGRESSION:" in line
-                      or "TypeError" in line or "ReferenceError" in line]
+                      or "TypeError" in line or "ReferenceError" in line or "Unable to assign" in line]
             self.assertEqual(errors, [], "\n".join(errors))
 
 

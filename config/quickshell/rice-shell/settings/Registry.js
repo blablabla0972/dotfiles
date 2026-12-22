@@ -21,6 +21,7 @@ var pages = [
     { id: "shell", label: qsTr("Desktop shell"), group: qsTr("Personalization"), icon: "shell", summary: qsTr("Customize the Control Center, bar, Dynamic Island, and on-screen feedback."),
         launcherAction: ["dynamic island top bar control center", "󰒓"], rows: [
         ["control-center", qsTr("Control Center"), "opening tab quick settings dashboard trung tâm điều khiển"],
+        ["desktop-tools", qsTr("Desktop tools"), "dock widget calendar đồng hồ tiện ích màn hình"],
         ["top-bar", qsTr("Top Bar"), "system tray network status battery clock seconds thanh trên đồng hồ khay hệ thống"],
         ["dynamic-island", qsTr("Dynamic Island"), "music media preview nhạc trình phát"],
         ["osd", qsTr("On-screen feedback"), "osd popup volume brightness microphone phản hồi trên màn hình"]
@@ -67,6 +68,7 @@ var pages = [
     { id: "notifications", label: qsTr("Notifications"), group: qsTr("System"), icon: "notifications", summary: qsTr("Choose when notification popups appear."),
         launcherAction: ["alerts dnd thong bao", "󰂚", "Notification"], rows: [
         ["do-not-disturb", qsTr("Do Not Disturb"), "dnd notifications popups không làm phiền thông báo"],
+        ["muted-apps", qsTr("Muted apps"), "notification silence banners mute unmute tắt tiếng ứng dụng"],
         ["auto-dnd-focus", qsTr("During Focus Timer"), "automatic dnd focus timer tập trung"],
         ["auto-dnd-fullscreen", qsTr("During fullscreen"), "automatic dnd fullscreen toàn màn hình"]
     ] },
@@ -84,10 +86,15 @@ var pages = [
 // These are real controls nested inside the page sections, not additional sidebar pages.
 var extraRows = {
     shell: [
+        ["shell-editHome", qsTr("Edit Home"), "control center cards quick settings thẻ bảng điều khiển"],
+        ["shell-showMediaQueue", qsTr("Play queue"), "media mpris track list hàng đợi nhạc"],
+        ["shell-showDock", qsTr("Dock"), "dock favorites running apps thanh ứng dụng"],
+        ["shell-showDesktopWidgets", qsTr("Desktop widgets"), "clock calendar focus widgets tiện ích"],
         ["shell-showTray", qsTr("System tray"), "top bar background app icons khay hệ thống"],
         ["shell-showConnectivity", qsTr("Connection status"), "top bar network online offline kết nối"],
         ["shell-showBattery", qsTr("Battery indicator"), "top bar battery pin"],
         ["shell-showClockSeconds", qsTr("Clock seconds"), "top bar time clock seconds giây đồng hồ"],
+        ["shell-idleIslandAutoHide", qsTr("Hide idle Island"), "hide notch file tray ẩn đảo"],
         ["shell-showMediaPreview", qsTr("Media preview"), "dynamic island music track artwork nhạc"],
         ["shell-liveActivities", qsTr("Live Activities"), "dynamic island recording activity capsule tác vụ trực tiếp"],
         ["shell-showFocusActivity", qsTr("Focus timer"), "countdown focus timer tập trung đếm ngược"],

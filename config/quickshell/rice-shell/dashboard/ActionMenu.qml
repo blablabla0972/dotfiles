@@ -56,7 +56,7 @@ Basic.Menu {
     exit: reduceMotion ? null : closingTransition
 
     readonly property Transition openingTransition: Transition {
-        NumberAnimation { target: control; property: "animatedOpacity"; from: 0; to: 1; duration: 130 }
+        NumberAnimation { target: control; property: "animatedOpacity"; from: 0; to: 1; duration: Tokens.fastMotion }
         SpringAnimation {
             target: control
             property: "animatedScale"
@@ -69,7 +69,7 @@ Basic.Menu {
         NumberAnimation {
             target: control
             property: "animatedScale"
-            to: control.exitScale; duration: 140
+            to: control.exitScale; duration: Tokens.fastMotion
             easing.type: Easing.InOutCubic
         }
     }

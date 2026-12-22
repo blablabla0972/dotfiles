@@ -9,7 +9,7 @@ import "../theme" as ShellTheme
 FocusScope {
     id: root
 
-    implicitWidth: compactMenu ? 288 : 360
+    implicitWidth: compactMenu ? 320 : 360
     implicitHeight: compactMenu
         ? pageStage.implicitHeight + (vpnStatus.visible ? vpnStatus.implicitHeight : 0) + 2 * pages.anchors.margins
         : 480
@@ -105,7 +105,7 @@ FocusScope {
 
     ShellTheme.GlassSurface {
         anchors.fill: parent
-        radius: Tokens.panelRadius
+        radius: root.compactMenu ? Tokens.cardRadius : Tokens.panelRadius
         tint: Tokens.panelFill
         tintOpacity: 1
         clip: true
@@ -129,13 +129,13 @@ FocusScope {
         Text {
             id: vpnStatus
             Layout.fillWidth: true
-            visible: root.activePage === "wifi"
+            visible: root.activePage === "wifi" && !root.compactMenu
             text: {
                 switch (root.vpnState) {
-                case "active": return qsTr("VPN connected");
-                case "inactive": return qsTr("VPN disconnected");
-                case "unavailable": return qsTr("VPN status unavailable");
-                default: return qsTr("Checking VPN…");
+                case "active": return qsTr("NetworkManager VPN active");
+                case "inactive": return qsTr("No NetworkManager VPN detected");
+                case "unavailable": return qsTr("NetworkManager VPN status unavailable");
+                default: return qsTr("Checking NetworkManager VPN…");
                 }
             }
             font.family: Tokens.fontFamily
@@ -166,6 +166,7 @@ FocusScope {
                 sourceComponent: WifiDrawer {
                     drawerOpen: root.drawerOpen
                     compactMenu: root.compactMenu
+                    vpnActive: root.vpnState === "active"
                     onRequestSettings: (route) => root.requestSettings(route)
                 }
             }

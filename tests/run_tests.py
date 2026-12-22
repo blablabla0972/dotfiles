@@ -24,7 +24,10 @@ def compatible_quickshell():
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
             binary = str(Path(candidate).resolve())
-            result = subprocess.run([binary, "--private-check-compat"], capture_output=True, timeout=10)
+            try:
+                result = subprocess.run([binary, "--private-check-compat"], capture_output=True, timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
             if result.returncode == 0:
                 return binary
     raise SystemExit("No Qt-compatible Quickshell; rebuild it or set RICE_TEST_QUICKSHELL to its actual binary")
@@ -35,9 +38,13 @@ def main():
     parser.add_argument("profile", choices=("smoke", "full", "unit", "integration", "wayland", "list", "performance", "compositor"))
     args = parser.parse_args()
     binary = compatible_quickshell() if args.profile not in ("unit", "list") else None
-    required = ["node"] if args.profile == "unit" else ["qml6", "node"]
+    required = [] if args.profile == "list" else ["node"]
+    if args.profile not in ("list", "unit"):
+        required.append("qml6")
     if args.profile in ("full", "integration"):
         required += ["matugen", "lua", "luac", "c++", "pkg-config", "magick", "dbus-run-session", "gdbus"]
+    if args.profile == "performance":
+        required += ["c++", "pkg-config"]
     missing = [tool for tool in required if not shutil.which(tool)]
     if missing:
         parser.error("Missing test dependencies: " + ", ".join(missing))
@@ -56,7 +63,7 @@ def main():
                         [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"]]
         elif args.profile == "performance":
             # Wall-clock harness cost, not a compositor frame-time benchmark.
-            commands = [[sys.executable, "-m", "unittest", "-v", "test_dashboard_motion"]]
+            commands = [[sys.executable, "tests/suite_profiles.py", "performance"]]
         elif args.profile == "compositor":
             commands = [[sys.executable, "tests/check_native_compositor.py"]]
         else:

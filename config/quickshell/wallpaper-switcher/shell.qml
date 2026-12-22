@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Quickshell.Wayland
 import Qt.labs.folderlistmodel
 import "theme" as Theme
@@ -15,6 +16,15 @@ PanelWindow {
     id: root
     visible: true
     color: "transparent"
+    property string requestedOutput: Quickshell.env("RICE_WALLPAPER_OUTPUT") || ""
+    property string initialOutput: ""
+    screen: Quickshell.screens.find(candidate => candidate.name === initialOutput) ?? Quickshell.screens[0] ?? null
+    Component.onCompleted: initialOutput = requestedOutput || Hyprland.focusedMonitor?.name || ""
+    // The compositor can hide the layer surface before Qt reports output removal.
+    function restoreOnOutput(): void {
+        if (!closing && !visible && screen?.name) visible = true;
+    }
+    onScreenChanged: Qt.callLater(restoreOnOutput)
 
     anchors {
         top: true
@@ -51,6 +61,7 @@ PanelWindow {
     property var applyState: ApplyState.create(Date.now().toString(36) + "-" + Math.random().toString(36).slice(2))
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
     property string initialWallpaper: ""
+    property string libraryRoot: ""
     property bool initialWallpaperLoaded: false
     property bool rebuildingModel: false
     readonly property string themeMode: Theme.Tokens.mode
@@ -74,7 +85,7 @@ PanelWindow {
     }
 
     function schedulePreview() {
-        if (closing || !previewState || !pickerBar || !pickerBar.visible) return;
+        if (closing || !previewState) return;
         previewState = ApplyState.selectPreview(previewState, applyState.selection, themeMode);
         previewDebounce.restart();
     }
@@ -192,7 +203,11 @@ PanelWindow {
     Timer {
         id: ackTimeout
         interval: 30000
-        onTriggered: root.transition({type: "timeout", requestId: applyProcess.requestId})
+        onTriggered: {
+            root.transition({type: "timeout", requestId: applyProcess.requestId});
+            if (!root.visible) Quickshell.execDetached(["notify-send", "-a", "Wallpaper Switcher",
+                qsTr("Wallpaper change still running"), qsTr("The result is unconfirmed. The current request is still being checked.")]);
+        }
     }
 
     function statusText() {
@@ -205,6 +220,7 @@ PanelWindow {
         if (state.phase === "failed" || state.phase === "rolled_back")
             return (state.phase === "rolled_back" ? "Rolled back: " : "Apply failed: ") + (state.error || "transaction_failed") + " · Enter to retry";
         if (state.phase === "unknown") return "Outcome unknown · Enter to retry · Esc closes";
+        if (state.phase === "applied") return qsTr("Wallpaper applied");
         return displayModel.count ? "" : "No wallpapers found";
     }
 
@@ -231,7 +247,6 @@ PanelWindow {
         if (!item || !item.filePath) return;
 
         transition({type: "request", wallpaper: item.filePath});
-        closeShell();
     }
 
     function localFileUrl(path) {
@@ -255,21 +270,28 @@ PanelWindow {
 
     // Resolve once before building the model; NUL preserves whitespace in filenames.
     Process {
+        command: ["bash", Quickshell.shellDir + "/wallpaper-library.sh"]
+        running: true
+        stdout: StdioCollector {
+            onStreamFinished: root.libraryRoot = text.split("\0")[0]
+        }
+    }
+
+    Process {
         id: currentWallpaperQuery
-        command: ["find", "-L", Quickshell.env("HOME") + "/Pictures/Wallpaper", "-maxdepth", "1",
+        command: ["find", "-L", root.libraryRoot, "-maxdepth", "1",
             "-type", "f", "!", "-name", ".*", "-regextype", "posix-extended",
             "-iregex", ".*\\.(png|jpg|jpeg|webp)", "-samefile", root.configHome + "/hypr/current_wallpaper",
             "-print0", "-quit"]
-        running: true
+        running: root.libraryRoot !== "" && !root.initialWallpaperLoaded
         stdout: StdioCollector {
             onStreamFinished: root.finishInitialWallpaper(text)
         }
     }
 
-    // Đọc ảnh từ thư mục ~/Pictures/Wallpaper
     FolderListModel {
         id: folderModel
-        folder: root.localFileUrl(Quickshell.env("HOME") + "/Pictures/Wallpaper")
+        folder: root.libraryRoot ? root.localFileUrl(root.libraryRoot) : ""
         nameFilters: ["*.png", "*.jpg", "*.jpeg", "*.webp"]
         caseSensitive: false
         showDirs: false
@@ -325,7 +347,7 @@ PanelWindow {
     }
 
     function updateDisplayModel() {
-        if (!initialWallpaperLoaded || folderModel.status !== FolderListModel.Ready) return;
+        if (!libraryRoot || !initialWallpaperLoaded || folderModel.status !== FolderListModel.Ready) return;
         var selectedPath = applyState.selection || initialWallpaper;
         rebuildingModel = true;
         displayModel.clear();
@@ -344,10 +366,11 @@ PanelWindow {
         for (var r = 0; r < repeatCount; ++r) {
             for (var i = 0; i < n; ++i) {
                 var name = folderModel.get(i, "fileName");
-                var key = Qt.md5(name);
+                var path = folderModel.get(i, "filePath");
+                var key = Qt.md5(path);
                 displayModel.append({
                     "fileName": name,
-                    "filePath": folderModel.get(i, "filePath"),
+                    "filePath": path,
                     "fileUrl": folderModel.get(i, "fileUrl"),
                     "thumbKey": key,
                     "thumbUrl": thumbBase + key + ".jpg",
@@ -429,15 +452,36 @@ PanelWindow {
             }
         }
 
-        WheelHandler {
+        component CarouselWheel: WheelHandler {
             enabled: !root.closing && displayModel.count > 1
-            onWheel: (event) => {
-                if (event.angleDelta.y < 0 || event.angleDelta.x < 0) {
-                    carousel.incrementCurrentIndex();
-                } else if (event.angleDelta.y > 0 || event.angleDelta.x > 0) {
-                    carousel.decrementCurrentIndex();
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            // Blocking a phase can suppress subsequent pixel-only updates in Qt Quick.
+            blocking: false
+            property real steps: 0
+            onActiveChanged: if (!active) steps = 0
+            onWheel: event => {
+                const pixels = event.pixelDelta;
+                const hasPixels = pixels.x || pixels.y;
+                const delta = hasPixels ? pixels : event.angleDelta;
+                const horizontal = Math.abs(delta.x) > Math.abs(delta.y);
+                if (horizontal !== (orientation === Qt.Horizontal)) {
+                    event.accepted = false;
+                    return;
                 }
-                event.accepted = true;
+                // The ribbon path advances by 13% of its width per side card.
+                steps += (horizontal ? delta.x : delta.y) / (hasPixels ? Math.max(1, root.rowWidth * .13) : 120);
+                if (Math.abs(steps) < 1) return;
+                if (steps < 0) carousel.incrementCurrentIndex();
+                else carousel.decrementCurrentIndex();
+                steps %= 1;
+            }
+        }
+        CarouselWheel { id: verticalWheel }
+        CarouselWheel { id: horizontalWheel; orientation: Qt.Horizontal }
+        HoverHandler {
+            onHoveredChanged: if (!hovered) {
+                verticalWheel.steps = 0;
+                horizontalWheel.steps = 0;
             }
         }
 
@@ -641,7 +685,7 @@ PanelWindow {
 
         Rectangle {
             id: pickerBar
-            visible: root.statusText() !== ""
+            visible: displayModel.count > 0 || root.statusText() !== ""
             anchors.horizontalCenter: parent.horizontalCenter
             y: Math.max(0, Math.min(parent.height - height - Theme.Tokens.spaceXl,
                 parent.height / 2 + root.selectedHeight / 2 + Theme.Tokens.spaceLg))

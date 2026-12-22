@@ -210,6 +210,11 @@ bool test_IT02_e2e_drag_and_drop() {
     }
     if (!sawShow) return false;
 
+    for (const auto* malformed : {"2junk", "2 3", "-1", "0", "99999999999999999999"})
+        client.sendLine(std::string("CARD_HOVER ") + malformed);
+    std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    if (adapter.getState() != State::StripOpen) return false;
+
     // Step 4: Hover over target workspace card 2
     client.sendLine("CARD_HOVER 2");
     std::this_thread::sleep_for(std::chrono::milliseconds(30));

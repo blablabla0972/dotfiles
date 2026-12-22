@@ -178,12 +178,17 @@ def save_locked(state, raw):
     except (OSError, ValueError):
         pass
     else:
-        if old == raw:
-            return
         # Pin the login source across subsequent checkpoints of this session.
         backup = state / "previous.tsv"
-        if old_signature != signature or not backup.exists():
+        try:
+            valid_snapshot(read_text(backup, LIMIT))
+        except (OSError, ValueError):
             atomic_write(backup, old)
+        else:
+            if old_signature != signature:
+                atomic_write(backup, old)
+        if old == raw:
+            return
     atomic_write(latest, raw)
 
 
@@ -242,7 +247,7 @@ def snapshot(raw, current):
                     raise ValueError("bad display")
                 screens[name] = (width, height, fingerprint)
             special = workspace(parts[3]) if parts[3] else ""
-            if special and not special.startswith("special:"):
+            if special and special != "special" and not special.startswith("special:"):
                 raise ValueError("invalid special workspace")
             monitors.append((field(parts[0]), workspace(parts[1]), parts[2] == "1", special))
         elif kind == "W" and len(parts) == (14 if v2 else 12):
@@ -474,7 +479,7 @@ def wait(events, deadline, *, allow_reload=False):
 
 
 def placement(saved, owned):
-    # Recheck the live object inside the same Lua call. Never move or focus a workspace.
+    # Recheck ownership in one Lua call. Never move a pre-existing workspace.
     if (owned["workspace"]["address"] == saved.workspace.removeprefix("name:")
             and not (saved.floating or saved.pinned or owned.get("floating"))):
         return
@@ -499,9 +504,22 @@ def placement(saved, owned):
             end
             if not dest then
                 if ({special} and #hl.get_monitors() ~= 1) or not w.monitor.enabled
-                    or w.monitor.is_mirror or w.monitor.name ~= {mon} then return end
-                run(d.window.move({{window=w, workspace={ws}, follow=false}}))
+                    or w.monitor.is_mirror then return end
+                local target = hl.get_monitor({mon})
+                if not target or not target.enabled or target.is_mirror or not target.active_workspace
+                    or target.active_workspace.has_fullscreen or target.active_special_workspace then return end
+                if not run(d.window.move({{window=w, workspace={ws}, follow=false}})).ok then return end
                 dest = w.workspace
+                -- New workspaces inherit the focused monitor even with follow=false.
+                -- Relocate only the workspace just created for this one owned window.
+                if not {special} and dest and not dest.special and not dest.active
+                    and dest.addressable_name == {label} and dest.monitor
+                    and dest.monitor.name ~= {mon} and not dest.has_fullscreen
+                    and dest.monitor.active_workspace and dest.monitor.active_workspace.id ~= dest.id then
+                    local members = hl.get_workspace_windows(dest)
+                    if #members ~= 1 or members[1].stable_id ~= w.stable_id then return end
+                    if not run(d.workspace.move({{workspace=dest, monitor=target}})).ok then return end
+                end
             end
             if not dest or dest.addressable_name ~= {label} or not dest.monitor or not dest.monitor.enabled
                 or dest.monitor.name ~= {mon} or dest.monitor.is_mirror or dest.has_fullscreen then return end
@@ -949,13 +967,14 @@ def remap_monitors(windows, saved_monitors, current_monitors):
     if not outputs:
         return windows
     saved = {w.monitor: w.screen for w in windows}
+    fingerprints = [screen[2] for screen in saved.values() if screen]
     mapping = {}
     # A renamed display may even have traded connectors with another one.
     for name, screen in saved.items():
-        if not screen:
+        if not screen or fingerprints.count(screen[2]) != 1:
             continue
-        candidates = [n for n, m in outputs.items() if m.get("description")
-                      and title_hash(m["description"]) == screen[2]]
+        candidates = [n for n, m in outputs.items() if m.get("fingerprint") == screen[2]
+                      or m.get("description") and title_hash(m["description"]) == screen[2]]
         if len(candidates) == 1 and candidates[0] not in mapping.values():
             mapping[name] = candidates[0]
     for name in saved:
@@ -1039,10 +1058,20 @@ class Activity:
             pass
 
 
+def readiness_deadline(guard):
+    try:
+        marker = read_text(guard, 64)
+    except FileNotFoundError:
+        return 0
+    return int(marker.split(" ", 1)[1]) if re.fullmatch(r"readiness \d+", marker) else 0
+
+
 def restore(state, runtime, signature, activity=None):
     # Keep the snapshot lock for the full restore. A shutdown capture
     # then skips instead of replacing the file being used by this attempt.
-    if (runtime / "rice-session-restore.lock").exists():
+    marker = runtime / "rice-session-restore.lock"
+    guard = runtime / "rice-session.incomplete"
+    if marker.exists() and readiness_deadline(guard) <= time.monotonic():
         return
     with snapshot_lock(state, True):
         skip = state / "skip-once"
@@ -1055,8 +1084,9 @@ def restore(state, runtime, signature, activity=None):
         if not windows:
             return
         # One attempt per compositor, including failed or still-pending launches.
+        resuming = readiness_deadline(guard) > time.monotonic()
         try:
-            lock = (runtime / "rice-session-restore.lock").open("x", encoding="ascii")
+            lock = marker.open("a" if resuming else "x", encoding="ascii")
         except FileExistsError:
             return
         with lock:
@@ -1064,12 +1094,13 @@ def restore(state, runtime, signature, activity=None):
             def report(code):
                 print(code, file=lock, flush=True)
 
-            guard = runtime / "rice-session.incomplete"
-            guard.touch(mode=0o600)
+            atomic_write(guard, "")
             report("started")
-            partial = False
+            partial = retry = False
             def record(code):
-                nonlocal partial
+                nonlocal partial, retry
+                if code == "autostart-timeout":
+                    retry = True
                 if code not in {"matched", "verified", "no-layout", "wait-area", "wait-focus"}:
                     partial = True
                 report(code)
@@ -1082,7 +1113,8 @@ def restore(state, runtime, signature, activity=None):
                 else:
                     # A late application may still fill the missing slots. An exception or
                     # killed process leaves the guard empty and requires an explicit save.
-                    guard.write_text("pending")
+                    outcome = f"readiness {int(time.monotonic() + 45)}" if retry and not resuming else "pending"
+                    atomic_write(guard, outcome)
             except Exception:
                 partial = True
                 report("aborted")
@@ -1106,6 +1138,7 @@ def restore_windows(windows, runtime, report, saved_monitors=(), activity=None):
         groups = by_app(windows)
         layouts = list(tiled_groups(windows))
         launched, native = [], []
+        requested = False
         installed = desktop_apps(set(groups))
         initial = clients()
         for name, saved in groups.items():
@@ -1118,10 +1151,10 @@ def restore_windows(windows, runtime, report, saved_monitors=(), activity=None):
             while len(occupied) < len(saved) and time.monotonic() < deadline and enabled():
                 automatic = autostart()
                 if automatic is None:
-                    if time.monotonic() >= grace + 4:
-                        report("autostart-timeout")
+                    if time.monotonic() >= grace + 8:
+                        report("autostart-interrupted" if requested else "autostart-timeout")
                         return False
-                    wait(events, min(time.monotonic() + 0.25, grace + 4))
+                    wait(events, min(time.monotonic() + 0.25, grace + 8))
                     continue
                 outputs = {m["name"] for m in query("monitors") if not m["disabled"] and m["mirrorOf"] == "none"}
                 if any(w.monitor not in outputs for w in saved):
@@ -1146,6 +1179,7 @@ def restore_windows(windows, runtime, report, saved_monitors=(), activity=None):
                     break
                 if wait(events, 0):
                     continue
+                requested = True
                 if name not in TERMINALS:
                     if len(saved) <= 16 and len({w.title_hash for w in saved}) == len(saved):
                         native.append((start_service(argv), name, saved, live))
@@ -1175,7 +1209,40 @@ def restore_windows(windows, runtime, report, saved_monitors=(), activity=None):
         if count < len(windows):
             report("partial")
             return False
+        monitors = {m.get("id"): m["name"] for m in query("monitors") if not m["disabled"] and m["mirrorOf"] == "none"}
+        for original in launched:
+            slot = original.get("_slot")
+            if slot is None:
+                continue
+            now = final.get(original["address"])
+            if (not now or identity(now) != identity(original)
+                    or now["workspace"]["address"] != slot.workspace.removeprefix("name:")
+                    or monitors.get(now["monitor"]) != slot.monitor):
+                report("wrong-destination")
+                return False
+        destinations = defaultdict(int)
+        for w in final.values():
+            destinations[app_class(w), w["workspace"]["address"], monitors.get(w["monitor"])] += 1
+        for w in windows:
+            key = w.app, w.workspace.removeprefix("name:"), w.monitor
+            if not destinations[key]:
+                report("wrong-destination")
+                return False
+            destinations[key] -= 1
         return True
+
+
+def process_start(pid):
+    fields = read_text(Path("/proc") / str(pid) / "stat", 4096).rpartition(") ")[2].split()
+    return int(fields[19])
+
+
+def preparation_active(marker):
+    try:
+        pid, start = map(int, read_text(marker, 64).split())
+        return pid > 1 and process_start(pid) == start
+    except (FileNotFoundError, ProcessLookupError, ValueError, IndexError):
+        return False
 
 
 def checkpoint(state, runtime, signature, mode):
@@ -1185,6 +1252,9 @@ def checkpoint(state, runtime, signature, mode):
     automatic = mode in {"--capture", "--checkpoint"}
     # Never wait on Hyprland while the shutdown hook is writing to us.
     raw = os.sys.stdin.buffer.read(LIMIT + 1).decode() if mode == "--capture" else None
+    if mode == "--checkpoint" and readiness_deadline(guard) > time.monotonic() and not prepared.exists():
+        restore(state, runtime, signature, Activity())
+        return
     with snapshot_lock(state, True, True):
         if mode == "--cancel":
             if prepared.exists():
@@ -1193,9 +1263,17 @@ def checkpoint(state, runtime, signature, mode):
             return
         pending = automatic and guard.exists()
         if automatic and prepared.exists():
-            return
-        if pending and (mode != "--checkpoint" or read_text(guard, 16) != "pending"):
-            return
+            if mode == "--capture" or preparation_active(prepared):
+                return
+            prepared.unlink()
+            skip.unlink(missing_ok=True)
+        if pending:
+            if mode != "--checkpoint":
+                return
+            if readiness_deadline(guard):
+                atomic_write(guard, "pending")
+            if read_text(guard, 64) != "pending":
+                return
         if mode != "--skip":
             if raw is None:
                 raw = command("hyprctl", "repl", 'return require("config.rice-session-restore").dump()')
@@ -1208,9 +1286,18 @@ def checkpoint(state, runtime, signature, mode):
                 raise ValueError("no display")
             if windows:
                 if pending:
-                    saved = by_app(load_snapshot(state, signature)[1])
-                    now = by_app(windows)
-                    if not saved or any(len(now[name]) < len(slots) for name, slots in saved.items()):
+                    old_monitors, saved = load_snapshot(state, signature)
+                    screens = {w.monitor: w.screen for w in windows if w.screen}
+                    outputs = [dict(name=name, disabled=False, mirrorOf="none", focused=focused,
+                                    fingerprint=screens[name][2] if name in screens else None)
+                               for name, _, focused, _ in monitors]
+                    saved = remap_monitors(saved, old_monitors, outputs)
+                    destinations = defaultdict(int)
+                    for window in windows:
+                        destinations[window.app, window.workspace, window.monitor] += 1
+                    for window in saved:
+                        destinations[window.app, window.workspace, window.monitor] -= 1
+                    if not saved or min(destinations.values()) < 0:
                         return
                 save_locked(state, raw)
                 guard.unlink(missing_ok=True)
@@ -1219,7 +1306,8 @@ def checkpoint(state, runtime, signature, mode):
             else:
                 return
         if not automatic:
-            prepared.touch(mode=0o600)
+            owner = os.getppid()
+            atomic_write(prepared, f"{owner} {process_start(owner)}")
             try:
                 if mode == "--skip":
                     atomic_write(skip, signature)

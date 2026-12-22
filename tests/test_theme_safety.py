@@ -47,6 +47,62 @@ class TransitionFpsTest(unittest.TestCase):
 
 
 class SnapshotSafetyTest(unittest.TestCase):
+    def test_publish_preserves_file_edited_after_revision_check(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(theme.shutil, 'which', return_value=None):
+            root = Path(directory)
+            path = root / 'theme.conf'
+            path.write_bytes(b'original')
+            snapshot = theme.Snapshot([path], root / 'state', track_writes=True)
+            exchange = theme.exchange
+            updated = False
+
+            def race(first, second):
+                nonlocal updated
+                if not updated:
+                    second.write_bytes(b'external edit')
+                    updated = True
+                exchange(first, second)
+
+            with snapshot.publishing(), patch.object(theme, 'exchange', side_effect=race):
+                with self.assertRaisesRegex(RuntimeError, 'Changed by another process'):
+                    theme.atomic_write(path, b'replacement')
+            with self.assertRaisesRegex(RuntimeError, 'Changed by another process'):
+                snapshot.restore()
+            self.assertEqual(path.read_bytes(), b'external edit')
+
+    def test_cache_retention_keeps_recent_owned_entries_and_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [root / f'{number:064x}.json' for number in range(8)]
+            for number, path in enumerate(paths, start=1):
+                path.write_text('{}')
+                os.utime(path, (number, number))
+            unrelated = root / 'notes.json'
+            unrelated.write_text('keep')
+            link = root / f'{10:064x}.json'
+            link.symlink_to(unrelated)
+            theme.cache_retention().prune(root, 3)
+            self.assertEqual(set(root.iterdir()), {*paths[-3:], unrelated, link})
+            self.assertEqual(unrelated.read_text(), 'keep')
+
+    def test_restore_keeps_recovering_files_and_appearance_after_a_path_failure(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(theme.shutil, 'which', return_value='gsettings'), \
+                patch.object(theme, 'command', return_value="'prefer-dark'") as command:
+            root = Path(directory)
+            blocked, valid = root / 'blocked.conf', root / 'valid.conf'
+            valid.write_bytes(b'ORIGINAL')
+            snap = theme.Snapshot([blocked, valid], root / 'state')
+            blocked.mkdir()
+            valid.write_bytes(b'CHANGED')
+
+            with self.assertRaisesRegex(RuntimeError, 'blocked.conf'):
+                snap.restore()
+
+            self.assertTrue(blocked.is_dir())
+            self.assertEqual(valid.read_bytes(), b'ORIGINAL')
+            self.assertEqual([call.args[0][3] for call in command.call_args_list if call.args[0][1] == 'set'],
+                             ['gtk-theme', 'color-scheme', 'icon-theme'])
+
     def test_restore_preserves_symlink_and_target_contents_and_mode(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(theme.shutil, 'which', return_value=None):
             root = Path(directory)

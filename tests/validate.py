@@ -71,6 +71,11 @@ def _parse_jsonc(source):
     return json.loads("".join(chars))
 
 
+def _qml_linter():
+    # On Arch the unversioned binary in /usr/bin belongs to Qt 5 when both are installed.
+    return shutil.which("/usr/lib/qt6/bin/qmllint") or shutil.which("qmllint")
+
+
 def _qmllint_options(tool):
     # Quickshell types are absent in the CI Qt installation: check syntax only.
     help_text = subprocess.check_output([tool, "--help"], text=True)
@@ -81,9 +86,7 @@ def _qmllint_options(tool):
 def validate(paths, template_inputs=()):
     failures = []
     luac = shutil.which("luac")
-    qmllint = shutil.which("qmllint")
-    if not qmllint and Path("/usr/lib/qt6/bin/qmllint").is_file():
-        qmllint = "/usr/lib/qt6/bin/qmllint"
+    qmllint = _qml_linter()
     qml_options = _qmllint_options(qmllint) if qmllint else []
     for value in paths:
         path = Path(value)
@@ -131,7 +134,7 @@ def tracked_paths(root):
 
 def main(root=None):
     root = Path(root).resolve() if root else Path(__file__).resolve().parents[1]
-    if not shutil.which("qmllint") and not Path("/usr/lib/qt6/bin/qmllint").is_file():
+    if not _qml_linter():
         print("SKIP QML syntax check: qmllint unavailable", file=sys.stderr)
     if not shutil.which("luac"):
         print("SKIP Lua syntax check: luac unavailable", file=sys.stderr)

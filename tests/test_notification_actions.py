@@ -13,7 +13,7 @@ class NotificationActionTests(unittest.TestCase):
     def test_server_advertises_only_implemented_actions(self):
         source = NOTIFICATIONS.read_text()
         self.assertIn("actionsSupported: true", source)
-        self.assertIn("inlineReplySupported: false", source)
+        self.assertIn('inlineReplySupported: server["notificationRevisions"] === true', source)
         self.assertIn("actionIconsSupported: false", source)
 
     def test_live_actions_are_serialized_as_metadata(self):

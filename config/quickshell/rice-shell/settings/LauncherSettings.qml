@@ -13,10 +13,9 @@ ColumnLayout {
     property var store: null
     readonly property bool ready: !!store?.ready
     readonly property bool writable: ready && store.writable
-    readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.surface_low, 4.5)
-    readonly property color muted: Registry.readable(Tokens.text_secondary, Tokens.surface_low, 4.5)
-    readonly property color outline: Qt.tint(Tokens.surface_low,
-        Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.5))
+    readonly property color ink: Registry.readable(Tokens.text_primary, Tokens.cardFill, 4.5)
+    readonly property color muted: Registry.readable(Tokens.text_secondary, Tokens.cardFill, 4.5)
+    readonly property color outline: Tokens.panelLine
     readonly property var applications: LauncherSearch.indexApps(DesktopEntries.applications.values)
     property bool clearCalculations: false
     spacing: 12
@@ -24,8 +23,8 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: historySettings.implicitHeight + 28
-        radius: 15
-        color: Tokens.surface_low
+        radius: Tokens.cardRadius
+        color: Tokens.cardFill
         border.color: root.outline
 
         ColumnLayout {
@@ -99,7 +98,7 @@ ColumnLayout {
                 visible: root.ready && (!root.store.writable || root.store.saveFailed)
                 Layout.fillWidth: true
                 text: qsTr("Launcher state could not be saved.")
-                color: Registry.readable(Tokens.danger, Tokens.surface_low, 4.5)
+                color: Registry.readable(Tokens.danger, Tokens.cardFill, 4.5)
                 wrapMode: Text.Wrap
             }
         }
@@ -108,8 +107,8 @@ ColumnLayout {
     Rectangle {
         Layout.fillWidth: true
         implicitHeight: favorites.implicitHeight + 28
-        radius: 15
-        color: Tokens.surface_low
+        radius: Tokens.cardRadius
+        color: Tokens.cardFill
         border.color: root.outline
 
         ColumnLayout {
@@ -124,22 +123,13 @@ ColumnLayout {
                 font.weight: Font.DemiBold
                 font.pixelSize: 16
             }
-            TextField {
+            SettingsField {
                 id: filter
                 objectName: "launcher-favorites"
                 Layout.fillWidth: true
-                implicitHeight: 41
-                leftPadding: 12
+                search: true
                 placeholderText: qsTr("Find an app to pin")
                 Accessible.name: placeholderText
-                color: root.ink
-                placeholderTextColor: root.muted
-                background: Rectangle {
-                    radius: 9
-                    color: Tokens.surface
-                    border.width: filter.activeFocus ? 2 : 1
-                    border.color: filter.activeFocus ? Registry.readable(Tokens.focus_ring, color, 3) : root.outline
-                }
             }
             Label {
                 Layout.fillWidth: true

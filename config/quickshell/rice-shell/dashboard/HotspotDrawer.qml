@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import Quickshell.Networking
 import "../services"
 import "material"
 
@@ -21,18 +22,105 @@ Item {
 
     property string networkName: Hotspot.ssid || "Rice-Hotspot"
     property string passwordText: ""
+    property string selectedAdapter: Hotspot.deviceName
+    property string selectedBand: Hotspot.band
+    property int selectedChannel: Hotspot.channel
+    readonly property var adapter: Hotspot.adapters.find(item => item.name === selectedAdapter)
+    readonly property bool chooseAdapter: !Hotspot.active && (Hotspot.adapters.length > 1 || (Hotspot.available && !adapter))
+    readonly property var channels: Hotspot.channels[selectedAdapter]
+    readonly property var channelChoices: channels?.[selectedBand] ?? []
+    readonly property bool unavailableRadio: !bandAvailable(selectedBand)
+        || (selectedChannel !== 0 && !channelChoices.includes(selectedChannel))
+    readonly property bool hasChanges: passwordText.length > 0 || networkName !== Hotspot.ssid
+        || selectedAdapter !== Hotspot.profileAdapter || selectedBand !== Hotspot.band || selectedChannel !== Hotspot.channel
+    readonly property bool editing: !Hotspot.active && !Hotspot.busy && Hotspot.canConfigure
+    readonly property int nameBytes: byteCount(networkName)
+    readonly property int passBytes: byteCount(passwordText)
+    readonly property string validation: {
+        if (!adapter && Hotspot.available) return qsTr("Select an available Wi-Fi adapter.")
+        if (nameBytes < 1 || nameBytes > 32) return qsTr("Use 1–32 bytes for the network name.")
+        if ((passwordText || !Hotspot.profileConfigured) && (passBytes < 8 || passBytes > 63))
+            return qsTr("Use 8–63 bytes for the WPA2 password.")
+        if (!bandAvailable(selectedBand)) return qsTr("Band unavailable. Try Auto or 2.4 GHz.")
+        if (selectedChannel && !channelChoices.includes(selectedChannel))
+            return qsTr("Channel unavailable. Choose Auto or another channel.")
+        return ""
+    }
+    readonly property var clients: Hotspot.stationDetails.clients
+    property string qrImage: ""
+    property int qrRequest: -1
+    property string _inspectionKey: ""
+
+    function byteCount(value: string): int {
+        if (value.includes("\0")) return -1;
+        try { return encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, "_").length; }
+        catch (_) { return -1; }
+    }
+
+    function bandAvailable(band: string): bool {
+        return !band || (!!adapter && adapter.bands.includes(band) && (!channels || channels[band]?.length > 0));
+    }
+
+    function loadProfile(): void {
+        networkName = Hotspot.ssid || "Rice-Hotspot";
+        selectedAdapter = Hotspot.deviceName;
+        selectedBand = Hotspot.band;
+        selectedChannel = Hotspot.channel;
+        passwordText = "";
+        hidePassword();
+    }
+
+    function refreshDetails(): void {
+        if (!visible || Hotspot.pendingOperation || Hotspot.confirmationRequired) return;
+        Hotspot.refresh();
+    }
+
+    function hideQr(): void {
+        qrRequest = -1;
+        qrImage = "";
+        if (qrDialog.visible) qrDialog.close();
+    }
+
+    function shareQr(): void {
+        hidePassword();
+        formMessage = "";
+        qrRequest = Hotspot.requestQr();
+        if (qrRequest < 0) formMessage = qsTr("NetworkManager is busy or unavailable.");
+    }
+
+    Timer {
+        interval: 30000
+        running: root.revealPassword || root.qrImage.length > 0
+        onTriggered: { root.hidePassword(); root.hideQr(); }
+    }
+    readonly property bool canTurnOffWifi: Hotspot.wifiEnabledByAttempt && Hotspot.wifiIdle
+                                            && Networking.wifiEnabled && !Hotspot.active
+    // A delayed status reply must never apply an old decision.
+    Timer { id: radioCheck; interval: 3000 }
+    function confirmRadioOff(): void {
+        if (visible && canTurnOffWifi && Hotspot.sendRequest("status", {})) radioCheck.start();
+    }
+    onCanTurnOffWifiChanged: {
+        if (!canTurnOffWifi) {
+            radioCheck.stop();
+            if (conflictDialog.visible && conflictDialog.radioOff) conflictDialog.reject();
+        }
+    }
     property bool revealPassword: false
     property string savedPassword: ""
     property int passwordRequest: -1
     property string formMessage: ""
-    property string _loadedSsid: Hotspot.ssid
+    property string _loadedSsid: ""
+    property bool draftEdited: false
 
     onVisibleChanged: {
         if (!visible) {
+            radioCheck.stop();
             root.passwordText = "";
             root.hidePassword();
+            root.hideQr();
             if (conflictDialog.visible) conflictDialog.reject();
-        }
+        } else Qt.callLater(root.refreshDetails);
     }
 
     function hidePassword(): void {
@@ -54,6 +142,14 @@ Item {
     }
 
     function handleEscape(): bool {
+        if (qrDialog.visible || qrRequest >= 0) {
+            hideQr();
+            return true;
+        }
+        if (revealPassword || passwordRequest >= 0) {
+            hidePassword();
+            return true;
+        }
         if (conflictDialog.visible) {
             conflictDialog.reject();
             return true;
@@ -62,7 +158,10 @@ Item {
     }
 
     function saveProfile(): void {
-        if (!Hotspot.saveConfiguration(networkName, passwordText)) {
+        if (!editing || validation) return;
+        if (!Hotspot.saveConfiguration(networkName, passwordText, {
+            deviceName: selectedAdapter, band: selectedBand, channel: selectedChannel
+        })) {
             formMessage = qsTr("NetworkManager is busy or unavailable.");
             return;
         }
@@ -70,18 +169,41 @@ Item {
     }
 
     Component.onCompleted: {
-        Hotspot.refresh();
+        _loadedSsid = Hotspot.ssid;
+        _inspectionKey = inspectionKey();
+        refreshDetails();
         if (Hotspot.confirmationRequired) conflictDialog.open();
+    }
+
+    function inspectionKey(): string {
+        return JSON.stringify([Hotspot.verifiedActive, Hotspot.deviceName, Hotspot.ssid,
+                               Hotspot.wifiEnabled, Hotspot.adapters.map(a => a.name)]);
     }
 
     Connections {
         target: Hotspot
         function onSnapshotChanged() {
-            if ((root.savedPassword || root.passwordRequest >= 0)
-                    && (root._loadedSsid !== Hotspot.ssid || !Hotspot.profileConfigured)) root.hidePassword();
-            if (Hotspot.ssid && (root.networkName === root._loadedSsid || root.networkName.length === 0 || root.networkName === "Rice-Hotspot"))
-                root.networkName = Hotspot.ssid;
+            if (!Hotspot.qrAvailable || root._loadedSsid !== Hotspot.ssid) root.hideQr();
+            if (root._loadedSsid !== Hotspot.ssid || !Hotspot.profileConfigured) root.hidePassword();
+            if (Hotspot.active) root.draftEdited = false;
+            if (!root.draftEdited && (root.networkName !== (Hotspot.ssid || "Rice-Hotspot")
+                    || root.selectedAdapter !== Hotspot.deviceName || root.selectedBand !== Hotspot.band
+                    || root.selectedChannel !== Hotspot.channel || (Hotspot.active && root.passwordText)))
+                root.loadProfile();
             root._loadedSsid = Hotspot.ssid;
+            const key = root.inspectionKey();
+            if (key !== root._inspectionKey) {
+                root.formMessage = "";
+                root._inspectionKey = key;
+                Qt.callLater(root.refreshDetails);
+            }
+        }
+        function onQrReady(requestId, image, error) {
+            if (root.qrRequest !== requestId || !root.visible || !Hotspot.verifiedActive) return;
+            root.qrRequest = -1;
+            root.qrImage = image;
+            root.formMessage = error;
+            if (image) qrDialog.open();
         }
         function onSavedPasswordRead(requestId, password, error) {
             if (requestId !== root.passwordRequest || !root.visible) return;
@@ -91,21 +213,30 @@ Item {
             root.formMessage = error;
         }
         function onOperationFinished(operation, ok, message) {
+            if (operation === "status" && radioCheck.running) {
+                radioCheck.stop();
+                if (ok && root.visible && root.canTurnOffWifi) {
+                    Networking.wifiEnabled = false;
+                    Hotspot.wifiEnabledByAttempt = false;
+                }
+            }
             if (operation === "read-password" && root.passwordRequest >= 0) {
                 root.hidePassword();
                 root.formMessage = message;
             }
+            if (operation === "share-qr") root.hideQr();
             if (operation !== "configure") return;
             root.formMessage = ok
                 ? qsTr("Profile saved in NetworkManager.")
                 : String(message || qsTr("The profile could not be saved."));
             if (ok) {
-                root.passwordText = "";
-                root.hidePassword();
+                root.draftEdited = false;
+                root.loadProfile();
             }
         }
         function onConfirmationRequiredChanged() {
             if (Hotspot.confirmationRequired) conflictDialog.open();
+            else if (!conflictDialog.radioOff && conflictDialog.visible) conflictDialog.close();
         }
     }
 
@@ -119,7 +250,7 @@ Item {
         ColumnLayout {
             id: hotspotContent
             width: scroll.availableWidth
-            spacing: 14
+            spacing: 10
 
             Rectangle {
                 Layout.fillWidth: true
@@ -147,7 +278,7 @@ Item {
                             Layout.preferredWidth: 8
                             Layout.preferredHeight: 8
                             radius: 4
-                            color: Hotspot.active ? Tokens.accent : Tokens.text_secondary
+                            color: Hotspot.verifiedActive ? Tokens.accent : Tokens.text_secondary
                         }
 
                         ColumnLayout {
@@ -165,10 +296,31 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: Hotspot.tileStatus
+                                text: Hotspot.verifiedActive && !Hotspot.busy ? Hotspot.ssid
+                                    : root.editing && root.unavailableRadio ? qsTr("Check frequency settings")
+                                    : root.editing && root.draftEdited && root.hasChanges ? qsTr("Unsaved changes")
+                                    : Hotspot.tileStatus
                                 color: root.settingsPage ? Tokens.text_secondary : Tokens.text_primary
                                 font.pixelSize: root.settingsPage ? 13 : 14
                                 font.weight: root.settingsPage ? Font.Normal : Font.DemiBold
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !!Hotspot.deviceName
+                                text: {
+                                    const info = Hotspot.stationDetails;
+                                    const parts = [Hotspot.deviceName];
+                                    if (!Hotspot.active || Hotspot.verifiedActive) parts.push(qsTr("WPA2"));
+                                    if (Hotspot.verifiedActive && info.channel) {
+                                        parts.push(info.frequency < 3000 ? qsTr("2.4 GHz") : qsTr("5 GHz"));
+                                        parts.push(qsTr("Ch %1").arg(info.channel));
+                                    }
+                                    return parts.join("  ·  ");
+                                }
+                                color: Tokens.text_secondary
+                                font.pixelSize: 11
                                 wrapMode: Text.Wrap
                                 textFormat: Text.PlainText
                             }
@@ -183,20 +335,20 @@ Item {
 
                         Switch {
                             id: activeSwitch
+                            objectName: "hotspotToggle"
                             width: 44
                             height: 24
                             implicitWidth: 44
                             implicitHeight: 24
                             checked: Hotspot.active
-                            enabled: !Hotspot.busy && (Hotspot.active || Hotspot.canStart)
+                            enabled: !Hotspot.pendingOperation && !Hotspot.busy
+                                && (Hotspot.active || (Hotspot.canStart && !root.hasChanges && !root.validation))
                             Accessible.name: Hotspot.active
                                 ? qsTr("Stop hotspot") : qsTr("Start hotspot")
                             onToggled: {
-                                const target = !Hotspot.active;
                                 checked = Qt.binding(() => Hotspot.active);
-                                if (target !== Hotspot.active) {
-                                    Hotspot.toggle();
-                                }
+                                root.hidePassword();
+                                Hotspot.toggle();
                             }
 
                             indicator: Rectangle {
@@ -228,7 +380,7 @@ Item {
                                         enabled: !Tokens.reduceMotion
                                         onEnabledChanged: if (!enabled && animation?.running)
                                             switchThumb.x = Qt.binding(() => switchThumb.targetX)
-                                        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                        NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
                                     }
                                 }
                             }
@@ -238,17 +390,44 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        visible: Hotspot.errorMessage.length > 0
+                        visible: Hotspot.available && !!Hotspot.upstreamStatus
+                        text: Hotspot.upstreamStatus
+                        color: Hotspot.upstreamAvailable ? Tokens.text_secondary : Tokens.warning
+                        font.pixelSize: root.settingsPage ? 13 : 12
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !Hotspot.active && Hotspot.clientConflict && Hotspot.upstreamAvailable
+                        text: qsTr("Starting will disconnect Wi-Fi on %1.").arg(Hotspot.deviceName)
+                        color: Tokens.warning
+                        font.pixelSize: root.settingsPage ? 13 : 12
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: Hotspot.errorMessage.length > 0 && Hotspot.errorMessage !== root.formMessage
                         text: Hotspot.errorMessage
-                        color: Tokens.text_secondary
+                        color: Tokens.danger
                         font.pixelSize: root.settingsPage ? 13 : 11
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                     }
+                    RoundedButton {
+                        visible: root.canTurnOffWifi
+                        enabled: !Hotspot.busy && !Hotspot.pendingOperation
+                        text: qsTr("Turn Wi-Fi off…")
+                        onClicked: {
+                            conflictDialog.radioOff = true;
+                            conflictDialog.open();
+                        }
+                    }
 
                     Text {
                         Layout.fillWidth: true
-                        visible: !Hotspot.profileConfigured && !Hotspot.active
+                        visible: !Hotspot.profileConfigured && !Hotspot.active && Hotspot.canConfigure
                         text: qsTr("Save a network name and WPA2 password before starting.")
                         color: Tokens.text_secondary
                         font.pixelSize: root.settingsPage ? 13 : 11
@@ -271,36 +450,52 @@ Item {
                     id: configurationContent
                     anchors.fill: parent
                     anchors.margins: 12
-                    spacing: 9
+                    spacing: 8
 
                     Text {
-                        text: root.settingsPage ? qsTr("Hotspot profile") : qsTr("Network settings")
+                        text: Hotspot.active ? qsTr("Share Wi-Fi") : root.settingsPage ? qsTr("Hotspot profile") : qsTr("Network settings")
                         color: Tokens.text_primary
                         font.pixelSize: 14
                         font.weight: Font.DemiBold
                     }
 
-                    Text {
-                        text: qsTr("Network name")
-                        color: Tokens.text_secondary
-                        font.pixelSize: root.settingsPage ? 13 : 11
-                        font.weight: Font.Medium
+                    RowLayout {
+                        visible: !Hotspot.active
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: qsTr("Network name")
+                            color: Tokens.text_secondary
+                            font.pixelSize: root.settingsPage ? 13 : 12
+                        }
+                        Text {
+                            text: qsTr("%1/32 bytes").arg(Math.max(0, root.nameBytes))
+                            color: root.nameBytes > 32 || root.nameBytes < 1 ? Tokens.danger : Tokens.text_secondary
+                            font.pixelSize: 11
+                        }
                     }
 
                     TextField {
                         id: ssidField
+                        objectName: "hotspotNameField"
+                        visible: !Hotspot.active
                         Layout.fillWidth: true
                         implicitHeight: 38
                         text: root.networkName
                         placeholderText: qsTr("Network name")
-                        enabled: !Hotspot.active && !Hotspot.busy
+                        placeholderTextColor: Tokens.text_secondary
+                        enabled: root.editing
                         Accessible.name: qsTr("Hotspot network name")
                         color: Tokens.text_primary
                         selectionColor: Tokens.accent
                         selectedTextColor: Tokens.on_accent
                         font.pixelSize: Tokens.textBody
                         leftPadding: Tokens.spaceSm
-                        onTextEdited: root.networkName = text
+                        onTextEdited: {
+                            root.draftEdited = true;
+                            root.networkName = text;
+                            root.formMessage = "";
+                        }
                         background: Rectangle {
                             radius: Tokens.controlRadius
                             color: Tokens.surface
@@ -310,7 +505,7 @@ Item {
                     }
 
                     Text {
-                        text: qsTr("Password")
+                        text: qsTr("WPA2 password")
                         color: Tokens.text_secondary
                         font.pixelSize: root.settingsPage ? 13 : 11
                         font.weight: Font.Medium
@@ -325,18 +520,24 @@ Item {
                         rightPadding: showPassBtn.width + Tokens.spaceSm
                         text: root.savedPassword || root.passwordText
                         placeholderText: Hotspot.profileConfigured
-                            ? (Hotspot.active ? qsTr("Saved password") : qsTr("Leave blank to keep saved password"))
+                            ? (Hotspot.active ? qsTr("Saved password") : qsTr("Blank keeps password"))
                             : qsTr("WPA2 password (8–63 bytes)")
+                        placeholderTextColor: Tokens.text_secondary
                         echoMode: root.revealPassword ? TextInput.Normal : TextInput.Password
                         passwordMaskDelay: 0
                         inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-                        readOnly: Hotspot.active || Hotspot.busy || root.savedPassword.length > 0
+                        readOnly: !root.editing || root.savedPassword.length > 0
                         Accessible.name: qsTr("Hotspot password")
                         color: Tokens.text_primary
                         selectionColor: Tokens.accent
                         selectedTextColor: Tokens.on_accent
                         font.pixelSize: Tokens.textBody
-                        onTextEdited: root.passwordText = text
+                        onTextEdited: {
+                            root.draftEdited = true;
+                            root.passwordText = text;
+                            root.formMessage = "";
+                        }
+                        onAccepted: if (saveProfileBtn.enabled && saveProfileBtn.visible) root.saveProfile()
                         background: Rectangle {
                             radius: Tokens.controlRadius
                             color: Tokens.surface
@@ -376,24 +577,162 @@ Item {
                         }
                     }
 
+                    Text {
+                        visible: root.chooseAdapter
+                        text: qsTr("Hotspot adapter")
+                        color: Tokens.text_secondary
+                        font.pixelSize: 12
+                    }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        visible: root.chooseAdapter
+                        columns: 2
+                        Repeater {
+                            model: Hotspot.adapters
+                            delegate: RoundedButton {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
+                                horizontalPadding: 3
+                                implicitHeight: 32
+                                highlighted: checked && enabled
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checkable: true
+                                Accessible.checked: checked
+                                required property var modelData
+                                text: modelData.client ? qsTr("%1 · In use").arg(modelData.name) : modelData.name
+                                Accessible.name: qsTr("Hotspot adapter %1").arg(text)
+                                checked: root.selectedAdapter === modelData.name
+                                enabled: root.editing
+                                onClicked: {
+                                    if (checked) return;
+                                    root.draftEdited = true;
+                                    root.selectedAdapter = modelData.name;
+                                    root.selectedBand = "";
+                                    root.selectedChannel = 0;
+                                    root.formMessage = "";
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        visible: !Hotspot.active
+                        text: qsTr("Frequency band")
+                        color: Tokens.text_secondary
+                        font.pixelSize: root.settingsPage ? 13 : 12
+                    }
                     RowLayout {
                         Layout.fillWidth: true
+                        visible: !Hotspot.active
+                        spacing: 5
+                        Repeater {
+                            model: ["", "bg", "a"]
+                            delegate: RoundedButton {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
+                                horizontalPadding: 3
+                                implicitHeight: 32
+                                highlighted: checked && enabled
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checkable: true
+                                Accessible.checked: checked
+                                required property string modelData
+                                objectName: "hotspotBand-" + (modelData || "auto")
+                                text: modelData === "a" ? qsTr("5 GHz") : modelData === "bg" ? qsTr("2.4 GHz") : qsTr("Auto")
+                                Accessible.name: qsTr("Hotspot band %1").arg(text)
+                                checked: root.selectedBand === modelData
+                                enabled: root.editing && root.bandAvailable(modelData)
+                                onClicked: {
+                                    if (checked) return;
+                                    root.draftEdited = true;
+                                    root.selectedBand = modelData;
+                                    // Avoid a blocked default channel when the driver reports safer options.
+                                    const options = root.channels?.[modelData];
+                                    root.selectedChannel = options?.length && !options.includes(modelData === "a" ? 36 : 1)
+                                        ? options[0] : 0;
+                                    root.formMessage = "";
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        visible: channelGrid.visible
+                        text: qsTr("Channel")
+                        color: Tokens.text_secondary
+                        font.pixelSize: root.settingsPage ? 13 : 12
+                    }
+                    GridLayout {
+                        id: channelGrid
+                        visible: !Hotspot.active && !!root.selectedBand && root.bandAvailable(root.selectedBand)
+                            && (root.channelChoices.length > 0 || root.selectedChannel !== 0)
+                        Layout.fillWidth: true
+                        columns: Math.min(root.channelChoices.length + 1, Math.max(4, Math.floor(width / 48)))
+                        columnSpacing: 4
+                        rowSpacing: 4
+                        Repeater {
+                            model: [0].concat(root.channelChoices)
+                            delegate: RoundedButton {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredWidth: 1
+                                horizontalPadding: 3
+                                implicitHeight: 32
+                                highlighted: checked && enabled
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checkable: true
+                                Accessible.checked: checked
+                                required property int modelData
+                                objectName: "hotspotChannel-" + modelData
+                                text: modelData ? String(modelData) : qsTr("Auto")
+                                Accessible.name: qsTr("Hotspot channel %1").arg(text)
+                                checked: root.selectedChannel === modelData
+                                enabled: root.editing
+                                onClicked: {
+                                    root.draftEdited = true;
+                                    root.selectedChannel = modelData;
+                                    root.formMessage = "";
+                                }
+                            }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: !Hotspot.active || Hotspot.qrAvailable || !!root.formMessage
                         spacing: 8
 
                         Text {
                             Layout.fillWidth: true
-                            text: root.formMessage
-                            color: Tokens.text_secondary
-                            font.pixelSize: root.settingsPage ? 12 : 10
+                            Layout.minimumWidth: 0
+                            text: !Hotspot.active && root.validation && Hotspot.canConfigure ? root.validation
+                                : root.formMessage || (Hotspot.active ? qsTr("Scan to join") :
+                                    root.hasChanges && Hotspot.canConfigure ? qsTr("Save before starting")
+                                    : root.editing && !root.bandAvailable("a") ? qsTr("5 GHz unavailable") : "")
+                            color: root.validation && !Hotspot.active && (root.draftEdited || root.unavailableRadio)
+                                ? Tokens.warning : Tokens.text_secondary
+                            font.pixelSize: root.settingsPage ? 12 : 11
                             wrapMode: Text.Wrap
+                            textFormat: Text.PlainText
+                        }
+
+                        RoundedButton {
+                            objectName: "hotspotShareQr"
+                            visible: Hotspot.verifiedActive && Hotspot.qrAvailable
+                            enabled: !Hotspot.pendingOperation
+                            text: qsTr("Show QR code")
+                            highlighted: true
+                            onClicked: root.shareQr()
                         }
 
                         RoundedButton {
                             id: saveProfileBtn
+                            objectName: "hotspotSave"
+                            visible: !Hotspot.active
                             implicitHeight: 32
                             implicitWidth: 110
                             text: qsTr("Save settings")
-                            enabled: !Hotspot.active && !Hotspot.busy && Hotspot.canConfigure
+                            enabled: root.editing && !Hotspot.pendingOperation && !root.validation && root.hasChanges
                             Accessible.name: qsTr("Save hotspot profile")
                             onClicked: root.saveProfile()
                             contentItem: Text {
@@ -406,6 +745,7 @@ Item {
                             }
                             background: Rectangle {
                                 radius: Tokens.controlRadius
+                                border.color: saveProfileBtn.visualFocus ? Tokens.focus_ring : "transparent"
                                 color: saveProfileBtn.enabled
                                     ? (saveProfileBtn.hovered ? Qt.darker(Tokens.accent, 1.1) : Tokens.accent)
                                     : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.2)
@@ -417,7 +757,7 @@ Item {
 
             Rectangle {
                 Layout.fillWidth: true
-                visible: Hotspot.active
+                visible: Hotspot.verifiedActive
                 implicitHeight: activeContent.implicitHeight + 24
                 radius: root.settingsPage ? 9 : 12
                 color: root.settingsPage ? Tokens.surface_low : Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g,
@@ -432,44 +772,106 @@ Item {
                     anchors.margins: 12
                     spacing: 7
 
-                    Text {
-                        text: root.settingsPage ? qsTr("Active connection") : qsTr("ACTIVE DETAILS")
-                        color: Tokens.text_secondary
-                        font.pixelSize: root.settingsPage ? 12 : 10
-                        font.weight: Font.DemiBold
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: root.clients ? qsTr("Connected devices (%1)").arg(root.clients.length) : qsTr("Connected devices")
+                            color: Tokens.text_primary
+                            font.pixelSize: 13
+                            font.weight: Font.DemiBold
+                            wrapMode: Text.Wrap
+                        }
+                        RoundedButton {
+                            text: qsTr("Refresh")
+                            Accessible.name: qsTr("Refresh connected devices")
+                            enabled: !Hotspot.pendingOperation
+                            onClicked: root.refreshDetails()
+                        }
                     }
-
                     Text {
                         Layout.fillWidth: true
-                        text: qsTr("Network: %1").arg(Hotspot.ssid || qsTr("Unavailable"))
-                        color: Tokens.text_primary
+                        visible: !root.clients?.length
+                        text: Hotspot.pendingOperation === "status" ? qsTr("Checking devices…")
+                            : root.clients ? qsTr("No devices connected.") : qsTr("Device list unavailable on this adapter.")
+                        color: Tokens.text_secondary
                         font.pixelSize: 12
                         wrapMode: Text.Wrap
                     }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("Adapter: %1").arg(Hotspot.deviceName || qsTr("Unknown"))
-                        color: Tokens.text_primary
-                        font.pixelSize: 12
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: qsTr("Security: %1").arg(Hotspot.security || qsTr("Unverified"))
-                        color: Tokens.text_primary
-                        font.pixelSize: 12
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: Hotspot.upstreamStatus
-                        color: Tokens.text_secondary
-                        font.pixelSize: root.settingsPage ? 13 : 11
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
+                    Repeater {
+                        model: root.clients ?? []
+                        delegate: RowLayout {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: modelData.ip || qsTr("IP unavailable")
+                                    color: Tokens.text_primary
+                                    font.pixelSize: 12
+                                    textFormat: Text.PlainText
+                                }
+                                Text {
+                                    text: modelData.mac
+                                    color: Tokens.text_secondary
+                                    font.pixelSize: 11
+                                    textFormat: Text.PlainText
+                                }
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignRight
+                                text: modelData.signal == null ? "" : qsTr("%1 dBm").arg(modelData.signal)
+                                color: Tokens.text_secondary
+                                font.pixelSize: 11
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    Dialog {
+        id: qrDialog
+        parent: root
+        anchors.centerIn: parent
+        width: Math.max(0, Math.min(280, parent.width - 16, parent.height - 104))
+        padding: 14
+        modal: true
+        onClosed: {
+            root.hideQr();
+            if (root.visible && Hotspot.verifiedActive) Qt.callLater(root.refreshDetails);
+        }
+        background: Rectangle { color: Tokens.surface; radius: 14; border.color: Tokens.menuLine }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true
+                text: Hotspot.ssid
+                font.pixelSize: 14
+                font.weight: Font.DemiBold
+                color: Tokens.text_primary
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                textFormat: Text.PlainText
+            }
+            Image {
+                Layout.fillWidth: true
+                Layout.preferredHeight: qrDialog.availableWidth
+                Layout.minimumWidth: 0
+                source: root.qrImage
+                cache: false
+                smooth: false
+                fillMode: Image.PreserveAspectFit
+                Accessible.name: qsTr("Scan to join the hotspot")
+            }
+            RoundedButton {
+                Layout.alignment: Qt.AlignHCenter
+                text: qsTr("Hide QR code")
+                onClicked: root.hideQr()
             }
         }
     }
@@ -480,13 +882,16 @@ Item {
         anchors.centerIn: parent
         width: Math.min(312, parent.width - 16)
         modal: true
-        title: qsTr("Wi-Fi connection may be interrupted")
+        property bool radioOff: false
+        readonly property bool enableRadio: !radioOff && Hotspot.confirmationReason === "enable-radio"
+        onAboutToShow: restoreWifi.checked = false
+        title: radioOff ? qsTr("Turn Wi-Fi off?") : enableRadio ? qsTr("Turn Wi-Fi on?") : qsTr("Disconnect Wi-Fi?")
         standardButtons: Dialog.NoButton
         padding: 16
 
         background: Rectangle {
             radius: 14
-            color: Qt.rgba(Tokens.surface.r, Tokens.surface.g, Tokens.surface.b, 0.96)
+            color: Tokens.surface
             border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.35)
             border.width: 1
         }
@@ -504,15 +909,39 @@ Item {
             }
         }
 
-        contentItem: Text {
-            width: conflictDialog.availableWidth
-            text: qsTr("Starting the hotspot on %1 may disconnect its active Wi-Fi client. If that client is the upstream, shared internet will be unavailable until another IPv4 default route is active. The saved client profile remains in NetworkManager.")
-                .arg(Hotspot.deviceName || qsTr("this adapter"))
-            color: Tokens.text_secondary
-            font.pixelSize: 11
-            lineHeight: 1.25
-            wrapMode: Text.Wrap
-            textFormat: Text.PlainText
+        contentItem: ColumnLayout {
+            spacing: 8
+            Text {
+                Layout.fillWidth: true
+                text: conflictDialog.radioOff
+                    ? qsTr("Wi-Fi is on. Turn it off for all adapters? This stops automatic connections until you turn Wi-Fi back on.")
+                    : conflictDialog.enableRadio
+                    ? qsTr("Starting the hotspot turns on Wi-Fi for all adapters. If startup fails, Wi-Fi stays on by default.")
+                    : Hotspot.upstreamAvailable
+                    ? qsTr("Starting the hotspot will disconnect Wi-Fi on %1. Another network currently provides an Internet route.").arg(Hotspot.deviceName)
+                    : qsTr("Starting the hotspot will disconnect Wi-Fi on %1. Devices can connect locally but will have no Internet access.").arg(Hotspot.deviceName)
+                color: Tokens.text_secondary
+                font.pixelSize: 11
+                lineHeight: 1.25
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+            }
+
+            CheckBox {
+                id: restoreWifi
+                Layout.fillWidth: true
+                visible: conflictDialog.enableRadio
+                text: qsTr("Turn Wi-Fi back off if startup fails and every Wi-Fi adapter is idle.")
+                contentItem: Text {
+                    text: restoreWifi.text
+                    leftPadding: restoreWifi.indicator.width + restoreWifi.spacing
+                    verticalAlignment: Text.AlignVCenter
+                    color: Tokens.text_primary
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                }
+            }
         }
 
         footer: Item {
@@ -528,7 +957,7 @@ Item {
                     implicitHeight: 30
                     implicitWidth: 68
                     text: qsTr("Cancel")
-                    Accessible.name: qsTr("Cancel starting hotspot")
+                    Accessible.name: conflictDialog.radioOff ? qsTr("Keep Wi-Fi on") : qsTr("Cancel starting hotspot")
                     onClicked: conflictDialog.reject()
                     contentItem: Text {
                         text: cancelConflictBtn.text
@@ -552,8 +981,8 @@ Item {
                     id: confirmConflictBtn
                     implicitHeight: 30
                     implicitWidth: 96
-                    text: qsTr("Start Hotspot")
-                    Accessible.name: qsTr("Confirm and start hotspot")
+                    text: conflictDialog.radioOff ? qsTr("Turn off") : qsTr("Start Hotspot")
+                    Accessible.name: conflictDialog.radioOff ? qsTr("Confirm turning Wi-Fi off") : qsTr("Confirm and start hotspot")
                     onClicked: conflictDialog.accept()
                     contentItem: Text {
                         text: confirmConflictBtn.text
@@ -573,7 +1002,17 @@ Item {
             }
         }
 
-        onAccepted: Hotspot.confirmStart()
-        onRejected: Hotspot.cancelConfirmation()
+        onAccepted: {
+            if (radioOff) {
+                // Only a new, explicit decision may change the global radio.
+                // Recheck every adapter before using the normal Wi-Fi control.
+                root.confirmRadioOff();
+            } else Hotspot.confirmStart(enableRadio && restoreWifi.checked);
+            radioOff = false;
+        }
+        onRejected: {
+            if (!radioOff && Hotspot.confirmationRequired) Hotspot.cancelConfirmation();
+            radioOff = false;
+        }
     }
 }

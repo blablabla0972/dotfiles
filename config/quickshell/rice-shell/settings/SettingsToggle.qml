@@ -7,8 +7,17 @@ import "Registry.js" as Registry
 
 Switch {
     id: toggle
+    // Keep the control visually steady while its preference write is in flight.
+    property bool pending: false
     implicitHeight: 42
+    // Keep the pointer hitbox as wide as the indicator. Without this, a
+    // textless Switch can collapse to a few pixels while its indicator paints
+    // outside the clickable item.
+    implicitWidth: Math.max(indicator?.implicitWidth ?? 0, contentItem?.implicitWidth ?? 0)
+        + (text.length ? spacing : 0) + leftPadding + rightPadding
     hoverEnabled: true
+    // Mouse clicks should not move the keyboard focus ring or disturb the row.
+    focusPolicy: Qt.TabFocus
     spacing: Tokens.spaceMd
     padding: Tokens.spaceXs
 
@@ -20,10 +29,10 @@ Switch {
         implicitWidth: 44
         implicitHeight: 24
         radius: height / 2
-        color: toggle.checked ? Tokens.accent : toggle.hovered ? Tokens.hoverFill : Tokens.surface_high
-        opacity: toggle.enabled ? 1 : 0.48
-        border.color: toggle.checked ? color : Registry.readable(
-            Qt.tint(Tokens.outline, Qt.alpha(Tokens.text_secondary, 0.55)), color, 3)
+        color: toggle.checked ? Tokens.accent
+            : Qt.tint(Tokens.cardFill, Qt.alpha(Tokens.text_primary, Tokens.dark ? 0.40 : 0.52))
+        opacity: toggle.enabled || toggle.pending ? 1 : 0.48
+        border.color: toggle.enabled && toggle.hovered ? Tokens.panelLine : "transparent"
 
         Rectangle {
             anchors.fill: parent
@@ -36,12 +45,12 @@ Switch {
         }
 
         Rectangle {
-            x: toggle.checked !== toggle.mirrored ? parent.width - width - 4 : 4
+            x: toggle.checked !== toggle.mirrored ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: width
-            radius: width / 2
-            color: Registry.readable(toggle.checked ? Tokens.on_accent : Tokens.text_secondary, parent.color, 3)
+            width: 18
+            height: 18
+            radius: height / 2
+            color: Registry.readable(toggle.checked ? Tokens.on_accent : Qt.color("white"), parent.color, 3)
         }
     }
 

@@ -36,6 +36,10 @@ local function title_hash(title)
     return hash
 end
 
+local function pixel(value)
+    return math.floor(value + 0.5)
+end
+
 -- One coherent view, including the PID for transient CWD resolution.
 local function dump()
     local rows = { "rice-capture-v2\t" .. signature }
@@ -47,7 +51,7 @@ local function dump()
             local special = monitor.active_special_workspace
             rows[#rows + 1] = table.concat({ "M", field(monitor.name), workspace_selector(workspace),
                 monitor.focused and 1 or 0, special and workspace_selector(special) or "",
-                math.floor(width / monitor.scale + 0.5), math.floor(height / monitor.scale + 0.5),
+                pixel(width / monitor.scale), pixel(height / monitor.scale),
                 title_hash(monitor.description or "") }, "\t")
         end
     end
@@ -58,8 +62,8 @@ local function dump()
             and not app:lower():find("quickshell", 1, true) then
             rows[#rows + 1] = table.concat({
                 "W", field(app), title_hash(w.initial_title), workspace_selector(w.workspace),
-                field(w.monitor.name), w.at.x - w.monitor.x, w.at.y - w.monitor.y,
-                w.size.x, w.size.y, w.floating and 1 or 0, w.pinned and 1 or 0,
+                field(w.monitor.name), pixel(w.at.x - w.monitor.x), pixel(w.at.y - w.monitor.y),
+                pixel(w.size.x), pixel(w.size.y), w.floating and 1 or 0, w.pinned and 1 or 0,
                 w.fullscreen, w.fullscreen_client, w.active and 1 or 0, w.pid,
             }, "\t")
         end
@@ -98,7 +102,11 @@ local function schedule()
         if not stopping and opted_in() then hl.exec_cmd(helper .. " --checkpoint") end
     end, { timeout = 5000, type = "oneshot" })
 end
-for _, event in ipairs({ "window.open", "window.move_to_workspace", "window.fullscreen", "window.pin",
+hl.on("window.open", function()
+    closing = nil
+    schedule()
+end)
+for _, event in ipairs({ "window.move_to_workspace", "window.fullscreen", "window.pin",
         "window.update_state", "monitor.layout_changed", "workspace.move_to_monitor",
         "workspace.active", "workspace.special_active" }) do
     hl.on(event, schedule)

@@ -20,10 +20,10 @@ class NotificationCenterTest(unittest.TestCase):
                 (base / folder).mkdir()
 
             source = CENTER_QML.read_text()
-            self.assertEqual(source.count("textFormat: Text.PlainText"), 3)
+            self.assertEqual(source.count("textFormat: Text.PlainText"), 4)
             self.assertIn("id: notificationList", source)
             (base / "dashboard/NotificationCenter.qml").write_text(
-                source.replace("    ColumnLayout {", "    readonly property alias probeCount: notificationList.count\n\n    ColumnLayout {", 1)
+                source.replace("    ColumnLayout {", "    readonly property alias probeList: notificationList\n\n    ColumnLayout {", 1)
             )
             (base / "theme/qmldir").write_text("singleton Tokens 1.0 Tokens.qml\n")
             (base / "theme/Tokens.qml").write_text(
@@ -49,6 +49,9 @@ QtObject {
             from qml_fixture import offline_material, copy_component
             offline_material(base)
             copy_component(base, "dashboard/AlertButton.qml")
+            copy_component(base, "settings/Registry.js")
+            copy_component(base, "services/NotificationPolicy.js")
+            copy_component(base, "launcher/LauncherSearch.js")
             (base / "Main.qml").write_text('''import QtQuick
 import "./dashboard"
 import "./services"
@@ -60,13 +63,30 @@ Window {
     Timer {
         interval: 160; running: true
         onTriggered: {
-            if (center.probeCount !== 2) {
+            if (center.probeList.count !== 3) {
                 console.error("NOTIFICATION_CENTER_FAIL: list did not display two alerts");
                 Qt.exit(1);
                 return;
             }
+            const group = center.probeList.itemAtIndex(0);
+            if (!group) {
+                console.error("NOTIFICATION_CENTER_FAIL: app group delegate is missing");
+                Qt.exit(1);
+                return;
+            }
+            center.expandedGroups = { "app:inbox": true };
+            DesktopControls.notificationHistory = [
+                { id: 3, summary: "Later", body: "Three", appName: "Inbox", time: "12:02", actions: [] },
+                ...DesktopControls.notificationHistory
+            ];
+            center.probeList.forceLayout();
+            if (center.probeList.count !== 4 || center.probeList.itemAtIndex(0) !== group) {
+                console.error("NOTIFICATION_CENTER_FAIL: arrival rebuilt or collapsed the app group");
+                Qt.exit(1);
+                return;
+            }
             DesktopControls.clearNotificationHistory();
-            if (center.probeCount !== 0) {
+            if (center.probeList.count !== 0) {
                 console.error("NOTIFICATION_CENTER_FAIL: clear did not empty the list");
                 Qt.exit(1);
                 return;

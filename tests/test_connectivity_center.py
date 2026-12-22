@@ -114,6 +114,19 @@ assert.equal(registry.validRoute("bluetooth#bluetooth#%E0%A4%A"), false);
                     if (center.handleEscape() !== false || closeRequests !== 0)
                         return fail("idle Wi-Fi Escape should pass through to the owner");
                     center.compactMenu = true;
+                    center.vpnState = "inactive";
+                    if (findObject(center, o => o.visible && String(o.text).includes("NetworkManager VPN")))
+                        return fail("inactive VPN should not displace the Wi-Fi title");
+                    center.vpnState = "active";
+                    if (!findObject(center, o => o.visible && String(o.text).includes("VPN active")))
+                        return fail("active VPN must remain visible");
+                    if (findObject(wifiPage, o => o.visible && o.text === "Internet"))
+                        return fail("global connectivity should not look like a Wi-Fi connection");
+                    const advanced = findObject(wifiPage, o => o.visible && o.objectName === "wifiCompactAdvanced");
+                    if (!advanced) return fail("missing advanced network shortcut");
+                    advanced.click();
+                    if (closeRequests !== 1) return fail("release focus before using the external editor");
+                    closeRequests = 0;
                     const hotspotSettings = findObject(wifiPage,
                         object => object.objectName === "wifiCompactHotspotSettings");
                     if (!hotspotSettings || !hotspotSettings.visible) return fail("Hotspot Settings shortcut is missing");
@@ -163,7 +176,11 @@ assert.equal(registry.validRoute("bluetooth#bluetooth#%E0%A4%A"), false);
                 encoding="utf-8",
             )
     
+            editor = temporary / "nm-connection-editor"
+            editor.write_text("#!/bin/sh\ntouch \"$XDG_RUNTIME_DIR/editor-opened\"\n")
+            editor.chmod(0o700)
             environment = os.environ.copy()
+            environment["PATH"] = str(temporary) + os.pathsep + environment["PATH"]
             for key in ("DBUS_STARTER_ADDRESS", "DBUS_STARTER_BUS_TYPE"):
                 environment.pop(key, None)
             environment.update(
@@ -188,6 +205,7 @@ assert.equal(registry.validRoute("bluetooth#bluetooth#%E0%A4%A"), false);
                 check=False,
             )
     
+            self.assertTrue((runtime / "editor-opened").exists(), completed.stderr)
         output = completed.stdout + completed.stderr
         errors = "\n".join(
             line

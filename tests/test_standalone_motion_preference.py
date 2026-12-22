@@ -5,9 +5,10 @@ import subprocess
 import tempfile
 import unittest
 
-from qml_fixture import copy_component, isolated_qs_env
+from qml_fixture import copy_component, isolated_qs_env, requires_quickshell
 
 
+@requires_quickshell
 class StandaloneMotionPreferenceTest(unittest.TestCase):
     def test_initial_value_and_atomic_preference_replacement(self):
         with tempfile.TemporaryDirectory(prefix="rice-standalone-motion-") as directory:

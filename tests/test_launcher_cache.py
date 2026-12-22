@@ -128,12 +128,81 @@ ShellRoot {
 @unittest.skipUnless(shutil.which("qs") and os.environ.get("WAYLAND_DISPLAY"),
                      "requires Quickshell and a live Wayland session")
 class LauncherCacheTests(unittest.TestCase):
+    def test_failed_and_stale_launch_preserve_current_query_and_history(self):
+        launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name in ("launcher", "theme", "settings", "services"):
+                (base / name).symlink_to(launcher.parent / name, target_is_directory=True)
+            (base / "systemd-run").write_text("#!/bin/sh\nsleep .15\nexit 124\n")
+            (base / "systemd-run").chmod(0o755)
+            qml = base / "check.qml"
+            qml.write_text("""
+import QtQuick
+import Quickshell
+import "launcher"
+ShellRoot {
+    LauncherStore { id: state }
+    Launcher { id: panel; targetScreen: Quickshell.screens[0]; store: state; reduceMotion: true }
+    Timer {
+        interval: 25; repeat: true; running: true
+        property int phase: 0
+        property int waitTicks: 0
+        onTriggered: {
+            if (!state.ready) return;
+            if (phase === 0) {
+                panel.toggle();
+                panel.searchText = "Tiếng Việt";
+                panel.launchApp({id:"missing", command:["nonexistent-rice-probe"], execute() {}});
+                // A late window match can change selection without changing the query.
+                panel.selectedKey = "windows:fixture";
+                panel.syncSelection();
+                phase++;
+                return;
+            }
+            if (panel.closing || !panel.visible || state.recents.length) { Qt.exit(3); return; }
+            if (phase === 1 && panel.feedback.includes("Could not launch")) {
+                if (panel.searchText !== "Tiếng Việt") { Qt.exit(4); return; }
+                panel.executeCommand("true");
+                phase++;
+            } else if (phase === 2 && panel.feedback.includes("Could not start the terminal")) {
+                panel.launchApp({id:"slow", command:["/bin/true"], execute() {}});
+                panel.searchText = "updated query";
+                panel.feedback = "updated feedback";
+                phase++;
+            } else if (phase === 3 && ++waitTicks >= 24) {
+                if (panel.feedback !== "updated feedback" || panel.searchText !== "updated query") { Qt.exit(7); return; }
+                waitTicks = 0;
+                panel.launchApp({id:"late", command:["/bin/true"], execute() {}});
+                panel.dismiss();
+                panel.toggle();
+                panel.searchText = "new query";
+                panel.feedback = "new session";
+                phase++;
+            } else if (phase === 4 && ++waitTicks >= 24) {
+                if (panel.feedback !== "new session" || panel.searchText !== "new query") { Qt.exit(5); return; }
+                console.log("LAUNCH_FAILURE_OK");
+                Qt.quit();
+            }
+        }
+    }
+    Timer { interval: 4000; running: true; onTriggered: { console.error(panel.feedback); Qt.exit(6); } }
+}
+""")
+            env = dict(os.environ, XDG_STATE_HOME=tmp, XDG_DATA_HOME=tmp, XDG_DATA_DIRS=tmp,
+                       TERMINAL="nonexistent-rice-terminal", PATH=tmp + ":" + os.environ["PATH"])
+            run = subprocess.run(["qs", "--no-color", "-p", str(qml)], env=env,
+                                 capture_output=True, text=True, timeout=8)
+            output = run.stdout + run.stderr
+            self.assertEqual(run.returncode, 0, output[-2400:])
+            self.assertIn("LAUNCH_FAILURE_OK", output)
+
     def test_reused_rows_never_overlap_when_files_arrive_late(self):
         launcher = Path(__file__).resolve().parents[1] / "config/quickshell/rice-shell/launcher"
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copytree(launcher, root / "launcher")
-            for component in ("theme", "settings"):
+            for component in ("theme", "settings", "services"):
                 (root / component).symlink_to(launcher.parent / component, target_is_directory=True)
             path = root / "launcher/Launcher.qml"
             source = path.read_text().replace("PanelWindow {", "Window {", 1).replace("import Quickshell.Wayland\n", "")
@@ -223,6 +292,18 @@ import Quickshell
 import "./launcher"
 ShellRoot {
     LauncherStore { id: testStore }
+    Timer {
+        id: awaitLaunch
+        interval: 25; repeat: true
+        property int attempts: 0
+        onTriggered: {
+            if (testStore.recents[0] === "local-settings") Qt.quit();
+            else if (++attempts > 100) {
+                console.error("LAUNCHER_FAIL start acknowledgment missing: " + launcher.feedback);
+                Qt.exit(1);
+            }
+        }
+    }
     Launcher { id: launcher; targetScreen: Quickshell.screens[0]; store: testStore }
     Timer {
         interval: 150; running: true
@@ -262,7 +343,7 @@ ShellRoot {
             if (launcher.filteredApps.length !== 1 || launcher.filteredApps[0].kind !== "command"
                 || launcher.filteredApps[0].command !== "echo test") errors.push("command mode");
             console.log(errors.length ? "LAUNCHER_FAIL " + errors.join("; ") : "LAUNCHER_PASS");
-            Qt.quit();
+            awaitLaunch.start();
         }
     }
 }
@@ -270,7 +351,7 @@ ShellRoot {
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "launcher").symlink_to(launcher, target_is_directory=True)
-            for component in ("theme", "settings"):
+            for component in ("theme", "settings", "services"):
                 (root / component).symlink_to(launcher.parent / component, target_is_directory=True)
             path = root / "check.qml"
             path.write_text(source)

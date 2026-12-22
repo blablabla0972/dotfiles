@@ -64,13 +64,18 @@ class LauncherInputTests(unittest.TestCase):
                 property var launcher
                 property var sources
                 function captureOrigin() {}
-                function canPreview(item) { return false; }
+                function startApplication(context, id) {
+                    launcher.launches++;
+                    if (!id) launcher.terminalCommand = context.command[context.command.length - 1];
+                    launcher.dismiss();
+                }
+                function canPreview(item) { return !!item && launcher.allowPreview; }
                 function primaryLabel(item) { return "Open"; }
                 function activate(item) {
                     if (item.kind === "calculator") launcher.copyResultRequested(item.value, item.expression);
                 }
                 function entries(app) {
-                    return [{kind: "desktop-action", id: "app-open", name: "Open " + app.name,
+                    return [{kind: "desktop-action", id: "app-open", name: "Open " + app.name + " Tiếng Việt, đường đi",
                              perform: () => launcher.launchApp(app)},
                             {kind: "desktop-action", id: "app-review", name: "Review item",
                              aliases: "Kiểm tra mục", confirm: true, perform: () => launcher.reviews++},
@@ -85,7 +90,17 @@ class LauncherInputTests(unittest.TestCase):
                 property var result
                 property var exclusions
                 property bool reducedMotion
+                property bool canOpen
+                property int lastPreviewKey
+                function setSelection(rows, index) { result = rows[index]; }
+                function navigateKey(key) {
+                    if (![Qt.Key_PageUp, Qt.Key_PageDown, Qt.Key_Left, Qt.Key_Right].includes(key)) return false;
+                    lastPreviewKey = key;
+                    return true;
+                }
                 signal closed()
+                signal fileChanged(var row)
+                signal openRequested(var row)
             ''',
         }
         for name, properties in components.items():
@@ -94,7 +109,7 @@ class LauncherInputTests(unittest.TestCase):
         colors = ('background', 'surface_high', 'outline', 'accent', 'text_primary', 'text_secondary',
                   'panelFill', 'cardFill', 'panelLine', 'hoverFill', 'selectedFill', 'focus_ring')
         sizes = dict(cardRadius=14, controlRadius=9, panelRadius=20, spaceLg=16, spaceMd=12, spaceSm=8, fastMotion=120,
-                     surfaceMotion=200, textBody=13, textSection=14, textSmall=12, textTitle=20)
+                     popupEnterMotion=165, surfaceMotion=200, textBody=13, textSection=14, textSmall=12, textTitle=20)
         declarations = [f'property color {name}: "#888888"' for name in colors]
         declarations.extend(f'property int {name}: {value}' for name, value in sizes.items())
         declarations.extend(f'property string {name}: "sans-serif"' for name in ('fontFamily', 'iconFamily'))
@@ -117,6 +132,7 @@ class LauncherInputTests(unittest.TestCase):
         source = source.replace('id: launcherWindow', '''id: launcherWindow
     width: 900; height: 760
     property int launches: 0
+    property bool allowPreview: false
     property string nextMotionPose: ""
     function motionPose() {
         const highlight = appList.highlightItem;
@@ -126,10 +142,10 @@ class LauncherInputTests(unittest.TestCase):
             bodyTarget: Math.min(card.availableBodyHeight, card.listHeight),
             openProgress: card.openProgress,
             highlightY: highlight?.y,
-            highlightTarget: row ? row.y + row.topPadding : 0,
+            highlightTarget: row ? row.y + row.topInset : 0,
             visible: visible,
             closing: closing,
-            closeTimer: closeTimer.running,
+            revealing: reveal.running,
             cardEnabled: card.enabled
         });
     }
@@ -177,6 +193,7 @@ class LauncherInputTests(unittest.TestCase):
         function iconPath(name) { return ""; }
     }
 ''', 1)
+        source = source.replace("id: previewLoader", 'id: previewLoader\nobjectName: "previewPane"', 1)
         source = source.replace('id: searchInput', 'id: searchInput\nobjectName: "launcherSearch"', 1)
         source = source.replace('id: card', 'id: card\nobjectName: "launcherCard"', 1)
         source = source.replace('id: appList', 'id: appList\nobjectName: "launcherList"', 1)
@@ -193,6 +210,7 @@ class LauncherInputTests(unittest.TestCase):
 #include <QQmlEngine>
 #include <memory>
 #include <QQuickWindow>
+#include <QInputMethodEvent>
 #include <QQuickItem>
 #include <QTest>
 #include <QJsonObject>
@@ -246,6 +264,116 @@ int main(int argc, char **argv) {
  QTest::qWait(35);
  rows["allAppsInScopeMenu"]=w->property("browseAll").toBool() && search->hasActiveFocus();
  w->setProperty("browseAll",false);
+ auto nativeKey=[&](QEvent::Type type, quint32 scan, Qt::Key key=Qt::Key_Return, bool repeat=false) {
+    auto mods = key==Qt::Key_Enter ? Qt::KeypadModifier : Qt::NoModifier;
+    QKeyEvent event(type,key,mods,scan,0,0,QString(),repeat);
+    QCoreApplication::sendEvent(w,&event);
+ };
+ auto verifyIme=[&](QQuickItem* field) {
+    QInputMethodEvent preedit(QString::fromUtf8("Tiế"), {});
+    int beforeIme = w->property("launches").toInt();
+    const auto category = w->property("selectedCategory");
+    const auto selected = w->property("selectedIndex");
+    for (auto key : {Qt::Key_Return, Qt::Key_Down, Qt::Key_Tab, Qt::Key_Escape}) {
+       QCoreApplication::sendEvent(field, &preedit);
+       if (!field->property("inputMethodComposing").toBool()) return false;
+       QTest::keyClick(w,key);
+       if (w->property("launches").toInt()!=beforeIme || w->property("closing").toBool()
+           || !w->isVisible() || !field->hasActiveFocus() || w->property("selectedCategory")!=category
+           || w->property("selectedIndex")!=selected) return false;
+    }
+    // Fcitx5 Preedit delivers a composing letter release, then commits just
+    // before forwarding the shortcut that ended the word.
+    QInputMethodEvent commit;
+    const QString prefix=field==search ? "kit" : "Open";
+    commit.setCommitString(prefix);
+    for (auto key : {Qt::Key_Return, Qt::Key_Escape, Qt::Key_Down, Qt::Key_Tab}) {
+       QCoreApplication::sendEvent(field, &preedit);
+       QTest::keyRelease(w, Qt::Key_I);
+       QCoreApplication::sendEvent(field, &commit);
+       if (key==Qt::Key_Return) QTest::qWait(550); // delayed Fcitx forwarding
+       QTest::keyClick(w,key);
+       if (field->property("text").toString()!=prefix || w->property("launches").toInt()!=beforeIme
+           || w->property("closing").toBool() || !field->hasActiveFocus()
+           || w->property("selectedCategory")!=category || w->property("selectedIndex")!=selected) return false;
+       field->setProperty("text",QString());
+    }
+    // The last letter can be released after Fcitx has committed the word.
+    // Repeats of the same held key must not escape into the launcher.
+    for (auto key : {Qt::Key_Tab, Qt::Key_Down, Qt::Key_Return}) {
+       QCoreApplication::sendEvent(field, &preedit);
+       QCoreApplication::sendEvent(field, &commit);
+       QTest::keyRelease(w,Qt::Key_I);
+       QTest::keyPress(w,key);
+       QKeyEvent repeatRelease(QEvent::KeyRelease,key,Qt::NoModifier,QString(),true);
+       QKeyEvent repeatPress(QEvent::KeyPress,key,Qt::NoModifier,QString(),true);
+       QCoreApplication::sendEvent(w,&repeatRelease);
+       QCoreApplication::sendEvent(w,&repeatPress);
+       QTest::keyRelease(w,key);
+       if (field->property("text").toString()!=prefix || w->property("launches").toInt()!=beforeIme
+           || w->property("closing").toBool() || !field->hasActiveFocus()
+           || w->property("selectedCategory")!=category || w->property("selectedIndex")!=selected) return false;
+       field->setProperty("text",QString());
+    }
+    // A separate commit key already ended the word. No guard on the next Tab.
+    QCoreApplication::sendEvent(field, &preedit);
+    QTest::keyRelease(w,Qt::Key_I);
+    QCoreApplication::sendEvent(field, &commit);
+    QTest::keyRelease(w,Qt::Key_Space);
+    if (field==search) {
+       QTest::keyClick(w,Qt::Key_Tab);
+       if (w->property("selectedCategory")==category) return false;
+       QTest::keyClick(w,Qt::Key_Backtab);
+    }
+    field->setProperty("text",QString());
+
+    // A forwarded Return can precede the release of the very first letter.
+    // A native pair during commit, mismatched release or stale selection
+    // must never activate a result.
+    for (int scenario=0;scenario<4;++scenario) {
+       QCoreApplication::sendEvent(field, &preedit);
+       QCoreApplication::sendEvent(field, &commit);
+       if (scenario>=2) QTest::qWait(25);
+       nativeKey(QEvent::KeyPress, scenario ? 36 : 0);
+       if (scenario==3) QMetaObject::invokeMethod(w,"cancelConfirmation");
+       nativeKey(QEvent::KeyRelease, scenario==2 ? 0 : 36);
+       if (w->property("launches").toInt()!=beforeIme || w->property("closing").toBool()) return false;
+       field->setProperty("text",QString());
+    }
+
+    // Losing focus must clear the guard even if it returns immediately.
+    QCoreApplication::sendEvent(field, &preedit);
+    QTest::keyRelease(w, Qt::Key_Backspace);
+    QCoreApplication::sendEvent(field, &commit);
+    card->forceActiveFocus();
+    if (field->hasActiveFocus()) return false;
+    field->forceActiveFocus();
+    if (field==search) {
+       QTest::keyClick(w,Qt::Key_Tab);
+       if (w->property("selectedCategory")==category) return false;
+       QTest::keyClick(w,Qt::Key_Backtab);
+    }
+    field->setProperty("text",QString());
+
+    // A candidate can also be committed without a forwarded key or release.
+    // The next independent Tab (search) or Return (actions) must still work.
+    QCoreApplication::sendEvent(field, &preedit);
+    QTest::keyRelease(w, Qt::Key_I);
+    const QString text=QString::fromUtf8("Tiếng Việt, đường đi");
+    commit.setCommitString(text);
+    QCoreApplication::sendEvent(field, &commit);
+    QTest::qWait(1100);
+    const bool ok=field->property("text").toString()==text && !field->property("inputMethodComposing").toBool();
+    if (field == search) {
+        QTest::keyClick(w,Qt::Key_Tab);
+        const bool changed=w->property("selectedCategory")!=category;
+        if (changed) QTest::keyClick(w,Qt::Key_Backtab);
+        field->setProperty("text",QString());
+        if (!changed) return false;
+    }
+    return ok;
+ };
+ rows["imeSearch"]=verifyIme(search);
  auto homeSearchY=search->mapToScene(QPointF()).y();
  auto homeHeight=card->height();
  for(auto key : {Qt::Key_K,Qt::Key_I,Qt::Key_T,Qt::Key_T,Qt::Key_Y}) QTest::keyClick(w,key);
@@ -268,6 +396,8 @@ int main(int argc, char **argv) {
  rows["totalLaunches"]=w->property("launches").toInt();
  open(); QTest::keyClick(w,Qt::Key_K,Qt::ControlModifier); QTest::qWait(25);
  rows["controlKOpensActions"]=!w->property("contextApp").isNull();
+ auto actionField = w->activeFocusItem();
+ rows["imeAction"]=actionField && actionField!=search && verifyIme(actionField);
  QTest::keyClick(w,Qt::Key_Return); QTest::qWait(140);
  rows["contextLaunches"]=w->property("launches").toInt();
  open();QTest::mouseClick(w,Qt::LeftButton,Qt::NoModifier,QPoint(4,4));QTest::qWait(140);
@@ -307,6 +437,26 @@ int main(int argc, char **argv) {
  w->resize(360,640);
  open();
  search=findItem(w->contentItem(),"launcherSearch");
+ w->setProperty("allowPreview",true);
+ QMetaObject::invokeMethod(w,"populateApps");
+ w->setProperty("browseAll",true);
+ w->setProperty("previewOpen",true);
+ QTest::qWait(220);
+ auto pane=findItem(w->contentItem(),"previewPane");
+ rows["portraitPreview"]=pane && pane->height()>=120 && pane->y() >= list->height()
+     && pane->y()+pane->height() <= pane->parentItem()->height();
+ QTest::keyClick(w,Qt::Key_PageDown);
+ rows["previewPageKey"]=pane && pane->property("item").value<QObject *>()
+     && pane->property("item").value<QObject *>()->property("lastPreviewKey").toInt()==Qt::Key_PageDown;
+ QTest::keyClick(w,Qt::Key_Space);
+ rows["previewSpace"]=!w->property("previewOpen").toBool() && w->isVisible();
+ w->setProperty("previewOpen",true);
+ QTest::qWait(30);
+ QTest::keyClick(w,Qt::Key_Escape);
+ rows["previewEscape"]=!w->property("previewOpen").toBool() && w->isVisible();
+ w->setProperty("allowPreview",false);
+ w->setProperty("browseAll",false);
+ w->setProperty("testEntries",w->property("initialApps"));
  search->setProperty("text", "doesnotexistasanapp"); QTest::qWait(30);
  auto empty=findItem(w->contentItem(),"launcherEmpty"); if(!empty) return 5;
  rows["emptyStatusFits"]=empty->isVisible() && empty->y() >= 0
@@ -457,6 +607,33 @@ int main(int argc, char **argv) {
  if (!sampleReduced("normalClosing", "nextClosing", "settledClosing", [&] {
     return !w->isVisible();
  })) return 27;
+ // A mouse candidate commit has no key release. Both Enter keys should
+ // activate once on physical release, including after native repeats.
+ bool waitsForRelease=true,activatedOnce=true;
+ for (auto key : {Qt::Key_Return,Qt::Key_Enter}) {
+    const int beforeCandidate=w->property("launches").toInt();
+    open();
+    QTest::keyClick(w,Qt::Key_K,Qt::ControlModifier);
+    QTest::qWait(25);
+    QInputMethodEvent candidate("rice",{}), accepted;
+    accepted.setCommitString("Open");
+    actionField=w->activeFocusItem();
+    if (!actionField || actionField==search) return 28;
+    QCoreApplication::sendEvent(actionField,&candidate);
+    QTest::keyRelease(w,Qt::Key_E);
+    QCoreApplication::sendEvent(actionField,&accepted);
+    QTest::qWait(30);
+    const quint32 scan=key==Qt::Key_Return ? 36 : 104;
+    nativeKey(QEvent::KeyPress,scan,key);
+    nativeKey(QEvent::KeyRelease,scan,key,true);
+    nativeKey(QEvent::KeyPress,scan,key,true);
+    waitsForRelease &= w->property("launches").toInt()==beforeCandidate;
+    nativeKey(QEvent::KeyRelease,scan,key);
+    QTest::qWait(140);
+    activatedOnce &= w->property("launches").toInt()==beforeCandidate+1;
+ }
+ rows["candidateWaitsForRelease"]=waitsForRelease;
+ rows["candidateActivatedOnce"]=activatedOnce;
  puts(QJsonDocument(rows).toJson(QJsonDocument::Compact).constData());
 }
 '''
@@ -467,11 +644,25 @@ int main(int argc, char **argv) {
         if build.returncode:
             raise AssertionError(build.stderr[-1800:])
         result = subprocess.run([str(base / 'probe'), str(base / 'launcher/main.qml')],
-                                capture_output=True, text=True, env=environment(base), timeout=12)
+                                capture_output=True, text=True, env=environment(base), timeout=16)
         if result.returncode:
             raise AssertionError(f'exit={result.returncode}: {(result.stdout + result.stderr)[-2200:]}')
         cls.rows = json.loads(result.stdout)
         cls.stderr = result.stderr
+
+    def test_preedit_return_does_not_launch_and_vietnamese_commit_survives(self):
+        self.assertTrue(self.rows['imeSearch'])
+        self.assertTrue(self.rows['imeAction'])
+        self.assertTrue(self.rows['candidateWaitsForRelease'])
+        self.assertTrue(self.rows['candidateActivatedOnce'])
+        self.assertEqual(self.rows['totalLaunches'], 2)
+        self.assertEqual(self.rows['contextLaunches'], 3)
+
+    def test_portrait_preview_keeps_both_panes_reachable(self):
+        self.assertTrue(self.rows["portraitPreview"])
+        self.assertTrue(self.rows["previewEscape"])
+        self.assertTrue(self.rows["previewPageKey"])
+        self.assertTrue(self.rows["previewSpace"])
 
     def test_mouse_launch_is_not_swallowed_by_the_scrim(self):
         self.assertTrue(self.rows['changedRowDoesNotLaunch'], self.rows)
@@ -554,9 +745,9 @@ int main(int argc, char **argv) {
 
     def test_reduced_motion_finishes_in_flight_close_on_next_update(self):
         normal = self.rows['normalClosing']
-        self.assertTrue(normal['closeTimer'] and normal['closing'], normal)
+        self.assertTrue(normal['revealing'] and normal['closing'], normal)
         self.assertFalse(normal['cardEnabled'], normal)
         for name in ('nextClosing', 'settledClosing'):
             pose = self.rows[name]
             self.assertEqual(pose['openProgress'], 0, (name, pose))
-            self.assertFalse(pose['closeTimer'] or pose['visible'], (name, pose))
+            self.assertFalse(pose['revealing'] or pose['visible'], (name, pose))

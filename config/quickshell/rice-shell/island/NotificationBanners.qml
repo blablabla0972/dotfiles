@@ -161,7 +161,7 @@ PanelWindow {
                 id: entrance
                 target: card
                 property: "presence"
-                duration: stack.reduceMotion ? 0 : card.closing ? 140 : 225
+                duration: stack.reduceMotion ? 0 : card.closing ? 140 : Tokens.popupEnterMotion
                 easing.type: card.closing ? Easing.OutQuad : Easing.OutCubic
                 onFinished: if (card.closing) {
                     stack.cards = stack.cards.filter(item => item !== card);
@@ -173,7 +173,7 @@ PanelWindow {
                 id: reflow
                 target: card
                 property: "offset"
-                duration: stack.reduceMotion ? 0 : 235
+                duration: stack.reduceMotion ? 0 : Tokens.popupEnterMotion
                 easing.type: Easing.OutCubic
             }
 
@@ -304,7 +304,12 @@ PanelWindow {
                             width: Math.min(implicitWidth, actions.width)
                             horizontalPadding: 10
                             font.pixelSize: Tokens.textSmall
-                            onClicked: card.invoke(modelData.id)
+                            onClicked: {
+                                if (modelData.isReply) {
+                                    DesktopControls.notificationReplyEditorRequested(card.notice.notificationId, modelData.generation);
+                                    stack.dismiss(card);
+                                } else card.invoke(modelData.id);
+                            }
                         }
                     }
                 }

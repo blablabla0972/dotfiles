@@ -87,7 +87,7 @@ Item {
 
     onBtAdapterChanged: {
         root.stopScan();
-        if (root.actionStage === "pair") {
+        if (root.actionStage === "pair" || root.actionStage === "waiting-agent") {
             root.cancelDeviceAction("Bluetooth adapter changed");
         } else if (root.isConnecting) {
             root.finishDeviceAction("");
@@ -106,7 +106,7 @@ Item {
         root.observeAdapterPower();
         if (!root.isPowered) {
             root.stopScan();
-            if (root.actionStage === "pair") {
+            if (root.actionStage === "pair" || root.actionStage === "waiting-agent") {
                 root.cancelDeviceAction("Bluetooth was turned off");
             } else if (root.isConnecting) {
                 root.finishDeviceAction("Bluetooth was turned off");
@@ -229,6 +229,20 @@ Item {
                 listed[existing] = projected;
             }
         }
+        // Dual-mode devices can advertise the same name at different addresses.
+        const names = new Map();
+        for (const entry of listed) {
+            const name = entry.name.trim().toLowerCase();
+            if (!names.has(name)) names.set(name, []);
+            names.get(name).push(entry);
+        }
+        for (const group of names.values()) {
+            const uniqueEnds = new Set(group.map(d => d.mac.slice(-5))).size === group.length;
+            for (const entry of group) {
+                entry.addressHint = group.length === 1 ? "" : uniqueEnds ? entry.mac.slice(-5) : entry.mac;
+                entry.displayName = entry.name + (entry.addressHint ? " · " + entry.addressHint : "");
+            }
+        }
         return listed;
     }
 
@@ -249,7 +263,10 @@ Item {
         if (root.isAdapterBlocked) return qsTr("Blocked");
         if (root.isPowerPending || root.isAdapterTransitioning)
             return root.powerTargetOn ? qsTr("Turning on…") : qsTr("Turning off…");
-        return "";
+        if (!root.isPowered) return qsTr("Off");
+        const count = root.deviceSections.connected.length;
+        if (count) return qsTr("%1 connected").arg(count);
+        return root.isScanning ? qsTr("Searching for devices…") : qsTr("Not connected");
     }
 
     function compactEmptyStateVisible(): bool {
@@ -491,7 +508,7 @@ Item {
         root.activeDeviceRef = entry.deviceRef || null;
         root.activeAdapterRef = entry.adapterRef || null;
         root.activeDeviceMac = entry.mac.trim();
-        root.activeDeviceName = entry.name || entry.mac;
+        root.activeDeviceName = entry.displayName || entry.name || entry.mac;
         root.isConnecting = true;
 
         if (entry.connected) {
@@ -604,11 +621,15 @@ Item {
             root.pairingPromptType = "confirm";
             root.pairingPromptText = "Does " + root.activeDeviceName + " display code " + passkey[1] + "? Confirm only if the codes match.";
         } else {
+            var displayCode = root.freshMatch(/(?:Passkey|PIN code):\s*([0-9]{1,16})(?![0-9])/i, output, previousLength);
             var pairing = root.freshMatch(/Accept pairing\s*\(yes\/no\):/i, output, previousLength);
             var service = root.freshMatch(/Authorize service.*\(yes\/no\):/i, output, previousLength);
             var pin = root.freshMatch(/Enter PIN code/i, output, previousLength);
             var passkeyInput = root.freshMatch(/Enter passkey/i, output, previousLength);
-            if (pairing && root.isEventForActiveDevice(pairing, output)) {
+            if (displayCode && root.isEventForActiveDevice(displayCode, output)) {
+                root.pairingPromptType = "display";
+                root.pairingPromptText = "Type " + displayCode[1] + " on " + root.activeDeviceName + " to finish pairing.";
+            } else if (pairing && root.isEventForActiveDevice(pairing, output)) {
                 root.pairingPromptType = "confirm";
                 root.pairingPromptText = "Allow " + root.activeDeviceName + " to pair with this computer?";
             } else if (service && root.isEventForActiveDevice(service, output)) {
@@ -955,7 +976,7 @@ Item {
                 enabled: root.compactMenu && !Tokens.reduceMotion
                 onEnabledChanged: if (!enabled && animation?.running)
                     switchThumb.x = Qt.binding(() => switchThumb.targetX)
-                NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                NumberAnimation { duration: Tokens.fastMotion; easing.type: Easing.OutCubic }
             }
         }
 
@@ -982,12 +1003,12 @@ Item {
     ColumnLayout {
         id: pageContent
         anchors.fill: parent
-        spacing: root.settingsPage ? 17 : (root.compactMenu ? 6 : 8)
+        spacing: root.settingsPage ? 17 : (root.compactMenu ? 3 : 8)
 
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: root.settingsPage ? Math.max(68, radioControls.implicitHeight + 20)
-                : root.compactMenu ? Math.max(Tokens.rowHeight, radioControls.implicitHeight + 4)
+                : root.compactMenu ? Math.max(50, radioControls.implicitHeight + 10)
                 : Math.max(0, radioControls.implicitHeight)
             radius: 10
             color: root.settingsPage ? Tokens.surface_low : "transparent"
@@ -999,7 +1020,13 @@ Item {
                 anchors.fill: parent
                 anchors.leftMargin: root.settingsPage ? 14 : root.compactMenu ? 8 : 0
                 anchors.rightMargin: anchors.leftMargin
-                spacing: 8
+                spacing: root.compactMenu ? 10 : 8
+
+                ConnectivityBadge {
+                    visible: root.compactMenu
+                    powered: root.isPowered
+                    glyph: powered ? "󰂯" : "󰂲"
+                }
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -1083,6 +1110,8 @@ Item {
 
         Item {
             id: pageBody
+            visible: !root.compactMenu || root.isPowered
+            Layout.topMargin: root.compactMenu ? 4 : 0
             Layout.fillWidth: true
             Layout.fillHeight: !root.compactMenu || root.isPowered
             Layout.minimumHeight: 0
@@ -1318,69 +1347,33 @@ Item {
             color: Tokens.menuLine
         }
 
-        Repeater {
-            model: !root.compactMenu ? [] : root.isPowered ? ["scan", "settings"] : ["settings"]
-
-            ItemDelegate {
-                id: compactAction
-                required property string modelData
-                readonly property bool opensSettings: modelData === "settings"
-                Layout.fillWidth: true
-                implicitHeight: Tokens.rowHeight
-                leftPadding: 8
-                rightPadding: 8
-                hoverEnabled: true
-                text: opensSettings ? qsTr("Bluetooth Settings")
-                    : !root.isScanning ? qsTr("Find Nearby Devices")
-                    : root.scanOwnedAdapter === root.btAdapter ? qsTr("Stop Scanning") : qsTr("Scanning…")
-                enabled: opensSettings || (!root.isAdapterBlocked && !root.isAdapterTransitioning
-                    && !root.isPowerPending && !root.isConnecting && !root.isForgetPending
-                    && (!root.isScanning || root.scanOwnedAdapter === root.btAdapter))
-                onClicked: {
-                    if (opensSettings) root.requestSettings("bluetooth");
-                    else root.toggleScan();
-                }
-                Keys.onReturnPressed: compactAction.clicked()
-                HoverHandler { cursorShape: compactAction.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
-
-                contentItem: RowLayout {
-                    spacing: 9
-                    Text {
-                        Layout.fillWidth: true
-                        text: compactAction.text
-                        font.pixelSize: 13
-                        color: !compactAction.enabled ? Tokens.menuMuted
-                            : compactAction.hovered || compactAction.visualFocus ? Tokens.menuAccent : Tokens.menuText
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        visible: compactAction.opensSettings
-                        text: "›"
-                        font.pixelSize: 15
-                        color: Tokens.menuMuted
-                        Accessible.ignored: true
-                    }
-                }
-
-                background: Rectangle {
-                    radius: 10
-                    color: compactAction.hovered && compactAction.enabled ? Tokens.menuHover : "transparent"
-                    border.width: compactAction.visualFocus ? 2 : 0
-                    border.color: Tokens.menuAccent
-                    Behavior on color {
-                        enabled: !Tokens.reduceMotion
-                        ColorAnimation { duration: Tokens.fastMotion }
-                    }
-                }
-            }
+        ConnectivityAction {
+            visible: root.compactMenu && root.isPowered
+            glyph: root.isScanning ? "󰓛" : "󰍉"
+            opensPage: false
+            text: !root.isScanning ? qsTr("Find Nearby Devices")
+                : root.scanOwnedAdapter === root.btAdapter ? qsTr("Stop Scanning") : qsTr("Scanning…")
+            enabled: !root.isAdapterBlocked && !root.isAdapterTransitioning
+                && !root.isPowerPending && !root.isConnecting && !root.isForgetPending
+                && (!root.isScanning || root.scanOwnedAdapter === root.btAdapter)
+            onClicked: root.toggleScan()
+        }
+        ConnectivityAction {
+            visible: root.compactMenu
+            text: qsTr("Bluetooth Settings")
+            glyph: "󰒓"
+            onClicked: root.requestSettings("bluetooth")
         }
 
         Text {
             Layout.fillWidth: true
             visible: root.actionMessage.length > 0 || (root.statusMessage.length > 0
                 && (!root.settingsPage || root.statusMessage !== "Bluetooth is off")
-                && (!root.compactMenu || !root.statusMessage.startsWith("Scanning for Bluetooth devices")))
+                && (!root.compactMenu || (root.statusMessage !== "Bluetooth is off"
+                    && root.statusMessage !== "Bluetooth adapter unavailable"
+                    && !root.statusMessage.startsWith("Scanning for Bluetooth devices"))))
             text: root.actionMessage.length > 0 ? root.actionMessage : root.statusMessage
+            textFormat: Text.PlainText
             font.pixelSize: 11
                 color: root.isErrorMessage(root.actionMessage.length > 0 ? root.actionMessage : root.statusMessage)
                     ? Tokens.danger : Tokens.text_secondary
@@ -1406,7 +1399,7 @@ Item {
                 : cardContent.implicitHeight + (root.settingsPage ? 24 : 0)
             Layout.fillWidth: true
             objectName: "bluetoothDevice_" + modelData.mac.replace(/:/g, "_")
-            Accessible.name: modelData.name + ", " + root.deviceStatus(modelData)
+            Accessible.name: modelData.displayName + ", " + root.deviceStatus(modelData)
             Accessible.role: root.compactMenu ? Accessible.Button : Accessible.Pane
             Accessible.description: root.compactMenu && card.canActivate ? card.actionLabel : ""
             Accessible.onPressAction: card.activateCompact()
@@ -1433,19 +1426,19 @@ Item {
                 height: deviceHeader.height
                 cursorShape: Qt.PointingHandCursor
                 z: 1
-                onClicked: {
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => {
                     card.forceActiveFocus();
-                    card.activateCompact();
+                    if (mouse.button === Qt.RightButton) compactDeviceDetails.click();
+                    else card.activateCompact();
                 }
             }
 
             Rectangle {
                 anchors.fill: parent
                 radius: root.compactMenu ? Tokens.controlRadius : root.settingsPage ? 9 : 12
-                color: root.compactMenu ? (card.expanded
-                    ? Tokens.menuSelected
-                    : rowHover.hovered
-                        ? Tokens.menuHover : "transparent")
+                color: root.compactMenu ? (rowHover.hovered ? Tokens.menuHover
+                    : card.expanded || modelData.connected ? Tokens.menuSelected : "transparent")
                     : root.settingsPage ? (rowHover.hovered ? Tokens.surface : Tokens.surface_low)
                     : rowHover.hovered
                     ? Qt.rgba(Tokens.surface_high.r, Tokens.surface_high.g, Tokens.surface_high.b, 0.86)
@@ -1480,7 +1473,7 @@ Item {
                 RowLayout {
                     id: deviceHeader
                     Layout.fillWidth: true
-                    Layout.preferredHeight: root.compactMenu ? 31 : root.settingsPage ? 42 : 48
+                    Layout.preferredHeight: root.compactMenu ? (modelData.addressHint || modelData.connected ? 40 : 34) : root.settingsPage ? 42 : 48
                     spacing: 8
 
                     Item {
@@ -1530,7 +1523,11 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             Layout.maximumWidth: Number.POSITIVE_INFINITY
+                            id: deviceName
                             text: modelData.name
+                            ToolTip.visible: root.compactMenu && truncated && rowHover.hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: deviceName.text
                             font.pixelSize: root.settingsPage ? 14 : 13
                             font.weight: modelData.connected ? Font.DemiBold : Font.Medium
                             color: root.compactMenu ? Tokens.menuText : Tokens.text_primary
@@ -1540,9 +1537,12 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            visible: !root.compactMenu || modelData.blocked || modelData.connected
-                            text: root.compactMenu ? (modelData.blocked ? qsTr("Blocked") : qsTr("Connected"))
+                            visible: !root.compactMenu || modelData.blocked || modelData.connected || !!modelData.addressHint
+                            text: root.compactMenu ? (modelData.blocked ? qsTr("Blocked")
+                                : modelData.connected ? qsTr("Connected") : modelData.paired ? qsTr("Paired") : qsTr("Not paired"))
+                                + (modelData.addressHint ? " · " + modelData.addressHint : "")
                                 : root.deviceStatus(modelData)
+                            textFormat: Text.PlainText
                             font.pixelSize: root.compactMenu ? 11 : root.settingsPage ? 12 : 10
                             color: modelData.connected ? Tokens.accent : Tokens.text_secondary
                             elide: Text.ElideRight
@@ -1576,7 +1576,7 @@ Item {
 
                     ToolButton {
                         id: compactDeviceDetails
-                        visible: root.compactMenu && modelData.paired
+                        visible: root.compactMenu
                         implicitWidth: 28
                         implicitHeight: 28
                         Accessible.name: (card.expanded ? qsTr("Hide details for %1")
@@ -1630,7 +1630,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: (root.compactMenu ? "" : root.deviceStatus(modelData) + " · ")
+                        text: (root.compactMenu ? modelData.mac + "\n" : root.deviceStatus(modelData) + " · ")
                             + (modelData.paired ? qsTr("Paired") : qsTr("Not paired"))
                             + " · " + (modelData.trusted ? qsTr("Trusted") : qsTr("Not trusted"))
                             + (modelData.blocked ? " · " + qsTr("Blocked") : "")
@@ -1707,8 +1707,9 @@ Item {
                 Text {
                     Layout.fillWidth: true
                     text: root.forgetDialogOpen
-                        ? "Remove the saved pairing for " + (root.pendingForgetDevice ? root.pendingForgetDevice.name : "this device") + "?"
+                        ? "Remove the saved pairing for " + (root.pendingForgetDevice ? root.pendingForgetDevice.displayName : "this device") + "?"
                         : root.pairingPromptText
+                    textFormat: Text.PlainText
                     font.pixelSize: 12
                     color: Tokens.text_secondary
                     wrapMode: Text.Wrap
@@ -1757,18 +1758,19 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     ActionButton {
-                        text: root.forgetDialogOpen ? "Cancel" : "Reject"
+                        text: root.forgetDialogOpen || root.pairingPromptType === "display" ? "Cancel" : "Reject"
                         accessibleLabel: root.forgetDialogOpen ? "Cancel forgetting device" : "Reject Bluetooth pairing"
                         danger: !root.forgetDialogOpen
                         onActivated: root.forgetDialogOpen ? root.cancelForget() : root.answerPairing(false)
                     }
 
                     ActionButton {
+                        visible: root.forgetDialogOpen || root.pairingPromptType !== "display"
                         text: root.forgetDialogOpen
                             ? "Forget"
                             : (root.pairingPromptType === "pin" || root.pairingPromptType === "passkey" ? "Submit" : "Confirm")
                         accessibleLabel: root.forgetDialogOpen
-                            ? "Confirm forget " + (root.pendingForgetDevice ? root.pendingForgetDevice.name : "device")
+                            ? "Confirm forget " + (root.pendingForgetDevice ? root.pendingForgetDevice.displayName : "device")
                             : (root.pairingPromptType === "pin" || root.pairingPromptType === "passkey" ? "Submit Bluetooth code" : "Confirm Bluetooth pairing")
                         emphasized: true
                         danger: root.forgetDialogOpen

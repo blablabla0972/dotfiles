@@ -8,11 +8,13 @@ import "Registry.js" as Registry
 
 Button {
     id: action
+    // A disabled preference action remains visually stable during its save.
+    property bool pending: false
     property bool primary: false
     property string iconName
     readonly property color ink: Registry.readable(primary && enabled ? Tokens.on_accent : Tokens.text_primary,
         actionFill.color, 4.5)
-    implicitHeight: 42
+    implicitHeight: Tokens.rowHeight + 2
     leftPadding: Tokens.spaceMd
     rightPadding: Tokens.spaceMd
     hoverEnabled: true
@@ -25,7 +27,7 @@ Button {
             anchors.centerIn: parent
             width: Math.min(implicitWidth, parent.width)
             spacing: Tokens.spaceSm
-            opacity: action.enabled ? 1 : 0.6
+            opacity: action.enabled || action.pending ? 1 : 0.6
 
             SettingsIcon {
                 visible: action.iconName.length > 0

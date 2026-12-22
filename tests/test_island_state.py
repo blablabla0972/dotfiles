@@ -49,6 +49,25 @@ console.log(JSON.stringify({
         self.assertTrue(data["nonFinite"])
         self.assertEqual(data["fill"], [0, 0.45, 1, 1, 1])
 
+    def test_idle_handle_is_suppressed_by_activity_modal_and_holds(self):
+        script = """
+const fs = require("node:fs"), vm = require("node:vm");
+const c = vm.createContext({});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), c);
+const rest = [true, c.State.IDLE, false, false, false, false];
+const result = [c.showIdleHandle(...rest)];
+for (let i=0; i<rest.length; ++i) {
+    const variant=rest.slice();
+    variant[i]=i===1 ? c.State.NOTIFICATION : !variant[i];
+    result.push(c.showIdleHandle(...variant));
+}
+for (const mode of [c.State.OSD, c.State.MEDIA, c.State.DASHBOARD, c.State.ACTIVITY])
+    result.push(c.showIdleHandle(true,mode,false,false,false,false));
+console.log(JSON.stringify(result));
+"""
+        result = subprocess.run(["node", "-e", script, str(STATE)], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(result.stdout), [True] + [False] * 10)
+
     def test_state_priority_and_rest_geometry(self):
         script = """
 const fs = require("node:fs");

@@ -41,48 +41,98 @@ local mission = hl.plugin.hymission
 if not mission then return end
 
 local colors = require("rice-theme").colors
+local palette = require("config.colors")
 local function translucent(color, alpha)
-    return "rgba(" .. color:sub(5, -2) .. alpha .. ")"
+    -- Rice supplies rgb(RRGGBB), Matugen supplies rgba(RRGGBBAA).
+    return "rgba(" .. color:match("%x%x%x%x%x%x") .. alpha .. ")"
 end
+
+local function luma(color)
+    local r, g, b = color:match("%((%x%x)(%x%x)(%x%x)")
+    return 0.2126 * tonumber(r, 16) + 0.7152 * tonumber(g, 16) + 0.0722 * tonumber(b, 16)
+end
+
+-- The wallpaper stays dim in both themes. Use the lighter role for text.
+local ink = luma(colors.on_surface) > luma(colors.surface) and colors.on_surface or colors.surface
+local accent = palette.wallpaper_accent or colors.primary
+if luma(accent) < 128 then accent = ink end
 
 local options = {
     show_focus_indicator = 1,
-    selected_expand_scale = 1.0,
-    -- Keep 1:1 live previews when there is room.
-    max_preview_scale = 1.0,
-    workspace_overview_max_preview_scale = 1.0,
-    outer_padding_top = 10,
-    outer_padding_right = 16,
-    outer_padding_bottom = 14,
-    outer_padding_left = 16,
-    row_spacing = 14,
-    column_spacing = 14,
+    -- Keep the grid stable while giving the hovered preview a subtle lift.
+    selected_expand_scale = 1.08,
+    max_preview_scale = 0.98,
+    workspace_overview_max_preview_scale = 0.98,
+    outer_padding_top = 16,
+    row_spacing = 32,
     workspace_strip_force_show = 1,
-    workspace_strip_anchor = "left",
-    workspace_strip_thickness = 152,
-    workspace_strip_gap = 8,
+    workspace_strip_anchor = "top",
+    workspace_strip_gap = 24,
     hide_bar_animation_blur = 0,
-    backdrop_color = translucent(colors.surface, "d6"),
-    focus_hover_color = translucent(colors.on_surface, "75"),
-    focus_selected_thickness = 2.0,
-    focus_selected_color = colors.primary,
-    focus_title_color = "rgba(00000000)",
-    workspace_strip_background_color = translucent(colors.surface, "f2"),
-    workspace_strip_inactive_color = translucent(colors.on_surface, "18"),
-    workspace_strip_active_color = translucent(colors.primary, "40"),
-    workspace_strip_empty_color = translucent(colors.on_surface, "18"),
-    workspace_strip_new_color = translucent(colors.on_surface, "28"),
-    workspace_strip_hover_tint_color = translucent(colors.on_surface, "18"),
-    workspace_strip_active_tint_color = translucent(colors.primary, "22"),
-    workspace_strip_plus_color = colors.on_surface,
+    backdrop_color = translucent(palette.shadow, "92"),
+    focus_hover_color = translucent(ink, "aa"),
+    focus_selected_thickness = 3.0,
+    focus_selected_color = accent,
+    focus_title_color = ink,
+    workspace_strip_background_color = translucent(palette.shadow, "54"),
+    workspace_strip_inactive_color = translucent(ink, "18"),
+    workspace_strip_active_color = translucent(accent, "45"),
+    workspace_strip_empty_color = translucent(ink, "14"),
+    workspace_strip_new_color = translucent(ink, "24"),
+    workspace_strip_hover_tint_color = translucent(ink, "22"),
+    workspace_strip_active_tint_color = translucent(accent, "10"),
+    workspace_strip_plus_color = ink,
 }
-local hasSearchOption, currentSearchOption = pcall(hl.get_config, "plugin:hymission:search_enabled")
-if hasSearchOption and currentSearchOption ~= nil then
-    options.search_enabled = 0
-    options.overview_live_focus = 0
+
+-- The generic and older Rice builds expose different option sets.
+local function optional(key, value)
+    local ok, current = pcall(hl.get_config, "plugin:hymission:" .. key)
+    if ok and current ~= nil then options[key] = value end
 end
-hl.config({ plugin = { hymission = options } })
+optional("layout_engine_all", "mission-control")
+optional("layout_engine_onlycurrentworkspace", "natural")
+optional("window_decoration_enabled", 0)
+optional("backdrop_blur", 0)
+optional("workspace_strip_inactive_tint_color", translucent(palette.shadow, "60"))
+-- Pointer actions refresh immediately. Only periodic snapshots are throttled.
+optional("workspace_strip_refresh_ms", 500)
+optional("search_enabled", 0)
+optional("overview_live_focus", 0)
+optional("overview_focus_follows_mouse", 1)
+optional("hover_relayout_animation", "")
+optional("hover_relayout_duration", 140)
+optional("hover_relayout_curve", "easeOutQuint")
+optional("workspace_change_keeps_overview", 1)
+optional("gesture_close_restores_focus", 1)
+optional("hide_bar_when_strip", 1)
+optional("hide_hyprglass_during_overview", 1)
+
+-- HyMission has one set of dimensions for all outputs. Fit the shortest one.
+local compact
+local function applyLayout()
+    local small = false
+    for _, monitor in ipairs(hl.get_monitors()) do
+        local height = math.floor(monitor.height / monitor.scale + 0.5)
+        if height > 0 and height < 900 then
+            small = true
+            break
+        end
+    end
+    if small == compact then return end
+    compact = small
+    options.workspace_strip_thickness = small and 94 or 108
+    options.outer_padding_left = small and 22 or 36
+    options.outer_padding_right = options.outer_padding_left
+    options.outer_padding_bottom = small and 22 or 26
+    options.column_spacing = small and 20 or 28
+    hl.config({ plugin = { hymission = options } })
+end
+applyLayout()
+hl.on("monitor.layout_changed", applyLayout)
 
 hl.bind("SUPER + O", mission.toggle, { description = "Mission Control" })
+hl.bind("SUPER + SHIFT + O", function()
+    mission.toggle("onlycurrentworkspace")
+end, { description = "Mission Control on current workspace" })
 -- Horizontal four-finger swipes already switch workspaces.
 mission.gesture({ fingers = 4, direction = "vertical", action = "toggle" })
