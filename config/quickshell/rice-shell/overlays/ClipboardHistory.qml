@@ -18,6 +18,7 @@ PanelWindow {
     property bool pastePending: false
     property bool pasteStarted: false
     property bool details: false
+    readonly property bool previewVisible: !card.compact || details
     property real reveal: presented ? 1 : 0
     property var target: null
     property string error: ""
@@ -64,6 +65,7 @@ PanelWindow {
         resetSelection();
         presented = true;
         search.forceActiveFocus();
+        requestPreview();
         if (!captureRequest.running) captureRequest.start("capture-status");
         if (!fresh || !database || !entries.length) invalidate();
     }
@@ -102,7 +104,7 @@ PanelWindow {
         cache.set(id, value);
     }
     function requestPreview(): void {
-        if (presented && fresh && details && selectedId && !preview.kind && !reader.running) reader.start("preview", selectedId);
+        if (presented && fresh && previewVisible && selectedId && !preview.kind && !reader.running) reader.start("preview", selectedId);
     }
     function invalidate(): void {
         fresh = false; previews.clear(); thumbs.clear(); preview = ({});
@@ -110,7 +112,7 @@ PanelWindow {
     }
 
     onSelectedIdChanged: { preview = previews.get(selectedId) || ({}); confirm = ""; requestPreview(); }
-    onDetailsChanged: requestPreview()
+    onPreviewVisibleChanged: requestPreview()
     onPresentedChanged: if (!presented && !reveal) settled()
     onRevealChanged: if (!reveal) settled()
     function settled(): void {
@@ -330,17 +332,16 @@ PanelWindow {
             id: card
             Accessible.role: Accessible.Dialog
             Accessible.name: qsTr("Lịch sử clipboard")
-            readonly property bool compact: width < 440
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: Math.max(1, Math.min(440, parent.width - 24))
-            height: Math.max(1, Math.min(parent.height - 32, contentItem.implicitHeight + topPadding + bottomPadding))
-            y: Math.min(52, Math.max(8, parent.height - height - 12))
+            readonly property bool compact: width < 600
+            anchors.centerIn: parent
+            width: Math.max(1, Math.min(800, parent.width - 24))
+            height: Math.max(1, Math.min(564, parent.height - 32))
             enabled: root.presented
             opacity: root.reveal
             transformOrigin: Item.Top
             scale: 0.98 + 0.02 * root.reveal
             transform: Translate { y: -14 * (1 - root.reveal) }
-            padding: 10
+            padding: compact ? 12 : 18
             background: Item {
                 Repeater {
                     model: 5
@@ -350,35 +351,39 @@ PanelWindow {
                         anchors.margins: -index * 2
                         anchors.topMargin: 4 - index * 2
                         anchors.bottomMargin: -4 - index * 2
-                        radius: 16 + index * 2
+                        radius: 24 + index * 2
                         color: root.graphiteDark ? "#0c000000" : "#05000000"
                     }
                 }
                 Rectangle {
                     anchors.fill: parent
-                    radius: 16
+                    radius: 24
                     color: root.graphite
                     border.width: 1
                     border.color: root.hairline
                 }
             }
 
-            contentItem: ColumnLayout {
-                spacing: 10
+            contentItem: GridLayout {
+                columns: 2
+                columnSpacing: 12
+                rowSpacing: 12
                 TextField {
                     id: search
-                    Layout.fillWidth: true; implicitHeight: 40; leftPadding: 36
+                    Layout.row: 0; Layout.column: 0
+                    Layout.columnSpan: card.compact ? 2 : 1
+                    Layout.fillWidth: true; implicitHeight: 44; leftPadding: 36
                     rightPadding: side.visible ? side.width + 12 : 8
                     font.family: Tokens.fontFamily; font.pixelSize: 15
-                    placeholderText: "Type to filter"; selectByMouse: true
+                    placeholderText: qsTr("Search what you copied"); selectByMouse: true
                     color: root.ink; placeholderTextColor: root.muted
                     selectionColor: Tokens.accent; selectedTextColor: Tokens.on_accent
                     Accessible.name: "Search clipboard history"
-                    background: Item {
-                        Rectangle {
-                            anchors.bottom: parent.bottom
-                            width: parent.width; height: 1; color: root.hairline
-                        }
+                    background: Rectangle {
+                        radius: 12
+                        color: root.tile
+                        border.width: search.activeFocus ? 1 : 0
+                        border.color: Tokens.focus_ring
                         TextLabel {
                             x: 12; anchors.verticalCenter: parent.verticalCenter
                             text: "󰍉"; font.family: Tokens.iconFamily; font.pixelSize: 14
@@ -412,56 +417,51 @@ PanelWindow {
                         }
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 3
-                    Repeater {
-                        model: ["all", "text", "image"]
-                        ButtonFace {
-                            required property string modelData
-                            text: ({all: "All", text: "Text", image: "Images"})[modelData]
-                            implicitHeight: 32; leftPadding: 14; rightPadding: 14
-                            font.pixelSize: 13; chosen: root.filter === modelData
-                            Accessible.checkable: true; Accessible.checked: chosen
-                            onClicked: { root.filter = modelData; root.resetSelection(); search.forceActiveFocus(); }
+                Pane {
+                    Layout.row: card.compact ? 1 : 0
+                    Layout.column: card.compact ? 0 : 1
+                    Layout.columnSpan: card.compact ? 2 : 1
+                    Layout.fillWidth: true; Layout.preferredHeight: 44
+                    padding: 4
+                    background: Rectangle { radius: 12; color: root.raised }
+                    contentItem: RowLayout {
+                        spacing: 3
+                        Repeater {
+                            model: [
+                                { key: "all", name: qsTr("All") },
+                                { key: "image", name: qsTr("Pictures") },
+                                { key: "text", name: qsTr("Texts") },
+                                { key: "binary", name: qsTr("Files") }
+                            ]
+                            ButtonFace {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                implicitHeight: 36; leftPadding: 6; rightPadding: 6
+                                font.pixelSize: 12
+                                text: modelData.name
+                                chosen: root.filter === modelData.key
+                                Accessible.checkable: true; Accessible.checked: chosen
+                                onClicked: {
+                                    root.filter = modelData.key;
+                                    root.resetSelection();
+                                    search.forceActiveFocus();
+                                }
+                            }
                         }
-                    }
-                    Item { Layout.fillWidth: true }
-                    Trash { ToolTip.text: "Clear history"; enabled: root.entries.length > 0 && root.fresh && !root.busy; onClicked: root.confirm = "wipe" }
-                    ButtonFace {
-                        text: "×"; font.pixelSize: 19; padding: 0
-                        implicitWidth: 30; implicitHeight: 30
-                        Accessible.name: qsTr("Đóng lịch sử clipboard")
-                        ToolTip.text: "Close · Esc"; onClicked: root.dismiss()
-                    }
-
-                    ButtonFace {
-                        objectName: "clipboard-capture"
-                        visible: root.captureState !== ""
-                        enabled: !captureRequest.running
-                        text: captureRequest.running ? qsTr("Checking…")
-                            : root.captureState === "paused" ? qsTr("Paused")
-                            : root.captureState === "active" ? qsTr("Recording") : qsTr("Retry")
-                        ToolTip.text: root.captureState === "paused" ? qsTr("Resume clipboard capture")
-                            : root.captureState === "active" ? qsTr("Pause clipboard capture")
-                            : qsTr("Clipboard capture status is unavailable")
-                        Accessible.name: text
-                        Accessible.description: ToolTip.text
-                        implicitHeight: 30
-                        font.pixelSize: 12
-                        onClicked: captureRequest.start(root.captureState === "paused" ? "capture-resume"
-                            : root.captureState === "active" ? "capture-pause" : "capture-status")
                     }
                 }
 
                 ListView {
                     id: history
                     Accessible.name: qsTr("Clipboard entries")
-                    readonly property int rowHeight: 46
+                    readonly property int rowHeight: card.compact ? 46 : 54
                     readonly property bool scrollable: count * (rowHeight + spacing) - spacing > height
-                    Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.details
-                    Layout.preferredHeight: Math.max(rowHeight, Math.min(7, count) * rowHeight)
-                    clip: true; spacing: 0; cacheBuffer: 0; activeFocusOnTab: count > 0
+                    Layout.row: 2; Layout.column: 0
+                    Layout.columnSpan: card.compact ? 2 : 1
+                    Layout.fillWidth: true; Layout.fillHeight: true
+                    Layout.preferredWidth: 430
+                    visible: !card.compact || !root.details
+                    clip: true; spacing: 2; cacheBuffer: 0; activeFocusOnTab: count > 0
                     model: root.results; currentIndex: -1; boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
                     onCurrentIndexChanged: if (currentIndex >= 0) positionViewAtIndex(currentIndex, ListView.Contain)
@@ -497,13 +497,13 @@ PanelWindow {
                         background: Rectangle {
                             radius: 10
                             color: row.highlighted || row.hovered ? root.raised : "transparent"
-                            border.width: row.visualFocus || row.highlighted ? 1 : 0
-                            border.color: row.visualFocus ? Tokens.focus_ring : Qt.alpha(Tokens.accent, 0.5)
+                            border.width: row.visualFocus || row.highlighted ? 2 : 0
+                            border.color: row.visualFocus ? Tokens.focus_ring : Tokens.accent
                         }
                         contentItem: RowLayout {
                             spacing: 8
                             Rectangle {
-                                implicitWidth: 32; implicitHeight: 32; radius: 9
+                                implicitWidth: card.compact ? 32 : 42; implicitHeight: implicitWidth; radius: 10
                                 color: row.swatch ? row.modelData.raw : root.tile
                                 Image { id: thumbImage; anchors.fill: parent; anchors.margins: 2; source: row.thumb; fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false }
                                 TextLabel {
@@ -516,7 +516,7 @@ PanelWindow {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 1
                                 TextLabel {
-                                    Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 15
+                                    Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 13
                                     font.weight: row.highlighted ? Font.Medium : Font.Normal
                                     text: row.image ? "Image" : row.modelData.kind === "binary" ? "Data" : row.modelData.raw.replace(/\s+/g, " ").trim()
                                 }
@@ -547,27 +547,35 @@ PanelWindow {
                     }
                 }
 
-                ColumnLayout {
-                    visible: root.details; Layout.fillWidth: true; Layout.fillHeight: true
-                    Layout.preferredHeight: 300
-                    RowLayout {
-                        TextLabel { Layout.fillWidth: true; text: "Preview"; font.weight: Font.DemiBold }
-                        Hint { visible: !!root.preview.truncated; text: "Truncated" }
-                    }
-                    Pane {
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        background: Rectangle { radius: 10; color: root.tile }
-                        contentItem: StackLayout {
+                Pane {
+                    Layout.row: card.compact ? 3 : 2
+                    Layout.column: card.compact ? 0 : 1
+                    Layout.columnSpan: card.compact ? 2 : 1
+                    Layout.fillWidth: true; Layout.fillHeight: root.previewVisible
+                    Layout.preferredWidth: 318
+                    visible: root.previewVisible || !root.confirm
+                    padding: 12
+                    background: Rectangle { radius: 16; color: root.raised }
+                    contentItem: ColumnLayout {
+                        spacing: 8
+                        StackLayout {
+                            visible: root.previewVisible
+                            Layout.fillWidth: true; Layout.fillHeight: true
                             currentIndex: root.preview.kind === "image" ? (image.status === Image.Error ? 2 : 0)
                                 : root.preview.kind ? 1 : 2
                             Image {
                                 id: image
-                                source: root.details ? root.preview.source || "" : ""
+                                source: root.previewVisible ? root.preview.source || "" : ""
                                 sourceSize: Qt.size(800, 800); fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false
                             }
                             ScrollView {
                                 clip: true
                                 TextArea {
+                                    id: previewText
+                                    readonly property bool shortText: text.length <= 90
+                                    horizontalAlignment: shortText ? TextEdit.AlignHCenter : TextEdit.AlignLeft
+                                    verticalAlignment: shortText ? TextEdit.AlignVCenter : TextEdit.AlignTop
+                                    font.pixelSize: shortText ? 17 : 13
                                     text: root.preview.text || ""; textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true
                                     wrapMode: TextEdit.WrapAnywhere; background: null; font.family: Tokens.fontFamily
                                     color: root.selected?.kind === "link" ? Tokens.accent : Tokens.text_primary
@@ -582,39 +590,109 @@ PanelWindow {
                                     : root.selectedId ? "Loading preview…" : "Select a clip to preview")
                             }
                         }
-                    }
-                }
-                TextLabel { id: warning; objectName: "clipboard-action-status"; Layout.fillWidth: true; visible: !!text; color: root.error || root.captureError ? Tokens.danger : Tokens.text_secondary; wrapMode: Text.Wrap
-                    text: root.destructivePending ? "Deleting…" : root.error || root.captureError || (root.target === "" ? "No target window. Copy is still available." : "") }
-                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: root.hairline }
-                RowLayout {
-                    visible: !root.confirm; Layout.fillWidth: true
-                    GridLayout {
-                        columns: card.compact ? 2 : 4
-                        Layout.fillWidth: true
-                        Repeater {
-                            model: ["preview", "delete", "copy", "paste"]
+                        Hint {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            elide: Text.ElideRight
+                            visible: root.previewVisible && !!text
+                            text: root.preview.truncated ? qsTr("Truncated preview") : root.selected?.detail || ""
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            visible: !root.confirm
                             ButtonFace {
-                                required property string modelData
-                                Layout.fillWidth: true
-                                leftPadding: 8; rightPadding: 8
-                                implicitHeight: 34; font.pixelSize: 12
-                                text: ({preview: root.details ? "Hide preview" : "Preview", delete: "Delete item", copy: "Copy", paste: "Paste ↵"})[modelData]
-                                objectName: "clipboard-action-" + modelData
-                                primary: modelData === "paste"; danger: modelData === "delete"; chosen: modelData === "preview" && root.details
-                                enabled: primary ? root.canPaste : chosen || (!!root.selectedId && root.fresh && !root.busy)
-                                ToolTip.text: primary ? (root.target ? "Paste · Enter" : "No target window for paste") : ""
-                                Accessible.description: primary && !root.target ? "No target window for paste" : ""
-                                onClicked: root.choose(modelData)
+                                visible: card.compact
+                                objectName: "clipboard-action-preview"
+                                text: root.details ? qsTr("History") : qsTr("Preview")
+                                enabled: root.details || (!!root.selectedId && root.fresh && !root.busy)
+                                onClicked: root.choose("preview")
+                            }
+                            Repeater {
+                                model: ["paste", "copy", "delete"]
+                                ButtonFace {
+                                    required property string modelData
+                                    objectName: "clipboard-action-" + modelData
+                                    Layout.fillWidth: primary
+                                    implicitHeight: 36
+                                    primary: modelData === "paste"
+                                    danger: modelData === "delete"
+                                    text: primary ? qsTr("Paste") : danger ? "󰆴" : "󰆏"
+                                    font.family: primary ? Tokens.fontFamily : Tokens.iconFamily
+                                    font.pixelSize: primary ? 13 : 17
+                                    enabled: primary ? root.canPaste : !!root.selectedId && root.fresh && !root.busy && !root.pastePending
+                                    ToolTip.text: primary ? (root.target ? qsTr("Paste · Enter") : qsTr("No target window for paste"))
+                                        : danger ? qsTr("Delete item · Shift+Del") : qsTr("Copy · Ctrl+Enter")
+                                    onClicked: root.choose(modelData)
+                                }
                             }
                         }
                     }
                 }
+                TextLabel { id: warning; objectName: "clipboard-action-status";
+                    Layout.row: 4; Layout.column: 0; Layout.columnSpan: 2; Layout.fillWidth: true; visible: !!text; color: root.error || root.captureError ? Tokens.danger : Tokens.text_secondary; wrapMode: Text.Wrap
+                    text: root.destructivePending ? "Deleting…" : root.error || root.captureError || (root.target === "" ? "No target window. Copy is still available." : "") }
                 RowLayout {
+                    Layout.row: 5; Layout.column: 0; Layout.columnSpan: 2
                     Layout.fillWidth: true; visible: !!root.confirm
                     TextLabel { Layout.fillWidth: true; wrapMode: Text.Wrap; color: Tokens.danger; text: root.confirm === "wipe" ? "Clear all clipboard history?" : "Delete this clip from history?" }
                     ButtonFace { objectName: "clipboard-confirm-cancel"; text: "Cancel"; onClicked: root.confirm = "" }
                     ButtonFace { objectName: "clipboard-confirm-submit"; text: root.confirm === "wipe" ? "Clear all" : "Delete"; danger: true; enabled: root.fresh && !root.busy; onClicked: root.choose(root.confirm) }
+                }
+                RowLayout {
+                    Layout.row: 6; Layout.column: 0; Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    spacing: 5
+                    RowLayout {
+                        visible: card.width >= 690
+                        spacing: 12
+                        Repeater {
+                            model: [
+                                { key: "Enter", name: qsTr("Paste") },
+                                { key: "Ctrl+Enter", name: qsTr("Copy") },
+                                { key: "Shift+Del", name: qsTr("Delete") },
+                                { key: "Esc", name: qsTr("Close") }
+                            ]
+                            RowLayout {
+                                id: hint
+                                required property var modelData
+                                spacing: 5
+                                Rectangle {
+                                    implicitWidth: keyLabel.implicitWidth + 10
+                                    implicitHeight: 20
+                                    radius: 5; color: root.tile
+                                    Hint { id: keyLabel; anchors.centerIn: parent; text: hint.modelData.key }
+                                }
+                                Hint { text: hint.modelData.name }
+                            }
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                    Hint { text: history.count === 1 ? qsTr("1 item") : qsTr("%1 items").arg(history.count) }
+                    Trash { ToolTip.text: "Clear history"; enabled: root.entries.length > 0 && root.fresh && !root.busy; onClicked: root.confirm = "wipe" }
+                    ButtonFace {
+                        text: "×"; font.pixelSize: 19; padding: 0
+                        implicitWidth: 30; implicitHeight: 30
+                        Accessible.name: qsTr("Đóng lịch sử clipboard")
+                        ToolTip.text: "Close · Esc"; onClicked: root.dismiss()
+                    }
+
+                    ButtonFace {
+                        objectName: "clipboard-capture"
+                        visible: root.captureState !== ""
+                        enabled: !captureRequest.running
+                        text: captureRequest.running ? qsTr("Checking…")
+                            : root.captureState === "paused" ? qsTr("Paused")
+                            : root.captureState === "active" ? qsTr("Recording") : qsTr("Retry")
+                        ToolTip.text: root.captureState === "paused" ? qsTr("Resume clipboard capture")
+                            : root.captureState === "active" ? qsTr("Pause clipboard capture")
+                            : qsTr("Clipboard capture status is unavailable")
+                        Accessible.name: text
+                        Accessible.description: ToolTip.text
+                        implicitHeight: 30
+                        font.pixelSize: 12
+                        onClicked: captureRequest.start(root.captureState === "paused" ? "capture-resume"
+                            : root.captureState === "active" ? "capture-pause" : "capture-status")
+                    }
                 }
             }
         }
@@ -624,7 +702,7 @@ PanelWindow {
         sequence: "Escape"; enabled: root.presented && !root.destructivePending && !search.inputMethodComposing
         onActivated: {
             if (root.confirm) root.confirm = "";
-            else if (root.details) root.details = false;
+            else if (card.compact && root.details) root.details = false;
             else if (search.text) search.clear();
             else { root.dismiss(); return; }
             search.forceActiveFocus();
@@ -635,7 +713,7 @@ PanelWindow {
         Shortcut {
             required property int index
             sequence: "Alt+" + (index + 1)
-            enabled: root.presented && root.canPaste && !root.confirm && !root.details
+            enabled: root.presented && root.canPaste && !root.confirm && (!card.compact || !root.details)
                 && !search.inputMethodComposing && index < history.count
             autoRepeat: false
             onActivated: {
@@ -643,6 +721,13 @@ PanelWindow {
                 root.choose("paste");
             }
         }
+    }
+    Shortcut {
+        sequences: ["Ctrl+Return", "Ctrl+Enter"]
+        enabled: root.presented && !!root.selectedId && root.fresh && !root.busy
+            && !root.confirm && !root.pastePending && !search.inputMethodComposing
+        autoRepeat: false
+        onActivated: root.choose("copy")
     }
     Shortcut { sequence: "Ctrl+F"; enabled: root.presented; onActivated: search.forceActiveFocus() }
     Shortcut {
