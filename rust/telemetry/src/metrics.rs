@@ -1,20 +1,22 @@
 use std::fs;
+use std::io::{BufRead, BufReader};
 
 pub fn cpu_times() -> Option<(i64, i64)> {
-    let raw = fs::read_to_string("/proc/stat").ok()?;
-    let fields = raw
-        .lines()
-        .next()?
-        .split_whitespace()
-        .skip(1)
-        .take(8)
-        .map(str::parse::<i64>)
-        .collect::<Result<Vec<_>, _>>()
+    let mut line = String::new();
+    BufReader::with_capacity(256, fs::File::open("/proc/stat").ok()?)
+        .read_line(&mut line)
         .ok()?;
-    Some((
-        fields.iter().try_fold(0_i64, |s, x| s.checked_add(*x))?,
-        fields.get(3)?.checked_add(*fields.get(4)?)?,
-    ))
+    let mut values = line.split_whitespace().skip(1);
+    let mut fields = [0_i64; 8];
+    for field in &mut fields[..5] {
+        *field = values.next()?.parse().ok()?;
+    }
+    for (field, value) in fields[5..].iter_mut().zip(values) {
+        *field = value.parse().ok()?;
+    }
+    let total = fields.into_iter().try_fold(0_i64, i64::checked_add)?;
+    let idle = fields[3].checked_add(fields[4])?;
+    Some((total, idle))
 }
 
 pub fn cpu_usage(before: (i64, i64), after: (i64, i64)) -> Option<i64> {

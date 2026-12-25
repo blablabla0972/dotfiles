@@ -3,7 +3,7 @@ use std::{
     env,
     ffi::CStr,
     fs,
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Write},
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -166,10 +166,12 @@ fn snapshot(include_processes: bool, wait: &mut dyn FnMut(Duration)) -> Value {
     let used = total.zip(avail).map(|(t, a)| t - a);
     let to_gib = |n: u64| gib(n as f64 * 1024.);
     let disk = disk();
-    let model = fs::read_to_string("/proc/cpuinfo")
+    let model = fs::File::open("/proc/cpuinfo")
         .ok()
         .and_then(|cpu| {
-            cpu.lines()
+            BufReader::with_capacity(512, cpu)
+                .lines()
+                .map_while(Result::ok)
                 .find(|l| l.contains("model name"))?
                 .split_once(':')
                 .map(|(_, v)| v.trim().to_owned())

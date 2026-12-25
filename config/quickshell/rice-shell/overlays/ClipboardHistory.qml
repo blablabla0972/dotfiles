@@ -108,7 +108,7 @@ PanelWindow {
     }
     function invalidate(): void {
         fresh = false; previews.clear(); thumbs.clear(); preview = ({});
-        reload.restart();
+        reload.pending = true;
     }
 
     onSelectedIdChanged: { preview = previews.get(selectedId) || ({}); confirm = ""; requestPreview(); }
@@ -153,8 +153,13 @@ PanelWindow {
         onFileChanged: root.invalidate()
     }
     Timer {
-        id: reload; interval: 20; repeat: true
-        onTriggered: if (!work.running && !root.pastePending) { stop(); work.start("list"); }
+        id: reload; interval: 20
+        property bool pending: false
+        running: pending && !work.running && !root.pastePending
+        onTriggered: {
+            pending = false;
+            work.start("list");
+        }
     }
 
     component Request: Process {
@@ -194,11 +199,11 @@ PanelWindow {
         onReturned: (code, text, stderr) => {
             if (action === "version") {
                 root.database = /^db-path\t(.+)$/m.exec(text + stderr)?.[1] || "";
-                reload.restart();
+                reload.pending = true;
                 return;
             }
             if (action === "list") {
-                if (reload.running) return;
+                if (reload.pending) return;
                 if (code && stderr.trim() !== "opening db: please store something first") {
                     root.error = "Could not read clipboard data."; return;
                 }

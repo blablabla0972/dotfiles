@@ -482,13 +482,13 @@ Item {
     }
 ''' + restore + "\n" + reload + "\n" + settled + '''
     Component.onCompleted: {
-        reload.restart();
+        reload.pending = true;
         settled();
     }
     Timer {
         interval: 90; running: true
         onTriggered: {
-            if (work.pastes || work.lists || !restoreFocus.running)
+            if (work.pastes || work.lists || reload.running || !restoreFocus.running)
                 throw new Error("pending paste did not reserve work or retry");
             work.running = false;
         }

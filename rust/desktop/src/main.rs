@@ -84,7 +84,7 @@ async fn read_frame<R: AsyncBufReadExt + Unpin>(reader: &mut R, max: u64) -> Res
     Ok(line)
 }
 
-async fn send<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &Value) -> Result<()> {
+async fn send<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &impl Serialize) -> Result<()> {
     let mut line = serde_json::to_vec(value)?;
     line.push(b'\n');
     timeout(IO_TIMEOUT, writer.write_all(&line)).await??;
@@ -200,7 +200,7 @@ impl Desktop {
                 item = events.recv() => {
                     let item = item?;
                     if item["sequence"].as_u64().is_none_or(|seq| seq > watermark) {
-                        send(&mut writer, &item).await?;
+                        send(&mut writer, item.as_ref()).await?;
                     }
                 }
                 Some(ack) = ack_rx.recv() => send(&mut writer, &ack).await?,
@@ -284,7 +284,7 @@ async fn daemon() -> Result<()> {
 
 async fn call(op: String, args: Vec<String>) -> Result<()> {
     let mut stream = UnixStream::connect(runtime()?.join("rice-desktop/socket")).await?;
-    send(&mut stream, &serde_json::to_value(Request { op, args })?).await?;
+    send(&mut stream, &Request { op, args }).await?;
     let line = timeout(
         Duration::from_secs(40),
         read_frame(&mut BufReader::new(stream), MAX_REPLY),
