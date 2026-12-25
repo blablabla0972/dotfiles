@@ -708,7 +708,9 @@ int main(int argc, char **argv) {
     && search->hasActiveFocus();
  rows["sixHomeTiles"]=home && home->isVisible()
     && w->property("homeTileCount").toInt()==6 && w->property("homeListOffset").toInt()==6;
- rows["tileSelectionAccent"]=railColor(bg(tile))==w->property("testAccent").value<QColor>();
+ rows["tileSelectionFillOnly"]=tile && tile->property("highlighted").toBool()
+    && bg(tile) && !selectionRail(bg(tile))
+    && color(bg(tile))==card->property("selectionFill").value<QColor>();
  rows["enabledPrimaryEmphasis"]=primary && primary->isEnabled() && color(bg(primary)).alpha()>0;
  for (int i=0;i<6;++i) QTest::keyClick(w,Qt::Key_Down);
  QTest::qWait(40);
@@ -739,14 +741,9 @@ int main(int argc, char **argv) {
  QTest::qWait(40);
  auto tileIcon=findItem(w->contentItem(),"tileIcon0");
  auto tileLabel=findItem(w->contentItem(),"tileLabel0");
- auto tileRail=selectionRail(bg(tile));
- auto sceneRect=[](QQuickItem *item) {
-    return item->mapRectToScene(QRectF(0,0,item->width(),item->height()));
- };
- rows["narrowTileRailClear"]=w->property("selectedIndex").toInt()==0 && tileRail && tileIcon
-    && color(tileRail)==w->property("testAccent").value<QColor>()
-    && tileLabel && !sceneRect(tileRail).intersects(sceneRect(tileIcon))
-    && !sceneRect(tileRail).intersects(sceneRect(tileLabel));
+ rows["narrowTileFillOnly"]=w->property("selectedIndex").toInt()==0 && tile && tileIcon
+    && tileLabel && !selectionRail(bg(tile))
+    && color(bg(tile))==card->property("selectionFill").value<QColor>();
  shot("narrow-tile");
  search->setProperty("text", "terminal"); QTest::qWait(40);
  shot("narrow-search");
@@ -778,13 +775,13 @@ int main(int argc, char **argv) {
         cls.stderr = result.stderr
 
     def test_launcher_visual_hierarchy_and_theme_contrast(self):
-        for key in ('integratedHeader', 'tileSelectionAccent', 'darkSelectionAccent',
+        for key in ('integratedHeader', 'tileSelectionFillOnly', 'darkSelectionAccent',
                     'lightSelectionAccent', 'enabledPrimaryEmphasis'):
             self.assertTrue(self.rows[key], (key, self.rows))
 
     def test_home_tiles_keep_list_icons_height_and_navigation(self):
         for key in ('sixHomeTiles', 'homeListSelection', 'homeListIcon', 'homeListHeight',
-                    'smallTileLayout', 'narrowTileRailClear'):
+                    'smallTileLayout', 'narrowTileFillOnly'):
             self.assertTrue(self.rows[key], (key, self.rows))
 
     def test_disabled_primary_action_is_neutral_and_never_activates(self):
