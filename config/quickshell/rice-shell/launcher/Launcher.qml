@@ -181,7 +181,7 @@ PanelWindow {
 
     component SelectionRail: Rectangle {
         x: 5
-        anchors.verticalCenter: parent.verticalCenter
+        y: (parent.height - height) / 2
         width: 3
         height: 18
         radius: 1.5
@@ -1602,7 +1602,15 @@ PanelWindow {
                                     radius: Tokens.cardRadius - 2
                                     color: tile.highlighted ? card.selectionFill
                                         : tile.hovered ? card.hoverFill : "transparent"
-                                    SelectionRail { visible: tile.highlighted }
+                                    SelectionRail {
+                                        // Narrow tiles leave no side gutter beside the icon.
+                                        readonly property bool narrow: tile.width < 48
+                                        visible: tile.highlighted
+                                        x: narrow ? (parent.width - width) / 2 : 5
+                                        y: narrow ? parent.height - height - 3 : (parent.height - height) / 2
+                                        width: narrow ? 18 : 3
+                                        height: narrow ? 3 : 18
+                                    }
                                 }
                                 Column {
                                     anchors.fill: parent

@@ -221,6 +221,10 @@ class LauncherInputTests(unittest.TestCase):
         for name in ('headerSurface', 'selectionHighlight', 'homeTiles'):
             source = source.replace(f'id: {name}', f'id: {name}\nobjectName: "{name}"', 1)
         source = source.replace('id: tile', 'id: tile\nobjectName: "appTile" + index', 1)
+        source = source.replace('anchors.horizontalCenter: parent.horizontalCenter\n                                        width: 30',
+                                'objectName: "tileIcon" + tile.index\nanchors.horizontalCenter: parent.horizontalCenter'
+                                '\n                                        width: 30', 1)
+        source = source.replace('text: tile.modelData.name', 'objectName: "tileLabel" + tile.index\ntext: tile.modelData.name', 1)
         source = source.replace('id: resultIcon', 'id: resultIcon\nobjectName: "resultIcon" + appDelegate.index', 1)
         source = source.replace('keys: "↵"', 'objectName: "primaryHint"\nkeys: "↵"', 1)
         source = source.replace("id: previewLoader", 'id: previewLoader\nobjectName: "previewPane"', 1)
@@ -677,11 +681,13 @@ int main(int argc, char **argv) {
  auto primary=findItem(w->contentItem(),"primaryHint");
  auto bg=[](QQuickItem *item){return item ? item->property("background").value<QQuickItem*>() : nullptr;};
  auto color=[](QQuickItem *item){return item ? item->property("color").value<QColor>() : QColor();};
- auto railColor=[&](QQuickItem *item) {
+ auto selectionRail=[](QQuickItem *item)->QQuickItem* {
     if (item) for (auto child : item->childItems())
-        if (child->isVisible() && child->width()==3 && child->height()==18) return color(child);
-    return QColor();
+        if (child->isVisible() && ((child->width()==3 && child->height()==18)
+            || (child->width()==18 && child->height()==3))) return child;
+    return nullptr;
  };
+ auto railColor=[&](QQuickItem *item) {return color(selectionRail(item));};
  auto contrast=[](QColor a,QColor b) {
     auto luminance=[](QColor c) {
         auto linear=[](double v){return v<=.04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4);};
@@ -729,6 +735,19 @@ int main(int argc, char **argv) {
  rows["smallTileLayout"]=home->isVisible() && search->width()>0 && scope->isVisible()
     && card->width()==328 && card->y()+card->height()<=w->height();
  shot("narrow-home");
+ for (int i=0;i<6;++i) QTest::keyClick(w,Qt::Key_Up);
+ QTest::qWait(40);
+ auto tileIcon=findItem(w->contentItem(),"tileIcon0");
+ auto tileLabel=findItem(w->contentItem(),"tileLabel0");
+ auto tileRail=selectionRail(bg(tile));
+ auto sceneRect=[](QQuickItem *item) {
+    return item->mapRectToScene(QRectF(0,0,item->width(),item->height()));
+ };
+ rows["narrowTileRailClear"]=w->property("selectedIndex").toInt()==0 && tileRail && tileIcon
+    && color(tileRail)==w->property("testAccent").value<QColor>()
+    && tileLabel && !sceneRect(tileRail).intersects(sceneRect(tileIcon))
+    && !sceneRect(tileRail).intersects(sceneRect(tileLabel));
+ shot("narrow-tile");
  search->setProperty("text", "terminal"); QTest::qWait(40);
  shot("narrow-search");
  search->setProperty("text", "= 1/0"); QTest::qWait(40);
@@ -765,7 +784,7 @@ int main(int argc, char **argv) {
 
     def test_home_tiles_keep_list_icons_height_and_navigation(self):
         for key in ('sixHomeTiles', 'homeListSelection', 'homeListIcon', 'homeListHeight',
-                    'smallTileLayout'):
+                    'smallTileLayout', 'narrowTileRailClear'):
             self.assertTrue(self.rows[key], (key, self.rows))
 
     def test_disabled_primary_action_is_neutral_and_never_activates(self):
