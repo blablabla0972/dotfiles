@@ -270,15 +270,16 @@ PanelWindow {
         }
     }
 
-    readonly property bool graphiteDark: Tokens.text_primary.hslLightness > 0.5
-    readonly property color graphite: graphiteDark ? "#f21c1c22" : "#f7ffffff"
-    readonly property color tile: graphiteDark ? "#2c2c35" : "#eeeef2"
-    readonly property color ink: graphiteDark ? "#ececf0" : "#18181c"
-    readonly property color muted: graphiteDark ? "#ababba" : "#626272"
-    readonly property color hairline: graphiteDark ? "#17ffffff" : "#14000000"
-    readonly property color raised: graphiteDark ? "#12ffffff" : "#0c000000"
+    readonly property color accent: Tokens.dark ? "#a990fa" : "#5943ac"
+    readonly property color accentText: Tokens.dark ? "#191028" : "#ffffff"
+    readonly property color panelFill: Qt.alpha(Qt.tint(Tokens.surface, Qt.alpha(accent, Tokens.dark ? 0.08 : 0.04)), Tokens.panelOpacity)
+    readonly property color fieldFill: Qt.tint(Tokens.surface_high, Qt.alpha(accent, Tokens.dark ? 0.11 : 0.06))
+    readonly property color previewFill: Qt.tint(Tokens.surface, Qt.alpha(accent, Tokens.dark ? 0.14 : 0.06))
+    readonly property color hairline: Qt.alpha(accent, Tokens.dark ? 0.24 : 0.20)
+    readonly property color selectedFill: Qt.alpha(accent, Tokens.dark ? 0.16 : 0.12)
+    readonly property color hoverFill: Qt.alpha(accent, 0.09)
 
-    component TextLabel: Label { color: root.ink; font.family: Tokens.fontFamily; textFormat: Text.PlainText }
+    component TextLabel: Label { color: Tokens.text_primary; font.family: Tokens.fontFamily; textFormat: Text.PlainText }
     component ButtonFace: Button {
         id: button
         property bool primary: false
@@ -286,8 +287,9 @@ PanelWindow {
         property bool chosen: false
         implicitHeight: 34
         font.family: Tokens.fontFamily
-        palette.buttonText: !enabled ? root.muted : primary ? Tokens.on_accent
-            : danger ? Tokens.danger : chosen ? Tokens.accent : root.ink
+        palette.buttonText: !enabled ? Tokens.text_secondary : primary ? root.accentText
+            : danger && (hovered || visualFocus || root.confirm) ? Tokens.danger
+            : chosen ? root.accent : Tokens.text_primary
         Accessible.name: ToolTip.text || text
         ToolTip.visible: hovered && !!ToolTip.text
         ToolTip.delay: 600
@@ -295,17 +297,18 @@ PanelWindow {
         Keys.onEnterPressed: event => { if (!event.isAutoRepeat) click(); }
         background: Rectangle {
             radius: 7
-            color: button.primary && button.enabled ? Tokens.accent : button.down ? Tokens.pressedFill
-                : button.chosen || button.hovered ? root.raised : "transparent"
-            border.width: button.visualFocus ? 2 : button.chosen ? 1 : 0
-            border.color: button.primary ? Tokens.on_accent : button.visualFocus ? Tokens.focus_ring : Qt.alpha(Tokens.accent, 0.5)
+            color: button.primary
+                ? (button.enabled ? root.accent : root.fieldFill)
+                : button.down || button.chosen ? root.selectedFill : button.hovered ? root.hoverFill : "transparent"
+            border.width: button.visualFocus ? 2 : 0
+            border.color: button.primary ? root.accentText : root.accent
         }
     }
     component Trash: ButtonFace {
         text: "󰆴"; font.family: Tokens.iconFamily; font.pixelSize: 16
         padding: 0; implicitWidth: 30; implicitHeight: 30
     }
-    component Hint: TextLabel { font.pixelSize: 11; color: root.muted }
+    component Hint: TextLabel { font.pixelSize: 11; color: Tokens.text_secondary }
 
     Variants {
         model: root.presented ? Quickshell.screens.filter(screen => screen !== root.screen) : []
@@ -352,13 +355,13 @@ PanelWindow {
                         anchors.topMargin: 4 - index * 2
                         anchors.bottomMargin: -4 - index * 2
                         radius: 24 + index * 2
-                        color: root.graphiteDark ? "#0c000000" : "#05000000"
+                        color: Qt.alpha(Tokens.scrim, Tokens.dark ? 0.055 : 0.04)
                     }
                 }
                 Rectangle {
                     anchors.fill: parent
                     radius: 24
-                    color: root.graphite
+                    color: root.panelFill
                     border.width: 1
                     border.color: root.hairline
                 }
@@ -376,14 +379,14 @@ PanelWindow {
                     rightPadding: search.text ? side.width + 12 : 8
                     font.family: Tokens.fontFamily; font.pixelSize: 15
                     placeholderText: qsTr("Search what you copied"); selectByMouse: true
-                    color: root.ink; placeholderTextColor: root.muted
-                    selectionColor: Tokens.accent; selectedTextColor: Tokens.on_accent
+                    color: Tokens.text_primary; placeholderTextColor: Tokens.text_secondary
+                    selectionColor: root.accent; selectedTextColor: root.accentText
                     Accessible.name: "Search clipboard history"
                     background: Rectangle {
                         radius: 12
-                        color: root.tile
+                        color: root.fieldFill
                         border.width: search.activeFocus ? 1 : 0
-                        border.color: Tokens.focus_ring
+                        border.color: Qt.alpha(root.accent, 0.65)
                         TextLabel {
                             x: 12; anchors.verticalCenter: parent.verticalCenter
                             text: "󰍉"; font.family: Tokens.iconFamily; font.pixelSize: 14
@@ -423,7 +426,7 @@ PanelWindow {
                     Layout.columnSpan: card.compact ? 2 : 1
                     Layout.fillWidth: true; Layout.preferredHeight: 44
                     padding: 4
-                    background: Rectangle { radius: 12; color: root.raised }
+                    background: Rectangle { radius: 12; color: root.fieldFill }
                     contentItem: RowLayout {
                         spacing: 3
                         Repeater {
@@ -496,15 +499,15 @@ PanelWindow {
                         }
                         background: Rectangle {
                             radius: 10
-                            color: row.highlighted || row.hovered ? root.raised : "transparent"
-                            border.width: row.visualFocus || row.highlighted ? 2 : 0
-                            border.color: row.visualFocus ? Tokens.focus_ring : Tokens.accent
+                            color: row.highlighted ? root.selectedFill : row.hovered ? root.hoverFill : "transparent"
+                            border.width: row.visualFocus ? 2 : row.highlighted ? 1 : 0
+                            border.color: row.visualFocus ? root.accent : Qt.alpha(root.accent, 0.72)
                         }
                         contentItem: RowLayout {
                             spacing: 8
                             Rectangle {
                                 implicitWidth: card.compact ? 32 : 42; implicitHeight: implicitWidth; radius: 10
-                                color: row.swatch ? row.modelData.raw : root.tile
+                                color: row.swatch ? row.modelData.raw : root.fieldFill
                                 Image { id: thumbImage; anchors.fill: parent; anchors.margins: 2; source: row.thumb; fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false }
                                 TextLabel {
                                     anchors.centerIn: parent; font.family: Tokens.iconFamily; font.pixelSize: 16
@@ -528,13 +531,13 @@ PanelWindow {
                             Rectangle {
                                 visible: row.index < 9 && root.canPaste && !root.confirm
                                 implicitWidth: 44; implicitHeight: 24; radius: 7
-                                color: row.highlighted ? root.raised : "transparent"
+                                color: row.highlighted ? root.hoverFill : "transparent"
                                 border.width: 1
                                 border.color: root.hairline
                                 Hint {
                                     anchors.centerIn: parent
                                     text: "Alt+" + (row.index + 1)
-                                    color: row.highlighted ? Tokens.accent : Tokens.text_secondary
+                                    color: row.highlighted ? root.accent : Tokens.text_secondary
                                     Accessible.ignored: true
                                 }
                             }
@@ -542,7 +545,7 @@ PanelWindow {
                     }
                     TextLabel {
                         anchors.centerIn: parent; width: parent.width - 24; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                        visible: !history.count; color: root.muted; font.pixelSize: 12
+                        visible: !history.count; color: Tokens.text_secondary; font.pixelSize: 12
                         text: !root.fresh && !root.error ? "Loading…" : root.entries.length ? "No matching clips" : "Nothing copied yet"
                     }
                 }
@@ -555,7 +558,7 @@ PanelWindow {
                     Layout.preferredWidth: 318
                     visible: root.previewVisible || !root.confirm
                     padding: 12
-                    background: Rectangle { radius: 16; color: root.raised }
+                    background: Rectangle { radius: 16; color: root.previewFill }
                     contentItem: ColumnLayout {
                         spacing: 8
                         StackLayout {
@@ -578,8 +581,8 @@ PanelWindow {
                                     font.pixelSize: shortText ? 17 : 13
                                     text: root.preview.text || ""; textFormat: TextEdit.PlainText; readOnly: true; selectByMouse: true
                                     wrapMode: TextEdit.WrapAnywhere; background: null; font.family: Tokens.fontFamily
-                                    color: root.selected?.kind === "link" ? Tokens.accent : Tokens.text_primary
-                                    selectionColor: Tokens.accent; selectedTextColor: Tokens.on_accent
+                                    color: root.selected?.kind === "link" ? root.accent : Tokens.text_primary
+                                    selectionColor: root.accent; selectedTextColor: root.accentText
                                     Accessible.name: "Clipboard content preview"
                                 }
                             }
@@ -659,7 +662,7 @@ PanelWindow {
                                 Rectangle {
                                     implicitWidth: keyLabel.implicitWidth + 10
                                     implicitHeight: 20
-                                    radius: 5; color: root.tile
+                                    radius: 5; color: root.fieldFill
                                     Hint { id: keyLabel; anchors.centerIn: parent; text: hint.modelData.key }
                                 }
                                 Hint { text: hint.modelData.name }
