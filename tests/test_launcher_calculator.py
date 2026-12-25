@@ -66,7 +66,7 @@ ShellRoot {
     def test_missing_executable_falls_back_to_arithmetic(self):
         for helpers in (("bash", "python3"), ("bash",)):
             with self.subTest(helpers=helpers), tempfile.TemporaryDirectory() as directory:
-                for command in helpers:
+                for command in (*helpers, "dirname", "realpath"):
                     (Path(directory) / command).symlink_to(shutil.which(command))
                 self.run_calculator('''
 import QtQuick

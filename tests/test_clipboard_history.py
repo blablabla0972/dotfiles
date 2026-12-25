@@ -262,6 +262,25 @@ class ClipboardStartupTest(unittest.TestCase):
         self.assertEqual(self.action("resume"), "active")
         self.assertEqual(self.action("status"), "active")
 
+    def test_transient_watcher_restarts_on_failure_for_both_backends(self):
+        autostart = (BACKEND.parents[2] / "hypr/config/autostart.lua").read_text()
+        command = next(line.split("'")[1] for line in autostart.splitlines() if "capture-watch" in line)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        self.env.update(RICE_BACKEND_DIR=str(bindir), XDG_CONFIG_HOME=str(self.root))
+        for name in ("systemd-run", "rice-clipboard"):
+            stub = (bindir if name == "rice-clipboard" else self.root) / name
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+            stub.chmod(0o700)
+        for mode, backend in [("1", "rust"), ("0", "python")]:
+            with self.subTest(backend=backend):
+                args = subprocess.check_output(["sh", "-c", command], text=True,
+                                               env=dict(self.env, RICE_RUST_BACKENDS=mode), timeout=3).splitlines()
+                self.assertIn(f"--unit=rice-clipboard-{backend}.service", args)
+                self.assertIn("--property=Restart=on-failure", args)
+                self.assertIn("--property=RestartSec=3s", args)
+                self.assertEqual(args[-1], "capture-watch")
+
     def test_watcher_stops_reporting_active_when_subscription_dies(self):
         process = self.start('echo $$ > "$XDG_RUNTIME_DIR/child"; shift; "$@" </dev/null; exec sleep 30')
         wait_for(lambda: self.action("status") == "active")
@@ -359,6 +378,80 @@ class ClipboardCaptureWatcherTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("qml6"), "qml6 required")
 class ClipboardPasteTimerTest(unittest.TestCase):
+    def test_search_never_pastes_a_stale_result(self):
+        from test_island_monitor_dispatch import extract_qml_block
+        source = (BACKEND.parent.parent / "rice-shell/overlays/ClipboardHistory.qml").read_text()
+        keys = extract_qml_block(source, "Keys.onPressed: event =>").split("=>", 1)[1]
+        click = extract_qml_block(source[source.index("id: row\n"):], "onClicked:").split(":", 1)[1]
+        accepted = next(line.strip() for line in source.splitlines() if "onAccepted:" in line)
+        qml = '''import QtQuick
+Item {
+    id: root
+    property bool presented: true
+    property bool fresh: true
+    property bool pastePending: false
+    property bool pasteStarted: false
+    property bool details: false
+    property string filter: "all"
+    property string confirm
+    property string error
+    property string target: "0x10"
+    property var entries: [{id: "1", search: "old"}, {id: "2", search: "new"}]
+    readonly property bool busy: work.running
+    QtObject { id: history; property int currentIndex: 0; readonly property int count: root.results.length }
+    QtObject { id: work; property bool running: false; property string copied; function start(action, id) { copied = id } }
+    QtObject {
+        id: search
+        property string text
+        property bool inputMethodComposing: false
+        signal accepted()
+        ''' + accepted + '''
+        function press(event) ''' + keys + '''
+    }
+    QtObject {
+        id: row
+        property int index: 0
+        property var modelData: root.entries[0]
+        function click() ''' + click + '''
+    }
+''' + extract_qml_block(source, "function choose(") + "\n" + "\n".join(
+            line for line in source.splitlines() if any(name in line for name in
+            ("readonly property bool canPaste:", "readonly property var selected:", "readonly property string selectedId:"))
+        ) + "\n" + extract_qml_block(source, "readonly property var results:") + '''
+    Component.onCompleted: {
+        const digit = {key: Qt.Key_1, modifiers: 0};
+        search.press(digit);
+        if (digit.accepted || work.copied) return Qt.exit(51); // number triggered paste
+        search.text = "missing";
+        search.accepted();
+        row.click();
+        if (work.copied) throw new Error("empty result pasted");
+        search.text = "new";
+        row.click();
+        if (work.copied) return Qt.exit(52); // stale delegate pasted
+        fresh = false;
+        search.accepted();
+        row.modelData = root.entries[1];
+        row.click();
+        if (work.copied) throw new Error("refresh pending");
+        fresh = true;
+        search.accepted();
+        if (work.copied !== "2") throw new Error("Enter missed current result");
+        work.copied = ""; pastePending = false;
+        row.click();
+        if (work.copied !== "2") throw new Error("click missed current result");
+        Qt.exit(73);
+    }
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "main.qml"
+            path.write_text(qml)
+            env = dict(os.environ, QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software")
+            result = subprocess.run(["qml6", "-f", str(path), "--quit-after", "500"],
+                                    env=env, capture_output=True, text=True, timeout=5)
+            self.assertEqual(result.returncode, 73, result.stdout + result.stderr)
+
     def test_deferred_paste_reserves_work_process_and_runs_once(self):
         from test_island_monitor_dispatch import extract_qml_block
         source = (BACKEND.parent.parent / "rice-shell/overlays/ClipboardHistory.qml").read_text()
@@ -590,7 +683,7 @@ ShellRoot {
                     capture.clicked();
                     phase++;
                 } else if (phase === -2 && clip.captureState === "unavailable") {
-                    if (capture.text !== "Kiểm tra lại") return root.fail("stale paused label");
+                    if (capture.text !== "Retry") return root.fail("stale paused label");
                     capture.clicked();
                     phase++;
                 } else if (phase === -1 && clip.captureState === "active") {
@@ -604,8 +697,8 @@ ShellRoot {
             if (phase === 0) {
                 if (!clip.fresh || clip.target === null || !paste) return;
                 if (clip.entries.length !== 2) return root.fail("history not loaded");
-                const list = root.control("Các mục clipboard", clip.contentItem, true);
-                if (!root.control("Tìm kiếm clipboard", clip.contentItem, true)?.activeFocus || !root.control("Đóng lịch sử clipboard", clip.contentItem, true)
+                const list = root.control("Clipboard entries", clip.contentItem, true);
+                if (!root.control("Search clipboard history", clip.contentItem, true)?.activeFocus || !root.control("Đóng lịch sử clipboard", clip.contentItem, true)
                         || !list?.currentItem?.Accessible.selected || clip.reveal !== 1)
                     return root.fail("missing focus, accessible controls or initial selection");
                 const first = list.currentItem;
@@ -614,7 +707,7 @@ ShellRoot {
                     return root.fail("accessible selection did not follow navigation");
                 clip.move(-1);
                 if (clip.target !== "" || paste.enabled || !status.visible
-                        || !status.text.includes("Không có cửa sổ đích"))
+                        || !status.text.includes("No target window"))
                     return root.fail("paste did not explain missing destination");
                 clip.choose("paste");
                 if (clip.busy) return root.fail("empty-target paste started");
@@ -636,7 +729,7 @@ ShellRoot {
                 phase = 4;
             } else if (phase === 4 || phase === 6) {
                 if (!clip.destructivePending || !clip.presented || !status.visible
-                        || status.text !== "Đang xóa…" || root.control("clipboard-confirm-cancel").visible
+                        || status.text !== "Deleting…" || root.control("clipboard-confirm-cancel").visible
                         || root.control("clipboard-confirm-submit").visible)
                     return root.fail("Escape changed the submitted operation, pending=" + clip.destructivePending
                                      + ", status=" + status.text + ", confirm=" + clip.confirm);

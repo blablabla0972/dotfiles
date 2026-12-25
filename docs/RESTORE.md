@@ -14,6 +14,14 @@ với headers khớp Hyprland. Hymission dùng bundle khớp commit Hyprland t�
 nằm trong `.runtime/hymission/` và được liên kết vào đường dẫn dữ liệu đó.
 `.runtime/` và `build/` là dữ liệu cục bộ theo máy.
 
+Để build backend Rust từ `rust/Cargo.lock`, cần Rust/Cargo stable (đã kiểm tra
+với Rust 1.100.1), toolchain C/linker, `pkg-config`, GLib/GIO và `dbus-run-session`. Tính năng
+lịch Rust cần `libical-glib.so.4.0` (gói `libical` trên CachyOS/Arch). Installer
+tự build với `cargo build --locked --release` khi cài đầy đủ hoặc chọn
+`hypr`, `quickshell`, `rice` hay `systemd`. Chọn `rust-backends` nếu chỉ
+muốn build và cài binary; đặt `RICE_BUILD_RUST_BACKENDS=0` nếu không muốn build
+lại (không gỡ binary cũ).
+
 ## Cài đặt và xác minh (chỉ khi được phép)
 
 1. Chọn checkout/revision mong muốn; kiểm tra wallpaper và GPU theo máy đích.
@@ -86,6 +94,12 @@ COD-29 0.1.7, Quickshell 0.3.2 ở revision
 `4f508be500dea6e5732cc3d50382a0048b17e7b1` và Qt 6.12.1. Bản Quickshell
 đóng gói với Qt 6.12.0 không qua kiểm tra tương thích trong bộ này.
 Dùng `bin/quickshell --private-check-compat` để kiểm tra cặp thực tế trước khi mở Rice.
+
+Máy gốc có thêm bản Quickshell 0.3.2 với bản vá notification revisions tại
+`~/.local/lib/rice-shell/quickshell-reply-0.3.2`. Repo không chứa binary
+hoặc bản vá nguồn của bản build riêng đó. Nếu không có bản Reply tương thích,
+Rice dùng Quickshell tương thích thông thường. Backend thông báo Rust vẫn hỗ
+trợ trả lời khi hoạt động; khi cả hai đường trả lời đều không có, Rice ẩn nút Reply.
 
 - Trong bản sao phục hồi, ghi `git rev-parse HEAD`, `Hyprland --version`,
   `pacman -Q hyprland hyprgraphics aquamarine hyprutils json-c gcc cmake qt6-base qt6-declarative qt6-shadertools`

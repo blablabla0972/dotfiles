@@ -27,8 +27,10 @@ class FileTrayTest(unittest.TestCase):
     def request(self, operation, **fields):
         self.revision += 1
         request = dict(operation=operation, revision=self.revision, unpinned=self.unpinned, **fields)
+        native = os.environ.get("RICE_TEST_DESKTOP_BINARY")
+        command = [native, "file-tray", "--once"] if native else [sys.executable, str(BACKEND)]
         process = subprocess.run(
-            [sys.executable, str(BACKEND)],
+            command,
             input=json.dumps(request) + "\n", env=self.env, text=True, capture_output=True, timeout=12,
         )
         self.assertEqual(process.returncode, 0, process.stderr)

@@ -1,0 +1,25 @@
+[package]
+name = "rice-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+caseless = "=0.2.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+libc = "0.2"
+gio = "0.21"
+libloading = "0.8"
+percent-encoding = "2"
+regex = "1"
+rustix = { version = "1", features = ["fs", "process", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "net", "io-util", "sync", "time", "signal", "process"] }
+zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+
+unicode-general-category = "=1.1.0"

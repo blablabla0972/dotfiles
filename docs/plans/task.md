@@ -112,3 +112,4 @@
 | Island 17/12 · Kiểm chứng | done | Hai lượt Wayland qua 881 bài mỗi lượt, 3 bài còn lại qua khi chạy riêng. Đã thử phím và chuột trong Hyprland lồng. Máy thật giữ khóa, IPC trả ok, Island thu từ 211 về 46 và Hyprland không báo lỗi. |
 | Power menu 19/12 · Impeccable refresh | done | One-row monochrome session rail, semantic danger confirmation, research note, 59 motion tests + 800 integration tests, validator and rendered screenshots pass. |
 | Launcher 20/12 · Nghiên cứu và tối ưu cân bằng | done | So sánh Rofi/Ulauncher/Wofi, giữ MRU zero-state, viền chọn theo accent focus, self-check Node pass, qmllint chỉ còn 2 cảnh báo static có sẵn, runtime IPC + screenshot pass |
+| Control Center media 24/12 · Thiết kế và triển khai | done | Approved split layout in `2026-12-24-control-center-media-redesign-design.md`; responsive `PlayerCard` implementation and focused dashboard/media tests pass. Live reload/preview not run. |

@@ -46,7 +46,9 @@ class CaptureResultTests(unittest.TestCase):
 
     def request(self, operation, row, exclusions=()):
         request = json.dumps(dict(operation=operation, row=row, exclusions=exclusions))
-        run = subprocess.run(["python3", "-B", str(HELPER), "work"], env=self.env, input=request + "\n",
+        native = os.environ.get("RICE_TEST_DESKTOP_BINARY")
+        command = [native, "capture-result"] if native else ["python3", "-B", str(HELPER)]
+        run = subprocess.run([*command, "work"], env=self.env, input=request + "\n",
                              text=True, capture_output=True, timeout=5)
         self.assertEqual(run.returncode, 0, run.stderr)
         return json.loads(run.stdout)

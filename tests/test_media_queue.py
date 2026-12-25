@@ -24,6 +24,8 @@ if Gio is not None:
 
 TESTS = Path(__file__).resolve().parent
 HELPER = TESTS.parent / "config/quickshell/rice-shell/services/media_queue.py"
+NATIVE = os.environ.get("RICE_TEST_DESKTOP_BINARY")
+QUEUE = [NATIVE, "media-queue"] if NATIVE else [sys.executable, str(HELPER)]
 LAB_READY = (Gio is not None and os.environ.get("RICE_PRIVATE_OUTPUT_TEST") == "1"
              and os.environ.get("RICE_TEST_QUICKSHELL"))
 
@@ -97,14 +99,14 @@ class MediaQueueTest(unittest.TestCase):
                                   params, None, Gio.DBusCallFlags.NO_AUTO_START, 1000, None).unpack()
 
     def run_helper(self, operation, name):
-        result = subprocess.run([sys.executable, str(HELPER), operation, name],
+        result = subprocess.run([*QUEUE, operation, name],
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
     def watch(self, name, owner=None):
         owner = owner or self.run_helper("probe", name)["playerOwner"]
-        return self.launch([sys.executable, str(HELPER), "watch", name, owner])
+        return self.launch([*QUEUE, "watch", name, owner])
 
     def action(self, watch, name, owner, track, action="remove"):
         watch.process.stdin.write(json.dumps({"action": action, "busName": name, "requestId": 41,

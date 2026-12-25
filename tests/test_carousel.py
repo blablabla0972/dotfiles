@@ -390,7 +390,7 @@ class WrapperTests(unittest.TestCase):
                 "palette_revision": "a" * 64 if status == 0 else None,
                 "error_code": None if status == 0 else "matugen_failed",
             }, ensure_ascii=False)
-            env = dict(os.environ, XDG_CONFIG_HOME=str(config), ARG_RECORD=str(record),
+            env = dict(os.environ, XDG_CONFIG_HOME=str(config), ARG_RECORD=str(record), RICE_RUST_BACKENDS="0",
                        RESULT_JSON=result_json, PIPELINE_STDERR=stderr,
                        PIPELINE_STATUS=str(status), PATH=str(base) + os.pathsep + os.environ['PATH'])
             result = subprocess.run(

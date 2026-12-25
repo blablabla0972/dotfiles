@@ -1239,12 +1239,20 @@ QtObject {
         property string trackArtUrl: ""
         property real position: 10
         property real length: 60
+        property string dbusName: "org.mpris.MediaPlayer2.Fixture"
+        property var metadata: ({ "mpris:trackid": "/org/mpris/MediaPlayer2/Track/1" })
+        property int uniqueId: 1
         function togglePlaying() {}
         function pause() {}
         function play() {}
         function next() {}
         function previous() {}
     }
+    property int mediaToken: 0
+    signal mediaResult(int token, bool ok, string error)
+    property var mediaArgs: []
+    function mediaAction(action, args, token) { mediaToken = token; mediaArgs = args; return true; }
+    function call(action, args) { return true; }
     property QtObject emptyPlayer: QtObject {
         property bool isPlaying: false
         property string trackTitle: ""
@@ -1298,6 +1306,20 @@ ShellRoot {
                 Media.setPosition(30);
                 if (Mpris.player.position !== 30)
                     console.error("MEDIA_SEEK_FAIL: supported seek was not dispatched");
+                Media.desktopBackend = Mpris;
+                Mpris.player.position = 10;
+                Media.setPosition(30);
+                if (Mpris.mediaArgs[1] !== "/org/mpris/MediaPlayer2/Track/1")
+                    console.error("MEDIA_SEEK_FAIL: seek did not bind to the captured MPRIS track");
+                Mpris.mediaResult(Mpris.mediaToken, false, "backend failed");
+                if (Mpris.player.position !== 30)
+                    console.error("MEDIA_FALLBACK_FAIL: backend failure was not applied locally");
+                Mpris.player.position = 12;
+                Media.setPosition(40);
+                Mpris.player.uniqueId = 2;
+                Mpris.mediaResult(Mpris.mediaToken, false, "stale track");
+                if (Mpris.player.position !== 12)
+                    console.error("MEDIA_FALLBACK_FAIL: stale track changed position");
                 Mpris.player.position = 12;
                 Mpris.player.length = 0;
                 Media.setPosition(40);
@@ -1333,6 +1355,7 @@ ShellRoot {
             )
             output = result.stdout + result.stderr
             self.assertEqual(result.returncode, 0, output)
+            self.assertNotIn("MEDIA_FALLBACK_FAIL", output, output[-1400:])
             self.assertNotIn("MEDIA_PROGRESS_FAIL", output, output[-1400:])
             self.assertNotIn("MEDIA_SEEK_FAIL", output, output[-1400:])
             self.assertNotIn("MEDIA_SELECTION_FAIL", output, output[-1400:])

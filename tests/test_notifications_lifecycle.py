@@ -33,8 +33,8 @@ def _write_harness(directory):
         "    signal notificationReceived(",
         """    property int destroyCalls: 0
     property var mockControls: controls
-    property var notificationServer: server
-    function inject(notification) { server.deliver(notification); }
+    property var notificationServer: compatibility.item
+    function inject(notification) { notificationServer.deliver(notification); }
     QtObject {
         id: controls
         property string lastSummary: ""
@@ -64,6 +64,20 @@ def _write_harness(directory):
     shutil.copyfile(SOURCE.parent.parent / "services/NotificationPolicy.js", directory / "NotificationPolicy.js")
     (directory / "Instrumented.qml").write_text(source)
     (directory / "MockState.js").write_text(".pragma library\nvar lastNotification = null;\n")
+    (directory / "MockBackend.qml").write_text(
+        """import QtQuick
+QtObject {
+    property bool notifications: true
+    property bool fallbackNotifications: false
+    property bool sendOk: true
+    signal notification(var message)
+    signal notificationClosed(int notificationId)
+    signal notificationResult(var message)
+    property var sent
+    function notificationAction(args) { sent = args; return sendOk; }
+}
+"""
+    )
     (directory / "MockNotificationServer.qml").write_text(
         """import QtQuick
 import "MockState.js" as State
@@ -132,6 +146,7 @@ Item {
     property int received: 0
     Component { id: views; Instrumented {} }
     Component { id: notifications; FakeNotification {} }
+    Component { id: backends; MockBackend {} }
     function openView() {
         let v = views.createObject(driver);
         if (!v) fail("could not construct notification view");
@@ -158,7 +173,7 @@ Item {
             env = os.environ.copy()
             env.update(QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
             run = subprocess.run(
-                ["quickshell", "--path", str(directory / "Main.qml"), "--no-color"],
+                [os.environ.get("RICE_TEST_QUICKSHELL", "quickshell"), "--path", str(directory / "Main.qml"), "--no-color"],
                 env=env,
                 text=True,
                 capture_output=True,
@@ -262,6 +277,54 @@ Item {
             check(Object.keys(view.drafts).length === 0 && !view.replyOpen, "reload retained drafts");
             pass();
         });
+""")
+
+    def test_reply_send_failure_keeps_draft_until_delivery_confirmation(self):
+        self._run_qml("""
+        view = openView();
+        const backend = backends.createObject(driver);
+        view.desktopBackend = backend;
+        view.dashboardOpen = true; view.safeToPresent = true;
+        notification = {id: 42, deliveryRevision: 14, actions: [], hasInlineReply: true};
+        backend.notification({notification});
+        const generation = view.liveNotifications[42].generation;
+        view.openReply(42, generation); view.saveDraft("keep me");
+        backend.sendOk = false;
+        check(!view.replyNotification(42, generation, "keep me"), "failed send must reject");
+        check(view.drafts["42:" + generation] === "keep me", "failed send discarded draft");
+        check(!view.liveNotifications[42].replied, "failed send marked reply delivered");
+        backend.sendOk = true;
+        check(view.replyNotification(42, generation, "keep me"), "retry send should queue");
+        check(backend.sent.join("|") === "reply|42|14|" + generation + "|keep me", "missing reply identity");
+        check(view.drafts["42:" + generation] === "keep me", "pending send should retain draft");
+        check(!view.replyNotification(42, generation, "keep me"), "duplicate send while pending");
+        const ack = {id: 42, deliveryRevision: 14, generation, operation: "reply", ok: true};
+        backend.notificationResult(Object.assign({}, ack, {generation: generation + 1}));
+        backend.notificationResult(Object.assign({}, ack, {deliveryRevision: 15}));
+        check(!view.liveNotifications[42].replied && view.editorText === "keep me", "stale result accepted");
+        backend.notificationResult(Object.assign({}, ack, {ok: false}));
+        check(view.editorUsable && view.editorText === "keep me" && view.replyStatus, "failed result lost draft");
+        check(view.replyNotification(42, generation, "keep me"), "failed send could not be retried");
+        backend.notificationResult(ack);
+        check(view.liveNotifications[42].replied, "delivery confirmation missing");
+        check(view.drafts["42:" + generation] === undefined, "confirmed send retained draft");
+        pass();
+""")
+
+    def test_backend_disconnect_keeps_live_reply_draft(self):
+        self._run_qml("""
+        view = openView();
+        const backend = backends.createObject(driver);
+        view.desktopBackend = backend;
+        view.dashboardOpen = true; view.safeToPresent = true;
+        notification = {id: 43, deliveryRevision: 15, actions: [], hasInlineReply: true};
+        backend.notification({notification});
+        const generation = view.liveNotifications[43].generation;
+        view.openReply(43, generation); view.saveDraft("survive reconnect");
+        backend.notifications = false;
+        check(view.liveNotifications[43] !== undefined, "disconnect retired live notification");
+        check(view.drafts["43:" + generation] === "survive reconnect", "disconnect discarded draft");
+        pass();
 """)
 
     def test_reload_preserves_old_notification_without_reopening_popup(self):

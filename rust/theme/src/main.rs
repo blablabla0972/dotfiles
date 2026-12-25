@@ -1,3 +1,5 @@
+mod preview;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -1635,9 +1637,45 @@ fn emit_failure_json(args: &[String], failure: &Error) {
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("preview") {
+        let mut mode = None;
+        let mut request_id = None;
+        let mut wallpaper = None;
+        let mut index = 1;
+        while index < args.len() {
+            match args[index].as_str() {
+                "--mode" | "--request-id" => {
+                    let value = args
+                        .get(index + 1)
+                        .ok_or_else(|| error("missing option value"))?
+                        .clone();
+                    if args[index] == "--mode" {
+                        mode = Some(value);
+                    } else {
+                        request_id = Some(value);
+                    }
+                    index += 1;
+                }
+                value if !value.starts_with('-') && wallpaper.is_none() => {
+                    wallpaper = Some(value.to_owned())
+                }
+                value => return Err(error(format!("unknown preview argument {value}"))),
+            }
+            index += 1;
+        }
+        let mode = mode.ok_or_else(|| error("--mode is required"))?;
+        let request_id = request_id.ok_or_else(|| error("--request-id is required"))?;
+        let wallpaper = wallpaper.ok_or_else(|| error("wallpaper is required"))?;
+        let output = preview::preview(&config_home(), &wallpaper, &mode, &request_id)?;
+        println!(
+            "{}",
+            serde_json::to_string(&output).map_err(|e| error(e.to_string()))?
+        );
+        return Ok(());
+    }
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!(
-            "usage: rice-theme [--apply-wallpaper|--wallpaper-changed|--theme-mode-changed] [--mode dark|light] [--json] [wallpaper]"
+            "usage: rice-theme preview --request-id ID --mode dark|light WALLPAPER\n       rice-theme [--apply-wallpaper|--wallpaper-changed|--theme-mode-changed] [--mode dark|light] [--json] [wallpaper]"
         );
         return Ok(());
     }

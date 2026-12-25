@@ -222,6 +222,8 @@ ShellRoot {
 }
 ''')
             main.write_text(re.sub(r"\b(Audio|DesktopControls|Tokens|Hyprland)\.", "stubs.", main.read_text()))
+            for name in ("bash", "dirname", "realpath"):
+                (tools / name).symlink_to(shutil.which(name))
             env = dict(isolated_qs_env(base), PATH=str(tools))
             result = subprocess.run([shutil.which("quickshell"), "-p", main, "--no-color"], env=env,
                                     capture_output=True, text=True, timeout=10)

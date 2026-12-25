@@ -64,9 +64,14 @@ class DashboardHomeRedesignTests(unittest.TestCase):
         self.assertContains(self.player, "Media.activePlayer.canSeek")
         self.assertContains(self.player, "Media.length")
         self.assertContains(self.player, "asynchronous: true")
-        self.assertContains(self.player, "Math.min(132, Math.floor(root.width * 0.31))")
+        self.assertContains(self.player, "Math.min(220, Math.floor(root.width * 0.34))")
         self.assertContains(self.player, "Math.min(3, Math.max(1, Screen.devicePixelRatio || 1))")
         self.assertContains(self.player, "sourceSize: Qt.size(root.artworkPixels, root.artworkPixels)")
+
+    def test_player_switches_to_one_column_before_media_controls_can_crowd(self):
+        self.assertContains(self.player, "readonly property bool twoColumnMedia: Media.hasPlayer && width >= 400")
+        self.assertContains(self.player, "columns: root.twoColumnMedia ? 2 : 1")
+        self.assertContains(self.player, "Layout.row: root.twoColumnMedia ? 1 : 2")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,7 @@ STATE_TARGET="${XDG_STATE_HOME:-$HOME/.local/state}"
 [[ "$TARGET" == /* ]] || TARGET="$HOME/.config"
 [[ "$STATE_TARGET" == /* ]] || STATE_TARGET="$HOME/.local/state"
 BIN_TARGET="$HOME/.local/bin"
+BACKEND_TARGET="$HOME/.local/lib/rice-shell/rust-backends"
 
 # Core live desktop targets (mặc định chỉ cài những mục này để đảm bảo tính an toàn & khả chuyển)
 CORE_CONFIGS=(hypr quickshell matugen rice alacritty gtk-3.0 gtk-4.0 qt5ct qt6ct btop micro starship.toml
@@ -42,7 +43,7 @@ for arg in "$@"; do
             echo "  --all:    Cài toàn bộ cấu hình, bao gồm cả systemd và cấu hình riêng máy (snapshot)."
             echo "  --dry-run: Chỉ in thao tác dự kiến, không thay đổi file."
             echo "  --no-state: Giữ nguyên state hiện tại, kể cả khi chọn --all."
-            echo "  Mục chọn: Tên component (config/, root/, state/) hoặc tên script trong bin/ (không truyền 'bin')."
+            echo "  Mục chọn: Tên component (config/, root/, state/), script trong bin/, hoặc rust-backends."
             exit 0
             ;;
         *) ONLY+=("$arg") ;;
@@ -75,6 +76,9 @@ ensure_backup_dir() {
 
 # Undo only links created by this run. Never overwrite a concurrent replacement.
 declare -a linked=() sources=() backups=()
+declare -a backend_installed=() backend_inodes=()
+BACKEND_STAGE=""
+BACKEND_BACKUP=""
 rollback_links() {
     local i dst saved
     for (( i=${#linked[@]}-1; i>=0; i-- )); do
@@ -90,7 +94,31 @@ rollback_links() {
         fi
     done
 }
-trap 'if (( $? != 0 && ! DRY_RUN )); then rollback_links; fi' EXIT
+rollback_backends() {
+    local i name dst saved
+    for (( i=${#backend_installed[@]}-1; i>=0; i-- )); do
+        name=${backend_installed[i]}
+        dst="$BACKEND_TARGET/$name"
+        [[ $(stat -c '%d:%i' -- "$dst" 2>/dev/null) == "${backend_inodes[i]}" ]] || continue
+        saved="$BACKEND_BACKUP/$name"
+        if [[ -e "$saved" || -L "$saved" ]]; then
+            cp -aT -- "$saved" "$BACKEND_STAGE/$name" &&
+                mv -fT -- "$BACKEND_STAGE/$name" "$dst" || err "Không khôi phục được $dst; giữ backup: $saved"
+        else
+            rm -- "$dst" || err "Không gỡ được backend: $dst"
+        fi
+    done
+}
+finish_install() {
+    local status=$?
+    if (( status != 0 && ! DRY_RUN )); then
+        rollback_backends
+        rollback_links
+    fi
+    if [[ -n "$BACKEND_STAGE" ]]; then rm -rf -- "$BACKEND_STAGE"; fi
+    return "$status"
+}
+trap finish_install EXIT
 trap 'exit 143' TERM
 trap 'exit 130' INT
 trap 'exit 129' HUP
@@ -158,7 +186,98 @@ is_valid_target() {
     [ -e "$ROOT_SRC/$target" ] && return 0
     [ -e "$STATE_SRC/$target" ] && return 0
     [ -e "$BIN_SRC/$target" ] && return 0
+    [[ "$target" == rust-backends && -f "$REPO/rust/Cargo.toml" ]] && return 0
     return 1
+}
+
+should_build_backends() {
+    local target
+    [ -f "$REPO/rust/Cargo.toml" ] || return 1
+    [ "${RICE_BUILD_RUST_BACKENDS:-1}" != 0 ] || return 1
+    [ "${#ONLY[@]}" -eq 0 ] && return 0
+    for target in "${ONLY[@]}"; do
+        case "$target" in
+            rust-backends|hypr|quickshell|rice|systemd) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+build_rust_backends() {
+    local target_dir="${CARGO_TARGET_DIR:-$REPO/rust/target}"
+    [[ "$target_dir" == /* ]] || target_dir="$REPO/rust/$target_dir"
+    local target="$target_dir/release"
+    local -a wrapped=(rice-telemetry rice-clipboard rice-launcher rice-hotspot rice-theme)
+    local name wrapper binary help
+    if [ "$DRY_RUN" -eq 1 ]; then
+        info "DRY: (cd $REPO/rust && cargo build --locked --release)"
+        info "DRY: cài Rust backends vào $BACKEND_TARGET"
+        return 0
+    fi
+
+    info "Đang build Rust backends (release)..."
+    (cd "$REPO/rust" && CARGO_TARGET_DIR="$target_dir" cargo build --locked --release)
+
+    for name in "${wrapped[@]}" rice-desktop; do
+        binary="$target/$name"
+        [[ -f "$binary" && -s "$binary" && -x "$binary" ]] || { err "Thiếu binary sau build: $binary"; return 1; }
+    done
+    if [[ -L "$BACKEND_TARGET" ]]; then
+        err "Từ chối ghi qua liên kết: $BACKEND_TARGET"
+        return 1
+    fi
+    mkdir -p "$BACKEND_TARGET"
+    BACKEND_STAGE="$(mktemp -d "$BACKEND_TARGET/.staging-XXXXXX")"
+    install -m755 "$target/rice-desktop" "$BACKEND_STAGE/rice-desktop"
+    for wrapper in rice-backend-wrapper rice-theme-wrapper; do
+        install -m755 "$REPO/rust/bin/$wrapper" "$BACKEND_STAGE/$wrapper"
+    done
+    for name in "${wrapped[@]}"; do
+        install -m755 "$target/$name" "$BACKEND_STAGE/$name.bin"
+        wrapper=rice-backend-wrapper
+        [[ "$name" != rice-theme ]] || wrapper=rice-theme-wrapper
+        ln -s -- "$wrapper" "$BACKEND_STAGE/$name"
+    done
+    if ! help=$(timeout 5 "$BACKEND_STAGE/rice-desktop" --help) || [[ "$help" != *'session-capture'* ]]; then
+        err "rice-desktop không qua kiểm tra --help"
+        return 1
+    fi
+    for name in rice-clipboard rice-theme; do
+        timeout 5 "$BACKEND_STAGE/$name.bin" --help >/dev/null
+    done
+    timeout 5 "$BACKEND_STAGE/rice-telemetry.bin" --processes >/dev/null
+    timeout 5 "$BACKEND_STAGE/rice-launcher.bin" </dev/null >/dev/null
+    timeout 5 dbus-run-session -- sh -c 'DBUS_SYSTEM_BUS_ADDRESS=$DBUS_SESSION_BUS_ADDRESS exec "$1"' \
+        sh "$BACKEND_STAGE/rice-hotspot.bin" </dev/null >/dev/null
+}
+
+publish_rust_backends() {
+    [[ -n "$BACKEND_STAGE" ]] || return 0
+    local src name dst lock inode backup_root="$STATE_TARGET/rice-backups"
+    exec {lock}<"$BACKEND_TARGET"
+    flock "$lock"
+    for src in "$BACKEND_STAGE"/*; do
+        dst="$BACKEND_TARGET/${src##*/}"
+        if [[ -d "$dst" && ! -L "$dst" ]]; then
+            err "Từ chối thay thư mục backend: $dst"
+            return 1
+        fi
+        if [[ ! -e "$dst" && ! -L "$dst" ]]; then continue; fi
+        if [[ -z "$BACKEND_BACKUP" ]]; then
+            mkdir -p "$backup_root"
+            BACKEND_BACKUP="$(mktemp -d "$backup_root/rust-backends-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+        fi
+        cp -aT -- "$dst" "$BACKEND_BACKUP/${src##*/}"
+    done
+    for src in "$BACKEND_STAGE"/*; do
+        name=${src##*/}
+        inode=$(stat -c '%d:%i' -- "$src")
+        backend_installed+=("$name")
+        backend_inodes+=("$inode")
+        mv -fT -- "$src" "$BACKEND_TARGET/$name"
+    done
+    ok "Đã cài Rust backends vào $BACKEND_TARGET"
+    if [[ -n "$BACKEND_BACKUP" ]]; then backup "$BACKEND_BACKUP"; fi
 }
 
 if [ "${#ONLY[@]}" -gt 0 ]; then
@@ -235,6 +354,9 @@ if should_install config hypr && ! should_install config systemd; then
         fi
     done
 fi
+if should_build_backends; then
+    build_rust_backends
+fi
 run mkdir -p "$TARGET"
 
 # 1) Các mục trong config/ → ~/.config/<tên>
@@ -286,7 +408,7 @@ fi
 reload_user_units=0
 rice_units="$CONFIG_SRC/systemd/user"
 if should_install "config" "hypr"; then
-    for unit in rice-shell.service rice-shell-safe.service swww-daemon.service \
+    for unit in rice-shell.service rice-shell-safe.service rice-desktop.service rice-profile.service swww-daemon.service \
         graphical-session.target.wants/{rice-shell,swww-daemon,hyprpolkitagent,hypridle}.service \
         hypridle.service.d/rice-session.conf \
         wayland-wm@hyprland.desktop.service.d/rice-session-restore.conf \
@@ -296,7 +418,7 @@ if should_install "config" "hypr"; then
         reload_user_units=1
     done
 fi
-trap - EXIT
+publish_rust_backends
 if [ -d "$BIN_SRC" ]; then
     # Dọn các symlink mồ côi trong ~/.local/bin từng trỏ vào repo bin/ nhưng file nguồn đã bị xóa
     if [ -d "$BIN_TARGET" ]; then

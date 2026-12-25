@@ -32,7 +32,9 @@ class SettingsPreferencesTest(unittest.TestCase):
         path.chmod(0o600)
 
     def run_helper(self, action, **request):
-        result = subprocess.run([sys.executable, str(SCRIPT), action],
+        native = os.environ.get("RICE_TEST_DESKTOP_BINARY")
+        command = [native, "preferences"] if native else [sys.executable, str(SCRIPT)]
+        result = subprocess.run([*command, action],
                                 input=json.dumps(request), capture_output=True, text=True,
                                 env=dict(os.environ, XDG_CONFIG_HOME=str(self.config)),
                                 check=True, timeout=5)

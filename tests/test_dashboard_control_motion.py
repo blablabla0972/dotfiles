@@ -33,6 +33,9 @@ QtObject {
     property bool canPrev: true
     property bool canToggle: true
     property bool canNext: true
+    property var players: []
+    property var excluded: []
+    property var pinnedPlayer: null
     property string trackTitle: "Buổi sáng trên đồi"
     property string trackArtist: "Nghệ sĩ · Tuyển tập"
     property string trackArtUrl: ""
@@ -45,11 +48,13 @@ QtObject {
         property string identity: "Rice fixture"
         property bool canSeek: true
         property int uniqueId: 1
+        signal trackChanged()
     }
     property QtObject otherPlayer: QtObject {
         property string identity: "Another player"
         property bool canSeek: true
         property int uniqueId: 1
+        signal trackChanged()
     }
     property QtObject activePlayer: firstPlayer
     function formatTime(seconds) { return "0:" + String(Math.floor(seconds)).padStart(2, "0"); }
@@ -58,6 +63,8 @@ QtObject {
         seekCalls++;
         if (updatesOnRequest) position = seconds;
     }
+    function choose(player) { pinnedPlayer = player; }
+    function setExcluded(player, hidden) { excluded = hidden ? [player] : []; }
 }
 """)
             (base / "tst_player.qml").write_text("""import QtQuick
@@ -135,7 +142,7 @@ TestCase {
     }
 
     function test_interruptedSeek_data() {
-        return [{ tag: "track" }, { tag: "player" }, { tag: "disabled" }, { tag: "hidden" }];
+        return [{ tag: "track" }, { tag: "trackSignal" }, { tag: "player" }, { tag: "disabled" }, { tag: "hidden" }];
     }
 
     function test_syncPositionKeepsTheReleasePose() {
@@ -170,6 +177,7 @@ TestCase {
 
         switch (data.tag) {
         case "track": Media.firstPlayer.uniqueId = 2; break;
+        case "trackSignal": Media.firstPlayer.trackChanged(); break;
         case "player": Media.activePlayer = Media.otherPlayer; break;
         case "disabled": Media.firstPlayer.canSeek = false; break;
         case "hidden": card.visible = false; break;
@@ -195,6 +203,47 @@ TestCase {
         wait(1);
         near(fillProgress(seek), 0.6, "construction with reduced motion");
         near(knobProgress(seek), 0.6, "knob with reduced motion");
+    }
+
+    function test_narrowMediaStacksSections() {
+        Theme.Tokens.reduceMotion = true;
+        const card = createTemporaryObject(player, this);
+        const artwork = findChild(card, "playerArtwork");
+        const metadata = findChild(card, "playerMetadata");
+        const seek = findChild(card, "player-seek");
+        function top(item) { return item.mapToItem(card, 0, 0).y; }
+
+        compare(card.twoColumnMedia, false);
+        verify(top(metadata) >= top(artwork) + artwork.height - 1);
+        verify(top(seek) >= top(metadata) + metadata.height - 1);
+    }
+
+    function test_wideMediaKeepsArtworkAndControlsInTwoRegions() {
+        Theme.Tokens.reduceMotion = true;
+        const card = createTemporaryObject(player, this, { width: 444 });
+        const artwork = findChild(card, "playerArtwork");
+        const metadata = findChild(card, "playerMetadata");
+        const seek = findChild(card, "player-seek");
+        const surface = findChild(card, "playerArtworkSurface");
+        function top(item) { return item.mapToItem(card, 0, 0).y; }
+
+        compare(card.twoColumnMedia, true);
+        verify(surface.width <= 220);
+        verify(artwork.x < metadata.x);
+        verify(top(seek) >= top(metadata) + metadata.height - 1);
+    }
+
+    function test_sourceSelectorKeepsHideActionInsideCard() {
+        Theme.Tokens.reduceMotion = true;
+        Media.players = [Media.firstPlayer, Media.otherPlayer];
+        Media.excluded = [];
+        Media.pinnedPlayer = null;
+        const card = createTemporaryObject(player, this, { width: 444 });
+        const selector = findChild(card, "player-source-selector");
+        const hide = findChild(card, "player-hide");
+        tryVerify(() => selector && hide && selector.width > 0 && hide.width > 0);
+        verify(hide.x + hide.width <= card.width - 16);
+        Media.players = [];
     }
 
     function test_sliderOnlyLaysOutTheIconForItsMode() {

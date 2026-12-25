@@ -16,6 +16,7 @@ class InstallerSafetyTest(unittest.TestCase):
         self.env = os.environ.copy()
         self.env.update(HOME=str(self.home), XDG_CONFIG_HOME='', XDG_STATE_HOME='',
                         XDG_RUNTIME_DIR=self.temp_dir)
+        self.env['RICE_BUILD_RUST_BACKENDS'] = '0'
         stub = Path(self.temp_dir) / 'stub'
         stub.mkdir()
         # --all must not reload the host's daemon, even with an isolated HOME.
@@ -479,7 +480,9 @@ class InstallerSafetyTest(unittest.TestCase):
         source_units = self.repo / 'config/systemd/user'
         expected = {
             'rice-shell.service',
+            'rice-profile.service',
             'rice-shell-safe.service',
+            'rice-desktop.service',
             'swww-daemon.service',
             'graphical-session.target.wants/rice-shell.service',
             'graphical-session.target.wants/hypridle.service',
@@ -658,6 +661,62 @@ class InstallerSafetyTest(unittest.TestCase):
             self.assertFalse(line.rstrip().endswith('bin).'), f"Default line suggests literal 'bin' selector: {line}")
         # Literal 'bin' must not be suggested as a selector; scripts in bin/ should be distinguished
         self.assertIn('bin/', help_text)
+
+    def test_rust_build_failure_keeps_installed_backend(self):
+        repo = self.make_installer_repo('rust-build-failure')
+        (repo / 'rust/bin').mkdir(parents=True)
+        (repo / 'rust/Cargo.toml').write_text('[workspace]\n')
+        (repo / 'rust/bin/rice-backend-wrapper').write_text('#!/bin/sh\n')
+        (repo / 'rust/bin/rice-theme-wrapper').write_text('#!/bin/sh\n')
+        (repo / 'rust/bin/rice-backend-wrapper').chmod(0o755)
+        (repo / 'rust/bin/rice-theme-wrapper').chmod(0o755)
+        cargo = Path(self.temp_dir) / 'stub/cargo'
+        cargo.write_text('#!/bin/sh\nexit 42\n')
+        cargo.chmod(0o755)
+        old = self.home / '.local/lib/rice-shell/rust-backends/rice-desktop'
+        old.parent.mkdir(parents=True)
+        old.write_text('old backend')
+        result = subprocess.run(
+            ['bash', repo / 'install.sh', 'rust-backends'],
+            env={**self.env, 'RICE_BUILD_RUST_BACKENDS': '1', 'PATH': str(cargo.parent) + os.pathsep + self.env['PATH']},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 42)
+        self.assertEqual(old.read_text(), 'old backend')
+
+    def test_rust_publish_failure_rolls_back_replaced_backend(self):
+        repo = self.make_installer_repo('rust-publish-failure')
+        (repo / 'rust/bin').mkdir(parents=True)
+        (repo / 'rust/Cargo.toml').write_text('[workspace]\n')
+        for wrapper in ('rice-backend-wrapper', 'rice-theme-wrapper'):
+            shutil.copy2(self.repo / 'rust/bin' / wrapper, repo / 'rust/bin' / wrapper)
+        stub = Path(self.temp_dir) / 'stub'
+        cargo = stub / 'cargo'
+        cargo.write_text(
+            '#!/bin/sh\nset -eu\n[ "$*" = "build --locked --release" ]\n'
+            'mkdir -p target/release\n'
+            'for name in clipboard desktop hotspot launcher telemetry theme; do\n'
+            '  file="target/release/rice-$name"\n'
+            '  printf "#!/bin/sh\\necho session-capture\\n" > "$file"\n'
+            '  chmod +x "$file"\n'
+            'done\n'
+        )
+        cargo.chmod(0o755)
+        mv = stub / 'mv'
+        mv.write_text('#!/bin/sh\ncase "$*" in *.staging-*/rice-desktop*) exit 42;; esac\nexec /usr/bin/mv "$@"\n')
+        mv.chmod(0o755)
+        backend = self.home / '.local/lib/rice-shell/rust-backends'
+        backend.mkdir(parents=True)
+        for name in ('rice-clipboard.bin', 'rice-desktop'):
+            (backend / name).write_text('old backend')
+        result = subprocess.run(
+            ['bash', repo / 'install.sh', '--no-state', 'rust-backends'],
+            env={**self.env, 'RICE_BUILD_RUST_BACKENDS': '1'}, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertEqual(sorted(path.name for path in backend.iterdir()), ['rice-clipboard.bin', 'rice-desktop'])
+        self.assertEqual((backend / 'rice-clipboard.bin').read_text(), 'old backend')
+        self.assertEqual((backend / 'rice-desktop').read_text(), 'old backend')
 
     def test_selected_with_all_reports_selected_mode_and_preserves_precedence(self):
         repo = self.make_installer_repo('selected-all')

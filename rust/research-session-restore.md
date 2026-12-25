@@ -1,0 +1,5 @@
+# Session restore research
+
+- Hyprland v0.57.2 emits newline-delimited `event>>payload` on socket2. The port keeps the event abort rules and the existing `hyprctl eval` placement and `repl` readback paths. [Socket2](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/ipc/s2/S2.cpp) · [hyprctl](https://github.com/hyprwm/Hyprland/blob/v0.57.2/hyprctl/src/main.cpp)
+- UWSM distinguishes scopes from transient services. Rice launches named services so it can associate each window with the resulting `MainPID`; GIO supplies desktop-entry IDs and aliases on both sides of the parity fixture. [UWSM](https://github.com/Vladimir-csp/uwsm/blob/master/uwsm/main.py) · [DesktopAppInfo](https://github.com/gtk-rs/gtk-rs-core/blob/0.21/gio/src/auto/desktop_app_info.rs)
+- Quickshell emits `runningChanged` alone on process startup failure. PowerMenu uses shell `exec` so startup failures have an exit code and the preparation marker still refers to the Quickshell process. [Process](https://github.com/quickshell-mirror/quickshell/blob/master/src/io/process.cpp)

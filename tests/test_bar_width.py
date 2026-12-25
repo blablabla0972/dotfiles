@@ -52,7 +52,7 @@ class BarWidthTest(unittest.TestCase):
                 if name in ("Workspaces", "StatusTray"):
                     source = source.replace("import \"../theme\"", 'import "../theme"\nimport "../services"')
                 if name == "Workspaces":
-                    source = source.replace("width: 19", 'objectName: "workspace-title-" + wsBadge.wsId\n width: 19')
+                    source = source.replace("id: wsBadge", 'id: wsBadge\n objectName: "workspace-" + wsId')
                 path.write_text(source)
 
             (base / "bar/TrayContextMenu.qml").write_text('''import QtQuick
@@ -264,7 +264,7 @@ TestCase {
         verify(viewport !== null && tools !== null);
         tryVerify(() => viewport.interactive && tools.interactive);
         compare(connectivityTop, bar.y + bar.implicitHeight);
-        compare(findChild(bar, "workspace-title-1").text, "1");
+        compare(findChild(bar, "workspace-1").wsId, 1);
         for (const type of ["microphone", "camera", "screen"])
             verify(findChild(bar, "bar-capture-" + type).visible, type);
         mouseClick(findChild(bar, "clockPill"));
@@ -297,9 +297,9 @@ TestCase {
         compare(tools.contentX, 0);
         monitor.activeWorkspace = Hyprland.workspaces.values[11];
         fixture.width = 360;
-        const activeTitle = findChild(bar, "workspace-title-12");
+        const activeBadge = findChild(bar, "workspace-12");
         tryVerify(() => viewport.contentX > 0);
-        verify(activeTitle.mapToItem(viewport, activeTitle.width, 0).x <= viewport.width + 0.01);
+        verify(activeBadge.mapToItem(viewport, activeBadge.width, 0).x <= viewport.width + 0.01);
 
         viewport.contentX = 0;
         tryVerify(() => registered().includes("{1,"));

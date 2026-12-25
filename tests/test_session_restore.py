@@ -163,6 +163,13 @@ end
         self.assertEqual(restore["split_plan"](saved), [
             (5, 1, "r", 938), (1, 2, "d", 504), (2, 3, "r", 458), (3, 4, "d", 241)])
 
+    def test_tiled_layout_survives_fullscreen_sibling(self):
+        fullscreen = "W\tbrave-origin\t0\t1\teDP-1\t14\t48\t1892\t1024\t0\t0\t2\t2\n"
+        _, _, saved = restore["valid_snapshot"](header + tiled_rows(boxes) + fullscreen)
+        groups = list(restore["tiled_groups"](saved))
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups[0][0]), len(boxes))
+
     def test_reject_incomplete_or_overlapping_partitions(self):
         for bad in (boxes[:-1], boxes + boxes[:1], [boxes[0], boxes[1]]):
             _, saved = restore["snapshot"](header + tiled_rows(bad), "current")
