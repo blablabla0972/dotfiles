@@ -36,35 +36,10 @@ Item {
             : qsTr("%1 min").arg(minutes);
         return charging ? qsTr("About %1 until full").arg(time) : qsTr("About %1 remaining").arg(time);
     }
-    property int pendingProfile: -1
-    property string profileError: ""
-
-    function selectProfile(profile: int): void {
-        if (pendingProfile !== -1 || SystemTelemetry.profile < 0 || profile === SystemTelemetry.profile) return;
-        if (profile === PowerProfile.Performance && !SystemTelemetry.hasPerformanceProfile) return;
-        profileError = "";
-        pendingProfile = profile;
-        profileTimeout.restart();
-        SystemTelemetry.setProfile(profile);
-    }
-
-    Connections {
-        target: SystemTelemetry
-        function onProfileChanged(): void {
-            if (root.pendingProfile === SystemTelemetry.profile) {
-                root.pendingProfile = -1;
-                profileTimeout.stop();
-            }
-        }
-    }
-    Timer {
-        id: profileTimeout
-        interval: 5000
-        onTriggered: {
-            if (root.pendingProfile !== SystemTelemetry.profile)
-                root.profileError = qsTr("Could not change power mode. Please try again.");
-            root.pendingProfile = -1;
-        }
+    function selectRiceProfile(profile: string): void {
+        if (RiceProfiles.pendingProfile || !RiceProfiles.available) return;
+        if (profile === "auto") RiceProfiles.setAutomatic(true);
+        else if (RiceProfiles.supported(profile)) RiceProfiles.select(profile);
     }
 
     GridLayout {
@@ -301,7 +276,7 @@ Item {
                 spacing: Tokens.spaceMd
                 Text {
                     Layout.fillWidth: true
-                    text: qsTr("Power profile")
+                    text: qsTr("Rice profile")
                     font.family: Tokens.fontFamily
                     font.pixelSize: Tokens.textSection
                     font.weight: Font.DemiBold
@@ -309,28 +284,23 @@ Item {
                 }
                 Text {
                     Layout.fillWidth: true
-                    text: SystemTelemetry.profile < 0 ? qsTr("Power profile service is unavailable.")
-                        : qsTr("Choose how your laptop uses energy.")
+                    text: !RiceProfiles.available ? qsTr("Power profile service is unavailable.")
+                        : RiceProfiles.status
                     font.family: Tokens.fontFamily
                     font.pixelSize: Tokens.textSmall
                     color: Tokens.text_secondary
                     wrapMode: Text.Wrap
                 }
                 Repeater {
-                    model: [
-                        { profile: PowerProfile.PowerSaver, title: qsTr("Power Saver"), icon: "󰌪",
-                            detail: qsTr("Lower power use for longer battery life.") },
-                        { profile: PowerProfile.Balanced, title: qsTr("Balanced"), icon: "󰾅",
-                            detail: qsTr("A balance of everyday speed and battery life.") },
-                        { profile: PowerProfile.Performance, title: qsTr("Performance"), icon: "󱐋",
-                            detail: qsTr("More speed for demanding tasks. Uses more energy.") }
-                    ]
+                    model: [{ id: "auto", title: qsTr("Automatic"), icon: "󰖩",
+                                detail: qsTr("Switch for battery, games and focused work.") }].concat(RiceProfiles.profiles)
                     delegate: Rectangle {
                         id: mode
                         required property var modelData
-                        readonly property bool selected: SystemTelemetry.profile === modelData.profile
-                        readonly property bool supported: SystemTelemetry.profile >= 0
-                            && (modelData.profile !== PowerProfile.Performance || SystemTelemetry.hasPerformanceProfile)
+                        readonly property bool selected: modelData.id === "auto" ? RiceProfiles.automatic
+                            : !RiceProfiles.automatic && RiceProfiles.activeProfile === modelData.id
+                        readonly property bool supported: modelData.id === "auto" ? RiceProfiles.available
+                            : RiceProfiles.supported(modelData.id)
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.minimumHeight: modeContent.implicitHeight + 24
@@ -348,7 +318,7 @@ Item {
                         Accessible.description: modelData.detail
                         Accessible.checked: selected
                         Accessible.checkable: true
-                        Accessible.onPressAction: if (mode.supported) root.selectProfile(mode.modelData.profile)
+                        Accessible.onPressAction: if (mode.supported) root.selectRiceProfile(mode.modelData.id)
                         RowLayout {
                             id: modeContent
                             anchors.fill: parent
@@ -383,7 +353,7 @@ Item {
                                 Text {
                                     Layout.fillWidth: true
                                     text: !mode.supported ? qsTr("Unavailable on this device")
-                                        : root.pendingProfile === mode.modelData.profile ? qsTr("Applying…") : mode.modelData.detail
+                                        : RiceProfiles.pendingProfile === mode.modelData.id ? qsTr("Applying…") : mode.modelData.detail
                                     font.family: Tokens.fontFamily
                                     font.pixelSize: Tokens.textSmall
                                     color: Tokens.text_secondary
@@ -408,17 +378,17 @@ Item {
                         }
                         HoverHandler { id: hover; cursorShape: mode.supported ? Qt.PointingHandCursor : Qt.ArrowCursor }
                         TapHandler {
-                            enabled: mode.supported && root.pendingProfile === -1
-                            onTapped: root.selectProfile(mode.modelData.profile)
+                            enabled: mode.supported && !RiceProfiles.pendingProfile
+                            onTapped: root.selectRiceProfile(mode.modelData.id)
                         }
-                        Keys.onReturnPressed: root.selectProfile(modelData.profile)
-                        Keys.onSpacePressed: root.selectProfile(modelData.profile)
+                        Keys.onReturnPressed: root.selectRiceProfile(modelData.id)
+                        Keys.onSpacePressed: root.selectRiceProfile(modelData.id)
                     }
                 }
                 Text {
                     Layout.fillWidth: true
                     visible: text.length > 0
-                    text: root.profileError
+                    text: RiceProfiles.error
                     font.pixelSize: 11
                     color: Tokens.danger
                     wrapMode: Text.Wrap

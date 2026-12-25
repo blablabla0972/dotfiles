@@ -17,6 +17,7 @@ import "../services/ActivityState.js" as Activities
 
 PanelWindow {
     id: islandWindow
+    property var desktopBackend: null
 
     required property ShellScreen targetScreen
     property alias powerMenu: sessionMenu
@@ -838,6 +839,8 @@ PanelWindow {
 
                 PowerMenu {
                     id: sessionMenu
+                    Component.onCompleted: if (islandWindow.desktopBackend)
+                        sessionMenu.desktopBackend = islandWindow.desktopBackend
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(implicitWidth, islandWindow.capsuleWidthLimit)
                     height: Math.min(implicitHeight, Math.max(1, (islandWindow.targetScreen?.height ?? 1080) - 20))

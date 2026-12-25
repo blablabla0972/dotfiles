@@ -945,33 +945,10 @@ ColumnLayout {
             readonly property bool hasBattery: SystemTelemetry.hasBattery
             readonly property bool charging: hasBattery && battery.state === UPowerDeviceState.Charging
             readonly property int charge: SystemTelemetry.charge
-            property int pendingProfile: -1
-            property string profileError: ""
-            readonly property var modes: [
-                { profile: PowerProfile.PowerSaver, text: qsTr("Power Saver") },
-                { profile: PowerProfile.Balanced, text: qsTr("Balanced") },
-                { profile: PowerProfile.Performance, text: qsTr("Performance") }
-            ].filter(entry => entry.profile !== PowerProfile.Performance || SystemTelemetry.hasPerformanceProfile)
+            readonly property var modes: [{ id: "auto", text: qsTr("Automatic") }].concat(
+                RiceProfiles.profiles.map(entry => ({ id: entry.id, text: entry.title })))
 
-            Connections {
-                target: SystemTelemetry
-                function onProfileChanged(): void {
-                    if (powerPage.pendingProfile !== SystemTelemetry.profile) return;
-                    powerPage.pendingProfile = -1;
-                    profileTimeout.stop();
-                }
-            }
-            Timer {
-                id: profileTimeout
-                interval: 5000
-                onTriggered: {
-                    powerPage.pendingProfile = -1;
-                    powerPage.profileError = qsTr("Could not confirm the power mode.");
-                }
-            }
-            readonly property bool profileUnavailable: SystemTelemetry.profileMonitored
-                ? SystemTelemetry.profile < 0 : !!profiles.error
-            ReadCommand { id: profiles; argv: ["powerprofilesctl", "get"]; jsonResponse: false }
+            readonly property bool profileUnavailable: !RiceProfiles.available
             ReadCommand { id: inhibit; argv: ["systemd-inhibit", "--version"]; jsonResponse: false }
             SettingsSectionTitle { text: qsTr("Battery & performance") }
             SettingRow {
@@ -1012,22 +989,20 @@ ColumnLayout {
             SettingRow {
                 objectName: "power-profile"
                 label: qsTr("Power mode")
-                description: powerPage.profileError || (powerPage.profileUnavailable ? qsTr("Power profile service is unavailable.")
-                    : powerPage.pendingProfile >= 0 ? qsTr("Changing power mode…") : qsTr("Balance responsiveness and battery life."))
+                description: RiceProfiles.error || (powerPage.profileUnavailable ? qsTr("Power profile service is unavailable.")
+                    : RiceProfiles.pendingProfile ? qsTr("Changing Rice profile…") : RiceProfiles.status)
                 detail: SettingsComboBox {
                     Accessible.name: qsTr("Power mode")
                     model: powerPage.modes
                     textRole: "text"
-                    valueRole: "profile"
-                    currentIndex: indexOfValue(SystemTelemetry.profile)
-                    displayText: powerPage.modes.find(entry => entry.profile === SystemTelemetry.profile)?.text || ""
-                    enabled: (SystemTelemetry.profileMonitored ? SystemTelemetry.profile >= 0 : !!profiles.value) && powerPage.pendingProfile < 0
+                    valueRole: "id"
+                    currentIndex: indexOfValue(RiceProfiles.automatic ? "auto" : RiceProfiles.activeProfile)
+                    displayText: powerPage.modes.find(entry => entry.id === (RiceProfiles.automatic ? "auto" : RiceProfiles.activeProfile))?.text || ""
+                    enabled: RiceProfiles.available && !RiceProfiles.pendingProfile
                     onActivated: {
-                        if (currentValue === SystemTelemetry.profile) return;
-                        powerPage.profileError = "";
-                        powerPage.pendingProfile = currentValue;
-                        profileTimeout.restart();
-                        SystemTelemetry.setProfile(currentValue);
+                        if (currentValue === (RiceProfiles.automatic ? "auto" : RiceProfiles.activeProfile)) return;
+                        if (currentValue === "auto") RiceProfiles.setAutomatic(true);
+                        else RiceProfiles.select(currentValue);
                     }
                 }
             }

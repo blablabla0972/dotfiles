@@ -27,7 +27,9 @@ QtObject {
         action = next;
         payload = data;
         message = "";
-        process.exec(["python3", Quickshell.shellDir + "/settings/window_layout.py", next]);
+        const backend = Quickshell.env("RICE_WINDOW_LAYOUT_BINARY") || "";
+        process.exec(backend ? [backend, "window-layout", next]
+            : ["python3", Quickshell.shellDir + "/settings/window_layout.py", next]);
     }
 
     function receive(result): void {

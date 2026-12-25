@@ -15,7 +15,9 @@ Scope {
     readonly property bool busy: state.action !== null || state.editorOpen || (state.job !== null && state.job.operation !== "ingest")
     readonly property string message: state.message
     readonly property bool safeToPresent: SessionPrivacy.safeToPresent
-    readonly property var workerCommand: ["python3", "-B", Quickshell.shellDir + "/services/capture_result.py", "work"]
+    readonly property string backend: Quickshell.env("RICE_HELPERS_BINARY") || ""
+    readonly property var workerCommand: backend ? [backend, "capture-result", "work"]
+        : ["python3", "-B", Quickshell.shellDir + "/services/capture_result.py", "work"]
     signal previewRequested(var rows, int index)
 
     QtObject {

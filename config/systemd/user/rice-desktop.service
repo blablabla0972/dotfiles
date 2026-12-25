@@ -1,0 +1,15 @@
+[Unit]
+Description=Rust desktop backend for Rice Shell
+PartOf=graphical-session.target rice-shell.service
+After=graphical-session.target
+ConditionFileIsExecutable=%h/.local/lib/rice-shell/rust-backends/rice-desktop
+ConditionEnvironment=!RICE_DESKTOP_BACKEND=0
+ConditionEnvironment=!RICE_RUST_BACKENDS=0
+
+[Service]
+Type=notify
+Slice=session.slice
+TimeoutStartSec=5s
+ExecStart=%h/.local/lib/rice-shell/rust-backends/rice-desktop daemon
+Restart=on-failure
+RestartSec=1

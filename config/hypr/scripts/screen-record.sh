@@ -42,9 +42,15 @@ if [[ ${1:-} == finished ]]; then
         else
             status=success
         fi
-        script=$(readlink -f -- "${BASH_SOURCE[0]}" || true)
-        python3 -B "${script%/*}/../../quickshell/rice-shell/services/capture_result.py" \
-            emit recording "$file" "$INVOCATION_ID" "$output" "$status" >/dev/null 2>&1 || true
+        backend="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}/rice-desktop"
+        if [[ "${RICE_DESKTOP_BACKEND:-1}" != 0 && "${RICE_RUST_BACKENDS:-1}" != 0 && -x "$backend" ]] &&
+            "$backend" --help 2>/dev/null | grep -Fq 'capture-result'; then
+            "$backend" capture-result emit recording "$file" "$INVOCATION_ID" "$output" "$status" >/dev/null 2>&1 || true
+        else
+            script=$(readlink -f -- "${BASH_SOURCE[0]}" || true)
+            python3 -B "${script%/*}/../../quickshell/rice-shell/services/capture_result.py" \
+                emit recording "$file" "$INVOCATION_ID" "$output" "$status" >/dev/null 2>&1 || true
+        fi
         rm -f -- "$metadata"
     fi
     exit 0

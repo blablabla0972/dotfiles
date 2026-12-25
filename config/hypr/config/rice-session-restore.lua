@@ -9,6 +9,17 @@ end
 
 local config = xdg("XDG_CONFIG_HOME", "/.config")
 local helper = "/usr/bin/python3 " .. quote(config .. "/hypr/scripts/session-restore.py")
+local backend = quote((os.getenv("RICE_BACKEND_DIR") or
+    (os.getenv("HOME") .. "/.local/lib/rice-shell/rust-backends")) .. "/rice-desktop")
+local native = os.getenv("RICE_RUST_BACKENDS") ~= "0" and os.getenv("RICE_DESKTOP_BACKEND") ~= "0"
+    and os.execute('test "$(timeout 0.5s ' .. backend
+        .. ' session-restore --protocol 2>/dev/null)" = rice-session-restore-v1') == true
+local function session_command(args)
+    if not native then return helper .. args end
+    -- Retry only before the selected helper can mutate session state.
+    return backend .. " session-restore" .. args
+        .. '; rc=$?; case $rc in 2|126|127) exec ' .. helper .. args .. ';; *) exit "$rc";; esac'
+end
 local preferences = config .. "/rice-settings/preferences.json"
 local signature = os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
 local closing, stopping
@@ -77,15 +88,23 @@ local function capture()
     if stopping or not signature or not opted_in() then return end
     stopping = true
     -- No IPC back to Hyprland while its shutdown callback is running.
-    local pipe = io.popen("timeout 0.8s " .. helper .. " --capture", "w")
-    if pipe then
-        pipe:write(closing or dump(), "\n")
-        pipe:close()
+    local raw = closing or dump()
+    local function send(command)
+        local pipe = io.popen("timeout 0.8s " .. command, "w")
+        if not pipe then return end
+        pipe:write(raw, "\n")
+        local _, _, code = pipe:close()
+        return code
     end
+    if native then
+        local code = send(backend .. " session-restore --capture")
+        if code ~= 2 and code ~= 126 and code ~= 127 then return end
+    end
+    send(helper .. " --capture")
 end
 
 hl.on("hyprland.start", function()
-    if opted_in() then hl.exec_cmd(helper) end
+    if opted_in() then hl.exec_cmd(session_command("")) end
 end)
 
 -- Save after quiet periods, at most 20s into a continuous burst.
@@ -99,7 +118,7 @@ local function schedule()
     burst = os.time()
     pending = hl.timer(function()
         pending, closing = nil, nil
-        if not stopping and opted_in() then hl.exec_cmd(helper .. " --checkpoint") end
+        if not stopping and opted_in() then hl.exec_cmd(session_command(" --checkpoint")) end
     end, { timeout = 5000, type = "oneshot" })
 end
 hl.on("window.open", function()

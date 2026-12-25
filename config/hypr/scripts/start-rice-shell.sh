@@ -4,6 +4,7 @@ set -euo pipefail
 config_home=${XDG_CONFIG_HOME:-"$HOME/.config"}
 rice_config="$config_home/quickshell/rice-shell"
 repo="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.."
+backend_dir="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}"
 
 case "${1:-start}" in
     session)
@@ -48,20 +49,54 @@ case "${1:-start}" in
         fi
         # systemd owns the entire process group and is responsible for recovery.
         export QS_DISABLE_CRASH_HANDLER=1
+        export RICE_PROFILE_SCRIPT="${RICE_PROFILE_SCRIPT:-$repo/config/hypr/scripts/rice-profile.sh}"
         # Share allocator pages across Qt's render and worker threads.
         export MALLOC_CONF="${MALLOC_CONF-narenas:8}"
         # Only the managed shell defaults to native backends; fixtures stay on Python.
-        backend_dir="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}"
         if [[ -x "$backend_dir/rice-telemetry" && -x "$backend_dir/rice-clipboard" &&
               -x "$backend_dir/rice-launcher" && -x "$backend_dir/rice-hotspot" ]]; then
             export RICE_RUST_BACKENDS="${RICE_RUST_BACKENDS:-1}"
         else
             export RICE_RUST_BACKENDS=0
         fi
+        if [[ "${RICE_DESKTOP_BACKEND:-1}" != 0 && "$RICE_RUST_BACKENDS" != 0 && -x "$backend_dir/rice-desktop" ]]; then
+            export RICE_DESKTOP_BACKEND=1
+        else
+            export RICE_DESKTOP_BACKEND=0
+        fi
+        unset RICE_HELPERS_BINARY RICE_PREFERENCES_BINARY RICE_WINDOW_LAYOUT_BINARY RICE_DISPLAYS_BINARY RICE_CALENDAR_BINARY RICE_SESSION_POWER_BINARY
+        if [[ "$RICE_DESKTOP_BACKEND" == 1 ]] &&
+            desktop_help=$("$backend_dir/rice-desktop" --help 2>/dev/null); then
+            if [[ $desktop_help == *"file-tray "* && $desktop_help == *"laptop-controls "* &&
+                  $desktop_help == *"capture-result "* && $desktop_help == *"media-queue "* ]]; then
+                export RICE_HELPERS_BINARY="$backend_dir/rice-desktop"
+            fi
+            if [[ $desktop_help == *"preferences OP"* ]]; then
+                export RICE_PREFERENCES_BINARY="$backend_dir/rice-desktop"
+            fi
+            if [[ $desktop_help == *"window-layout OP"* ]]; then
+                export RICE_WINDOW_LAYOUT_BINARY="$backend_dir/rice-desktop"
+            fi
+            if [[ $desktop_help == *"displays OP"* ]]; then
+                export RICE_DISPLAYS_BINARY="$backend_dir/rice-desktop"
+            fi
+            if [[ $desktop_help == *" | calendar | "* ]]; then
+                export RICE_CALENDAR_BINARY="$backend_dir/rice-desktop"
+            fi
+            if [[ $(timeout 0.5s "$backend_dir/rice-desktop" session-restore --protocol 2>/dev/null) == rice-session-restore-v1 ]]; then
+                export RICE_SESSION_POWER_BINARY="$backend_dir/rice-desktop"
+            fi
+        fi
         exec "$runtime" --no-duplicate --no-color --path "$rice_config"
         ;;
     wallpaper)
         export RICE_WALLPAPER_OUTPUT="${2:-}"
+        if [[ "${RICE_RUST_BACKENDS:-1}" != 0 && -x "$backend_dir/rice-theme.bin" ]] &&
+            "$backend_dir/rice-theme.bin" --help 2>/dev/null | grep -Fq 'rice-theme preview'; then
+            export RICE_THEME_PREVIEW_BINARY="$backend_dir/rice-theme.bin"
+        else
+            unset RICE_THEME_PREVIEW_BINARY
+        fi
         # Serialize concurrent launch requests from keyboard and shell actions.
         exec flock --nonblock --conflict-exit-code 0 --close "${XDG_RUNTIME_DIR:?}/rice-wallpaper-picker.lock" \
             quickshell --no-duplicate --path "$config_home/quickshell/wallpaper-switcher"

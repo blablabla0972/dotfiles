@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+backend="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}/rice-desktop"
+if [[ "${RICE_DESKTOP_BACKEND:-1}" != 0 && "${RICE_RUST_BACKENDS:-1}" != 0 && -x "$backend" ]]; then
+    exec "$backend" capture "$@"
+fi
 fail() {
     timeout -k 0.2 1 notify-send "Ảnh chụp màn hình" "$1" 9>&- 2>/dev/null || printf '%s\n' "$1" >&2
     exit 1

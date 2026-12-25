@@ -8,6 +8,7 @@ import Quickshell.Services.UPower
 
 Scope {
     id: root
+    property var desktopBackend: null
 
     // The native cache may outlive the daemon. Gio reloads properties for each new owner.
     property var power: null
@@ -27,15 +28,13 @@ Scope {
 
     function setProfile(value: int): void {
         if (value === profile || profile < 0) return;
-        if (PowerProfiles.profile !== value) {
-            PowerProfiles.profile = value;
-            return;
-        }
-        // A write equal to the stale native value can be ignored by the setter.
         const mode = value === PowerProfile.PowerSaver ? "power-saver"
             : value === PowerProfile.Balanced ? "balanced"
             : value === PowerProfile.Performance ? "performance" : "";
-        if (mode) Quickshell.execDetached(["timeout", "4s", "powerprofilesctl", "set", mode]);
+        if (!mode || root.desktopBackend?.call("power", ["set", mode])) return;
+        // A write equal to the stale native value can be ignored by the setter.
+        if (PowerProfiles.profile !== value) PowerProfiles.profile = value;
+        else Quickshell.execDetached(["timeout", "4s", "powerprofilesctl", "set", mode]);
     }
 
     property var sample: ({})

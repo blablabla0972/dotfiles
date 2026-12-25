@@ -62,6 +62,7 @@ Scope {
 
     property var preferences: null
     property var powerMonitor: null
+    property var riceProfiles: null
     property int probedPowerProfile: -1
     readonly property int verifiedPowerProfile: powerMonitor?.profileMonitored
         ? powerMonitor.profile : probedPowerProfile
@@ -74,7 +75,7 @@ Scope {
     readonly property bool powerSourceKnown: powerMonitor?.hasBattery
         ?? (UPower.displayDevice?.ready === true && UPower.displayDevice?.isPresent === true)
     readonly property bool efficiencyPresentation: shouldUseEfficiency(adaptivePresentationEnabled,
-        verifiedPowerProfile, powerSourceKnown, usingBattery)
+        verifiedPowerProfile, powerSourceKnown, usingBattery) || riceProfiles?.efficiencyPresentation === true
     readonly property string adaptivePresentationStatus: {
         if (!adaptivePresentationEnabled) return qsTr("Off — full quality.");
         if (!powerProfileKnown) return qsTr("Full quality — power profile unavailable.");

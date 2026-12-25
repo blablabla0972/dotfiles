@@ -7,6 +7,7 @@ import Quickshell.Io
 
 QtObject {
     id: root
+    property var desktopBackend: null
 
     readonly property string stateHome: Quickshell.env("XDG_STATE_HOME") || (Quickshell.env("HOME") + "/.local/state")
     readonly property string configHome: Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config")
@@ -191,11 +192,18 @@ QtObject {
         loadTheme();
     }
 
+    property Connections themeEvents: Connections {
+        target: root.desktopBackend
+        ignoreUnknownSignals: true
+        function onThemeFilesChanged(): void { baseFile.reload(); themeFile.reload(); }
+        function onWatchesThemeChanged(): void { baseFile.reload(); themeFile.reload(); }
+    }
+
     property FileView _baseReader: FileView {
         id: baseFile
         path: root.configHome + "/rice/theme/neutral.json"
         blockLoading: true
-        watchChanges: true
+        watchChanges: !root.desktopBackend?.watchesTheme
         printErrors: false
         onLoaded: root.loadBase()
         onFileChanged: reload()
@@ -205,7 +213,7 @@ QtObject {
         id: themeFile
         path: root.stateHome + "/desktop-wallpaper/adaptive-theme.json"
         blockLoading: true
-        watchChanges: true
+        watchChanges: !root.desktopBackend?.watchesTheme
         printErrors: false
         onLoaded: root.loadTheme()
         onFileChanged: reload()

@@ -26,7 +26,40 @@ import "modules/cod29"
 ShellRoot {
     id: root
     reloadableId: "riceShellRoot"
-    Component.onCompleted: SystemTelemetry.start()
+    readonly property var desktopBackend: Quickshell.env("RICE_DESKTOP_BACKEND") === "1" ? DesktopBackend : null
+    readonly property var riceProfileService: typeof RiceProfiles !== "undefined" ? RiceProfiles : null
+    Component.onCompleted: {
+        SystemTelemetry.start();
+        root.riceProfileService?.start();
+        if (root.desktopBackend) {
+            Audio.desktopBackend = root.desktopBackend;
+            Media.desktopBackend = root.desktopBackend;
+            SystemTelemetry.desktopBackend = root.desktopBackend;
+            Tokens.desktopBackend = root.desktopBackend;
+            root.desktopBackend.start();
+        }
+    }
+
+    Binding {
+        target: root.riceProfileService
+        property: "telemetry"
+        value: SystemTelemetry
+    }
+    Binding {
+        target: root.riceProfileService
+        property: "focusRunning"
+        value: presentationState.focusRunning
+    }
+    readonly property bool effectiveReduceMotion: settingsHost.preferences.reduceMotion
+        || root.riceProfileService?.reduceMotion === true
+
+    Connections {
+        target: root.desktopBackend
+        ignoreUnknownSignals: true
+        function onUiAction(action: string): void {
+            if (action === "launcher") root.toggleLauncher(null);
+        }
+    }
 
     LowBatteryNotice {}
     PinnedImage {}
@@ -126,6 +159,7 @@ ShellRoot {
         onEditHome: targetScreen => root.toggleSideDrawer("edit-home", targetScreen)
         onEditDesktopWidgets: targetScreen => root.editDesktopWidgets(targetScreen)
         powerMonitor: SystemTelemetry
+        riceProfiles: root.riceProfileService
         preferences: settingsHost.preferences
         focusRunning: liveActivityRegistry.focus?.status === "running" && liveActivityRegistry.focus.phase !== "break"
     }
@@ -180,7 +214,7 @@ ShellRoot {
         TopEdgeWorkspaceStrip {
             required property var modelData
             targetScreen: modelData
-            reducedMotion: settingsHost.preferences.reduceMotion
+            reducedMotion: root.effectiveReduceMotion
         }
     }
 
@@ -222,7 +256,7 @@ ShellRoot {
     property list<Bar> barInstances: []
     property list<Launcher> launcherInstances: []
     property list<WindowSwitcher> switcherInstances: []
-    ClipboardHistory { id: clipboard; reducedMotion: settingsHost.preferences.reduceMotion }
+    ClipboardHistory { id: clipboard; reducedMotion: root.effectiveReduceMotion }
     readonly property var launcherClipboard: UniversalSearch.clipboardIndex(clipboard.entries)
     property var launcherEmoji: []
     FileView {
@@ -551,7 +585,10 @@ ShellRoot {
             "theme-light": Tokens.mode === "light" ? "Current" : "",
             "profile-saver": SystemTelemetry.profile === PowerProfile.PowerSaver ? "Current" : "",
             "profile-balanced": SystemTelemetry.profile === PowerProfile.Balanced ? "Current" : "",
-            "profile-performance": SystemTelemetry.profile === PowerProfile.Performance ? "Current" : ""
+            "profile-performance": SystemTelemetry.profile === PowerProfile.Performance ? "Current" : "",
+            "profile-gaming": root.riceProfileService?.activeProfile === "gaming" ? "Current" : "",
+            "profile-coding-focus": root.riceProfileService?.activeProfile === "coding-focus" ? "Current" : "",
+            "profile-auto": root.riceProfileService?.automatic === true ? "Current" : ""
         };
     }
 
@@ -624,8 +661,8 @@ ShellRoot {
         case "media-loop":
             if (!Media.hasPlayer) { launcher.feedback = "No active media player"; break; }
             if (action === "media-toggle") Media.togglePlaying();
-            else if (action === "media-play" && Media.activePlayer.canPlay && !Media.isPlaying) Media.activePlayer.play();
-            else if (action === "media-pause" && Media.activePlayer.canPause && Media.isPlaying) Media.activePlayer.pause();
+            else if (action === "media-play" && Media.activePlayer.canPlay && !Media.isPlaying && !Media.nativeAction("play")) Media.activePlayer.play();
+            else if (action === "media-pause" && Media.activePlayer.canPause && Media.isPlaying && !Media.nativeAction("pause")) Media.activePlayer.pause();
             else if (action === "media-next") Media.next();
             else if (action === "media-prev") Media.previous();
             else if (action === "media-loop") Media.cycleLoop();
@@ -639,7 +676,8 @@ ShellRoot {
         case "bluetooth-on":
         case "bluetooth-off":
             if (!root.launcherBluetoothAvailable) { launcher.feedback = "Bluetooth unavailable or busy"; break; }
-            Bluetooth.defaultAdapter.enabled = action === "bluetooth-on";
+            if (!root.desktopBackend?.call("bluetooth", ["power", Bluetooth.defaultAdapter.adapterId, action === "bluetooth-on" ? "on" : "off"]))
+                Bluetooth.defaultAdapter.enabled = action === "bluetooth-on";
             launcher.feedback = "Bluetooth change requested";
             break;
         case "theme-dark":
@@ -654,15 +692,27 @@ ShellRoot {
         case "profile-saver":
         case "profile-balanced":
         case "profile-performance":
-            if (SystemTelemetry.profile < 0) {
-                launcher.feedback = "Power profile service is unavailable"; break;
+            const riceProfile = action === "profile-saver" ? "battery-saver" : action.slice(8);
+            if (!root.riceProfileService?.supported(riceProfile)) {
+                launcher.feedback = action === "profile-performance"
+                    ? "Performance profile unavailable" : "Power profile service is unavailable";
+                break;
             }
-            if (action === "profile-performance" && !SystemTelemetry.hasPerformanceProfile) {
-                launcher.feedback = "Performance profile unavailable"; break;
-            }
-            SystemTelemetry.setProfile(action === "profile-saver" ? PowerProfile.PowerSaver
-                : action === "profile-balanced" ? PowerProfile.Balanced : PowerProfile.Performance);
+            root.riceProfileService.select(riceProfile);
             launcher.feedback = "Power profile requested";
+            break;
+        case "profile-gaming":
+        case "profile-coding-focus":
+            if (!root.riceProfileService?.supported(action.slice(8))) {
+                launcher.feedback = "Rice profile unavailable";
+                break;
+            }
+            root.riceProfileService.select(action.slice(8));
+            launcher.feedback = "Rice profile requested";
+            break;
+        case "profile-auto":
+            root.riceProfileService?.setAutomatic(true);
+            launcher.feedback = "Automatic Rice profiles enabled";
             break;
         case "session":
             launcher.dismiss();
@@ -869,6 +919,7 @@ ShellRoot {
         target: Tokens
         property: "reduceMotion"
         value: settingsHost.preferences.reduceMotion
+            || root.riceProfileService?.reduceMotion === true
     }
 
     function toggleDashboard(tab: string, screen: var): void {
@@ -1117,7 +1168,7 @@ ShellRoot {
                     Component.onCompleted: setSource("dock/Dock.qml", {targetScreen:tools.targetScreen, store:launcherStore})
                     onLoaded: {
                         item.obstructed = Qt.binding(() => root.interactiveModal || presentationState.settingsPickerOpen);
-                        item.reduceMotion = Qt.binding(() => settingsHost.preferences.reduceMotion);
+                        item.reduceMotion = Qt.binding(() => root.effectiveReduceMotion);
                     }
                 }
             }
@@ -1139,7 +1190,7 @@ ShellRoot {
                 }
                 targetScreen: modelData
                 presentation: presentationState
-                reduceMotion: settingsHost.preferences.reduceMotion
+                reduceMotion: root.effectiveReduceMotion
                 connectivityMenuPage: {
                     const menu = root.connectivityMenuInstances.find(candidate =>
                         candidate?.targetScreen === modelData);
@@ -1176,6 +1227,7 @@ ShellRoot {
         delegate: Component {
             ConnectivityMenu {
                 id: screenConnectivityMenu
+                desktopBackend: root.desktopBackend
                 required property var modelData
                 targetScreen: modelData
 
@@ -1197,9 +1249,10 @@ ShellRoot {
         delegate: Component {
             Island {
                 id: screenIsland
+                desktopBackend: root.desktopBackend
                 required property var modelData
                 targetScreen: modelData
-                reduceMotion: settingsHost.preferences.reduceMotion
+                reduceMotion: root.effectiveReduceMotion
                 efficiencyPresentation: presentationState.efficiencyPresentation
                 audioPeak: islandAudioPeak.enabled ? islandAudioPeak.peak : 0
                 showMediaPreview: presentationState.showMediaPreview
@@ -1279,7 +1332,7 @@ ShellRoot {
                 clipboardIndex: clipboard.fresh ? root.launcherClipboard : []
                 emojiIndex: root.launcherEmoji
                 onSettingRequested: route => root.openSettings(route, screenLauncher.targetScreen)
-                reduceMotion: settingsHost.preferences.reduceMotion
+                reduceMotion: root.effectiveReduceMotion
                 sharedIndex: root.launcherIndex
                 actionStatuses: root.launcherActionStatuses
                 actionAvailability: ({
@@ -1303,6 +1356,9 @@ ShellRoot {
                     "profile-saver": SystemTelemetry.profile >= 0,
                     "profile-balanced": SystemTelemetry.profile >= 0,
                     "profile-performance": SystemTelemetry.profile >= 0 && SystemTelemetry.hasPerformanceProfile,
+                    "profile-gaming": root.riceProfileService?.supported("gaming") === true,
+                    "profile-coding-focus": root.riceProfileService?.supported("coding-focus") === true,
+                    "profile-auto": root.riceProfileService?.available === true,
                     "clear-recents": launcherStore.ready && launcherStore.writable && launcherStore.savedRecents.length > 0,
                     "clear-calculations": launcherStore.ready && launcherStore.writable && launcherStore.savedCalculations.length > 0,
                     "clear-notifications": DesktopControls.notificationHistory.length > 0
@@ -1333,7 +1389,7 @@ ShellRoot {
                 id: switcher
                 required property ShellScreen modelData
                 targetScreen: modelData
-                reducedMotion: settingsHost.preferences.reduceMotion
+                reducedMotion: root.effectiveReduceMotion
 
                 Component.onCompleted: root.switcherInstances.push(switcher)
                 Component.onDestruction: {
@@ -1376,7 +1432,7 @@ ShellRoot {
     Loader {
         id: notificationLoader
         active: Quickshell.env("ENABLE_NOTIFICATIONS") !== "0"
-        source: "overlays/Notifications.qml"
+        Component.onCompleted: setSource("overlays/Notifications.qml", {desktopBackend: root.desktopBackend})
         onLoaded: {
             item.expiryState = retainedNotificationHistory;
             item.dashboardOpen = Qt.binding(() => root.islandInstances.some(i => i?.dashboardExpanded));

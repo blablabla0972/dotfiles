@@ -578,20 +578,22 @@ def tiled_groups(windows):
     for w in windows:
         groups[w.workspace].append(w)
     for ws, group in groups.items():
-        if (ws.startswith("special") or len({w.monitor for w in group}) != 1
-                or any(w.floating or w.pinned or w.fullscreen or w.fullscreen_client for w in group)):
+        tiled = [w for w in group if not (w.floating or w.pinned or w.fullscreen or w.fullscreen_client)]
+        if (ws.startswith("special") or len({w.monitor for w in tiled}) != 1
+                or len(tiled) < 2):
             continue
-        cuts = split_plan(group)
+        cuts = split_plan(tiled)
         if cuts:
-            yield group, cuts
+            yield tiled, cuts
 
 
 def layout_scripts(saved, cuts, owned):
     # Prefer the verified service-to-slot pairing, including terminals with different titles.
     label = saved[0].workspace.removeprefix("name:")
+    saved_slots = set(saved)
     candidates = defaultdict(list)
     for w in owned:
-        if w["workspace"]["address"] == label:
+        if w["workspace"]["address"] == label and (w.get("_slot") is None or w.get("_slot") in saved_slots):
             candidates[app_class(w)].append(w)
     for name, rows in by_app(saved).items():
         if len(candidates[name]) != len(rows):
@@ -609,7 +611,14 @@ def layout_scripts(saved, cuts, owned):
                      f'{json.dumps(w.app, ensure_ascii=False)}, {w.x}, {w.y}, {w.width}, {w.height}, '
                      f'{json.dumps(c["xwayland"])}}}')
     steps = [f'{{{a},{b},"{side}",{span}}}' for a, b, side, span in cuts]
+    ignored = []
+    for window in owned:
+        slot = window.get("_slot")
+        if (slot is not None and slot not in saved_slots
+                and slot.workspace.removeprefix("name:") == label):
+            ignored.append(f'[{json.dumps(window["stableId"])}]=true')
     probe = (f'local plan, cuts = {{{",".join(items)}}}, {{{",".join(steps)}}}\n'
+             f'local ignored = {{{",".join(ignored)}}}\n'
              f'local label, output = {json.dumps(label, ensure_ascii=False)}, '
              f'{json.dumps(saved[0].monitor, ensure_ascii=False)}\n' + TILE_CHECK)
     return probe + DWINDLE, probe + 'return "mismatch"'
@@ -617,9 +626,12 @@ def layout_scripts(saved, cuts, owned):
 
 TILE_CHECK = '''
 local ws, m, pivot = hl.get_active_workspace(), hl.get_active_monitor(), hl.get_active_window()
+local ignored_count = 0
+for _ in pairs(ignored) do ignored_count = ignored_count + 1 end
 if not ws or not m or m.name ~= output or m.active_special_workspace
     or not m.enabled or m.is_mirror or ws.addressable_name ~= label or ws.special
-    or ws.tiled_layout ~= "dwindle" or ws.has_fullscreen or ws.windows ~= #plan then return "guard-workspace" end
+    or ws.tiled_layout ~= "dwindle" or ws.has_fullscreen
+    or ws.windows ~= #plan + ignored_count then return "guard-workspace" end
 local tiles, original, active, owners = {}, {}, nil, {}
 local function same(w, p)
     return w and w.mapped and not w.hidden and not w.group and not w.pinned and w.xwayland == p[9]
@@ -651,10 +663,15 @@ for i, p in ipairs(plan) do
     sx,sy,ex,ey = math.min(sx,p[5]),math.min(sy,p[6]),math.max(ex,p[5]+p[7]),math.max(ey,p[6]+p[8])
     correct = correct and fits(w,p)
 end
+local tiled_count = 0
 for _,w in ipairs(hl.get_windows()) do
+    if w.mapped and w.workspace and w.workspace.addressable_name == label
+        and not w.hidden and not w.group and not w.pinned and not w.floating
+        and not ignored[w.stable_id] then tiled_count = tiled_count + 1 end
     if w.mapped and (owners[w.pid] or (w.workspace and w.workspace.addressable_name == label))
-        and not (owners[w.pid] and owners[w.pid][w.stable_id]) then return "guard-window" end
+        and not (owners[w.pid] and owners[w.pid][w.stable_id]) and not ignored[w.stable_id] then return "guard-window" end
 end
+if tiled_count ~= #plan then return "guard-workspace" end
 if correct then return "matched" end
 '''
 
@@ -731,7 +748,7 @@ return "applied"
 '''
 
 
-def restore_view(launched, focus):
+def restore_view(launched, focus, apply_fullscreen):
     """Apply state last. Never focus over a user's window or fullscreen over an unrelated tile."""
     targets = [w for w in launched if w.get("_slot")]
     if not targets:
@@ -744,7 +761,7 @@ def restore_view(launched, focus):
         plan.append(f'["{w["stableId"]}"]={{"address:{w["address"]}",{w["pid"]},{label},{monitor},'
                     f'{saved.fullscreen},{saved.fullscreen_client},{json.dumps(saved.active and focus)},'
                     f'{json.dumps(saved.app, ensure_ascii=False)},{json.dumps(w["xwayland"])}}}')
-    code = "local plan={" + ",".join(plan) + "}\n" + VIEW
+    code = "local plan={" + ",".join(plan) + f"}}\nlocal apply_fullscreen={str(apply_fullscreen).lower()}\n" + VIEW
     return command("hyprctl", "repl", code).strip()
 
 
@@ -771,7 +788,19 @@ for id,p in pairs(plan) do
 end
 for id,p in pairs(plan) do
     local w = touched[id]
-    if (p[5] ~= 0 or p[6] ~= 0) and not w.workspace.has_fullscreen and not w.pinned then
+    if not apply_fullscreen and (p[5] ~= 0 or p[6] ~= 0) then
+        if w.fullscreen ~= 0 or w.fullscreen_client ~= 0 then
+            if not hl.dispatch(hl.dsp.window.fullscreen_state({window=w,action="set",internal=0,client=0})).ok then
+                return "guard-view"
+            end
+        end
+        if not w.floating and not hl.dispatch(hl.dsp.window.float({window=w,action="enable"})).ok then
+            return "guard-view"
+        end
+    elseif apply_fullscreen and (p[5] ~= 0 or p[6] ~= 0) and not w.workspace.has_fullscreen and not w.pinned then
+        if w.floating and not hl.dispatch(hl.dsp.window.float({window=w,action="disable"})).ok then
+            return "guard-view"
+        end
         if not hl.dispatch(hl.dsp.window.fullscreen_state({window=w,action="set",internal=p[5],client=p[6]})).ok then
             return "guard-view"
         end
@@ -779,7 +808,7 @@ for id,p in pairs(plan) do
 end
 for id,p in pairs(plan) do
     local w = touched[id]
-    if safe and p[7] and not w.active and not current.workspace.special
+    if apply_fullscreen and safe and p[7] and not w.active and not current.workspace.special
         and not w.workspace.special and not w.monitor.active_special_workspace
         and (not w.workspace.has_fullscreen or w.fullscreen ~= 0) then
         if not hl.dispatch(hl.dsp.focus({window=w})).ok then return "guard-view" end
@@ -812,10 +841,13 @@ def restore_layouts(layouts, launched, events, deadline, report, focus=False):
     else:
         return report("locked")
     deadline += time.monotonic() - start
-    if view and time.monotonic() < deadline and enabled():
-        if restore_view(launched, focus) != "view":
+    if view and layouts and time.monotonic() < deadline and enabled():
+        if restore_view(launched, focus, False) != "view":
             report("guard-view")
     if not layouts:
+        if view and time.monotonic() < deadline and enabled():
+            if restore_view(launched, focus, True) != "view":
+                report("guard-view")
         return report("no-layout")
 
     live = clients()
@@ -828,7 +860,9 @@ def restore_layouts(layouts, launched, events, deadline, report, focus=False):
     pending = {}
     for group, cuts in layouts:
         label = group[0].workspace.removeprefix("name:")
-        if sum(w["workspace"]["address"] == label for w in live.values()) != len(group):
+        if sum(w["workspace"]["address"] == label and not w.get("floating")
+               and not w.get("fullscreen") and not w.get("fullscreenClient")
+               for w in live.values()) != len(group):
             report("membership")
             continue
         scripts = layout_scripts(group, cuts, verified)
@@ -881,6 +915,9 @@ def restore_layouts(layouts, launched, events, deadline, report, focus=False):
             report("unknown-reply")
     if pending:
         report("expired")
+    if view and layouts and time.monotonic() < deadline and enabled():
+        if restore_view(launched, focus, True) != "view":
+            report("guard-view")
 
 
 def start_service(argv):

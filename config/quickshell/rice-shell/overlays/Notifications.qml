@@ -12,12 +12,16 @@ import "../launcher/LaunchCommand.js" as LaunchCommand
 
 Item {
     id: root
+    property var desktopBackend: null
+    readonly property bool inlineReplySupported: root.desktopBackend?.notifications === true
+        || compatibility.item?.inlineReplySupported === true
 
     property var liveNotifications: ({})
     property int nextGeneration: 0
     property bool dashboardOpen: false
     property bool safeToPresent: false
     property var drafts: ({})
+    property var pendingReplies: ({})
     property var editor: null
     property string replyStatus: ""
     readonly property bool replyOpen: dashboardOpen && (!!editor || Object.keys(drafts).length > 0)
@@ -27,6 +31,7 @@ Item {
 
     onDashboardOpenChanged: if (!dashboardOpen) {
         drafts = {};
+        pendingReplies = {};
         suspendReply();
     }
     // A second private surface requests a fresh check even while drafts are watched.
@@ -39,7 +44,7 @@ Item {
 
     function canReply(notificationId: int, generation: int): bool {
         const live = liveNotifications[notificationId];
-        return server.inlineReplySupported && !!live && live.generation === generation
+        return root.inlineReplySupported && !!live && live.generation === generation
             && live.delivery === live.notification["deliveryRevision"]
             && !live.replied && live.notification.tracked && live.notification.hasInlineReply;
     }
@@ -78,6 +83,12 @@ Item {
     }
 
     function invalidateReply(notificationId: int, generation: int): void {
+        const key = notificationId + ":" + generation;
+        if (pendingReplies[key] !== undefined) {
+            const remaining = Object.assign({}, pendingReplies);
+            delete remaining[key];
+            pendingReplies = remaining;
+        }
         removeDraft(notificationId, generation);
         if (editor?.id === notificationId && editor.generation === generation)
             replyStatus = qsTr("This notification changed or is unavailable.");
@@ -87,10 +98,17 @@ Item {
         if (!dashboardOpen || !safeToPresent || !Policy.validReply(text) || !canReply(notificationId, generation))
             return false;
         const live = liveNotifications[notificationId];
+        const key = notificationId + ":" + generation;
+        if (pendingReplies[key]) return false;
+        const sent = live.notification.sendInlineReply(text);
+        if (root.desktopBackend?.notifications === true) {
+            if (sent !== true) return false;
+            pendingReplies = Object.assign({}, pendingReplies, { [key]: text });
+            return true;
+        }
         live.replied = true;
         removeDraft(notificationId, generation);
         if (editor?.id === notificationId && editor.generation === generation) suspendReply();
-        live.notification.sendInlineReply(text);
         if (liveNotifications[notificationId] === live) publishNotification(live.notification, true);
         return true;
     }
@@ -275,7 +293,7 @@ Item {
             function scheduleUpdate(): void {
                 const live = root.liveNotifications[notificationId];
                 if (disposed || !live) return;
-                if (server.inlineReplySupported && notification["deliveryRevision"] !== undefined) {
+                if (root.inlineReplySupported && notification["deliveryRevision"] !== undefined) {
                     if (live.delivery === notification["deliveryRevision"]) return;
                 } else if (updateQueued) return;
                 updateQueued = true;
@@ -353,23 +371,81 @@ Item {
         }
     }
 
-    NotificationServer {
-        id: server
-        keepOnReload: true
-        bodySupported: true
-        bodyMarkupSupported: false
-        bodyImagesSupported: false
-        bodyHyperlinksSupported: false
-        actionIconsSupported: false
-        // Vanilla 0.3.2 cannot distinguish two identical deliveries to the same object.
-        inlineReplySupported: server["notificationRevisions"] === true
-        actionsSupported: true
+    Connections {
+        target: root.desktopBackend
+        ignoreUnknownSignals: true
+        function onNotification(message): void {
+            const notice = message.notification;
+            if (!notice || !Array.isArray(notice.actions)) return;
+            const previous = root.liveNotifications[notice.id];
+            if (previous) root.invalidateReply(notice.id, previous.generation);
+            const send = (op, args) => root.desktopBackend.notificationAction(
+                [op, String(notice.id), String(notice.deliveryRevision), String(root.liveNotifications[notice.id]?.generation ?? 0)].concat(args));
+            notice.tracked = true;
+            notice.dismiss = () => send("dismiss", []);
+            notice.sendInlineReply = value => send("reply", [value]);
+            notice.actions = notice.actions.map(action => ({
+                identifier: action.identifier,
+                text: action.text,
+                invoke: () => send("action", [action.identifier])
+            }));
+            root.registerNotification(notice);
+            root.liveNotifications[notice.id].replied = message.replied === true;
+            root.publishNotification(notice, message.restored === true);
+        }
 
-        onNotification: (notif) => {
-            notif.tracked = true;
-            root.registerNotification(notif);
-            expirationTimer.createObject(root, { notification: notif });
-            root.publishNotification(notif, notif.lastGeneration);
+        function onNotificationClosed(notificationId: int): void {
+            root.unregisterNotification(notificationId);
+        }
+
+        function onNotificationsChanged(): void {
+            // Keep the live object and its draft while the native transport reconnects.
+        }
+
+        function onNotificationResult(message): void {
+            const id = Number(message.id);
+            const live = root.liveNotifications[id];
+            const generation = Number(message.generation);
+            const key = id + ":" + generation;
+            if (!live || live.generation !== generation || live.delivery !== message.deliveryRevision
+                    || message.operation !== "reply" || root.pendingReplies[key] === undefined) return;
+            const pending = Object.assign({}, root.pendingReplies);
+            delete pending[key];
+            root.pendingReplies = pending;
+            if (message.ok !== true) {
+                // Keep the draft, but allow a retry after the backend rejects delivery.
+                root.replyStatus = qsTr("Reply delivery failed. Try again.");
+                return;
+            }
+            live.replied = true;
+            root.removeDraft(id, generation);
+            if (root.editor?.id === id && root.editor.generation === generation) root.suspendReply();
+            if (root.liveNotifications[id] === live) root.publishNotification(live.notification, true);
+        }
+
+    }
+
+    Loader {
+        id: compatibility
+        active: root.desktopBackend?.fallbackNotifications ?? true
+        sourceComponent: NotificationServer {
+            id: server
+            keepOnReload: true
+            bodySupported: true
+            bodyMarkupSupported: false
+            bodyImagesSupported: false
+            bodyHyperlinksSupported: false
+            actionIconsSupported: false
+            // Vanilla 0.3.2 cannot distinguish two identical deliveries to the same object.
+            inlineReplySupported: server["notificationRevisions"] === true
+            actionsSupported: true
+
+            onNotification: (notif) => {
+                notif.tracked = true;
+                root.registerNotification(notif);
+                expirationTimer.createObject(root, { notification: notif });
+                root.publishNotification(notif, notif.lastGeneration);
+            }
         }
     }
 }

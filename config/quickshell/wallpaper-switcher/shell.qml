@@ -98,8 +98,10 @@ PanelWindow {
         previewProcess.outputReady = false;
         previewProcess.resultCode = -1;
         previewProcess.didStart = false;
-        previewProcess.command = ["python3", Quickshell.shellDir + "/preview-palette.py",
-            "--request-id", previewState.requestId, "--mode", previewState.mode, previewState.wallpaper];
+        const native = Quickshell.env("RICE_THEME_PREVIEW_BINARY");
+        const backend = native ? [native, "preview"] : ["python3", Quickshell.shellDir + "/preview-palette.py"];
+        previewProcess.command = backend.concat(["--request-id", previewState.requestId,
+            "--mode", previewState.mode, previewState.wallpaper]);
         previewProcess.running = true;
         previewStartWatch.restart();
     }

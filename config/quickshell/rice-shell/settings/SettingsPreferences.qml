@@ -83,7 +83,9 @@ QtObject {
         action = operation;
         request = payload;
         failTimer.restart();
-        runner.exec(["python3", Quickshell.shellDir + "/settings/preferences.py", operation]);
+        const backend = Quickshell.env("RICE_PREFERENCES_BINARY") || "";
+        runner.exec(backend ? [backend, "preferences", operation]
+            : ["python3", Quickshell.shellDir + "/settings/preferences.py", operation]);
     }
 
     function validValue(key, value): bool {

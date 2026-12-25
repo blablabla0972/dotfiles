@@ -1,7 +1,9 @@
 [Unit]
 Description=Rice Shell (Quickshell)
 PartOf=graphical-session.target
-After=graphical-session.target
+Wants=rice-desktop.service
+Wants=rice-profile.service
+After=graphical-session.target rice-desktop.service rice-profile.service
 ConditionEnvironment=WAYLAND_DISPLAY
 ConditionEnvironment=HYPRLAND_INSTANCE_SIGNATURE
 StartLimitIntervalSec=120

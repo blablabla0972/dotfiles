@@ -8,6 +8,7 @@ import "../theme"
 
 Item {
     id: root
+    property var desktopBackend: null
     required property ShellScreen targetScreen
     property Item anchorItem: null
     property string page: ""
@@ -107,6 +108,8 @@ Item {
 
         ConnectivityCenter {
             id: connectivity
+            Component.onCompleted: if (root.desktopBackend)
+                connectivity.desktopBackend = root.desktopBackend
             width: Math.min(implicitWidth, Math.max(1, parent.width - 24))
             height: Math.min(implicitHeight, Math.max(1, parent.height - y - 8))
             x: Math.round(Math.max(12, Math.min(popup.anchorCenter - width / 2, parent.width - width - 12)))

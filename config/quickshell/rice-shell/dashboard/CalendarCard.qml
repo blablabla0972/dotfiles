@@ -43,7 +43,10 @@ Rectangle {
 
     Process {
         id: agendaReader
-        command: ["/usr/bin/timeout", "--kill-after=1s", "5s", "python3", Quickshell.shellDir + "/dashboard/calendar_events.py"]
+        readonly property string backend: Quickshell.env("RICE_CALENDAR_BINARY") || ""
+        command: backend
+            ? ["/usr/bin/timeout", "--kill-after=1s", "5s", backend, "calendar"]
+            : ["/usr/bin/timeout", "--kill-after=1s", "5s", "python3", Quickshell.shellDir + "/dashboard/calendar_events.py"]
         stdout: StdioCollector { id: agendaOutput }
         onExited: code => {
             try {

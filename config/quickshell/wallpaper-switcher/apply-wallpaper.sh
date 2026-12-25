@@ -21,6 +21,12 @@ trap 'rm -f -- "$errors"' EXIT
 status=0
 timeout --kill-after=30s 150s "${runner[@]}" --apply-wallpaper --request-id "$request_id" --json "$wallpaper" 2>"$errors" || status=$?
 cat -- "$errors" >&2
+if (( status == 0 )); then
+    desktop="${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}/rice-desktop"
+    if [[ "${RICE_DESKTOP_BACKEND:-1}" != 0 && "${RICE_RUST_BACKENDS:-1}" != 0 && -x "$desktop" ]]; then
+        timeout 2s "$desktop" call wallpaper stop-video >/dev/null 2>&1 || true
+    fi
+fi
 if (( status != 0 )); then
     if command -v notify-send >/dev/null 2>&1; then
         last_line=$(tail -n 1 -- "$errors")

@@ -18,7 +18,6 @@ Row {
     property bool reduceMotion: false
     property int dropWorkspaceId: 0
     property color ink: Tokens.accent
-    property color inverseInk: Tokens.on_accent
     // Hyprland's workspace model includes persistent 1–5 and active additions; named workspaces have negative IDs.
     function ordinary(workspace: var): bool {
         if (!workspace) return false;
@@ -200,10 +199,10 @@ Row {
                     enabled: !root.reduceMotion
                     NumberAnimation { duration: Tokens.pressMotion; easing.type: Easing.OutCubic }
                 }
-                width: dot + (21 - dot) * emphasis
-                height: dot + (20 - dot) * emphasis
-                radius: dot / 2 + (Tokens.controlRadius - dot / 2) * emphasis
-                color: wsBadge.isDropTarget ? root.ink : wsBadge.isCurrent ? Qt.alpha(root.ink, 0.14)
+                width: dot + (23 - dot) * emphasis
+                height: dot + (8 - dot) * emphasis
+                radius: height / 2
+                color: wsBadge.isDropTarget ? root.ink : wsBadge.isCurrent ? Qt.alpha(root.ink, 0.9)
                     : Qt.alpha(root.ink, wsBadge.isOccupied ? 0.72 : 0.35)
                 Behavior on color {
                     enabled: !root.reduceMotion
@@ -216,20 +215,6 @@ Row {
                 anchors.margins: 1
                 radius: Tokens.controlRadius
                 color: Qt.alpha(root.ink, wsTap.pressed ? 0.15 : wsHover.hovered ? 0.08 : 0)
-            }
-
-            Text {
-                anchors.centerIn: parent
-                width: 19
-                visible: wsBadge.isCurrent || wsBadge.isDropTarget
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                text: wsBadge.wsId > 0 && root.viewport && root.viewport.width < root.implicitWidth
-                    ? wsBadge.wsId : wsBadge.modelData.name || wsBadge.wsId
-                color: wsBadge.isDropTarget ? root.inverseInk : root.ink
-                font.family: Tokens.fontFamily
-                font.pixelSize: Tokens.textSmall
-                font.weight: Font.DemiBold
             }
 
             HoverHandler { id: wsHover; cursorShape: Qt.PointingHandCursor }

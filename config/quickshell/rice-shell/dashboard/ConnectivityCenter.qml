@@ -8,6 +8,7 @@ import "../theme" as ShellTheme
 
 FocusScope {
     id: root
+    property var desktopBackend: null
 
     implicitWidth: compactMenu ? 320 : 360
     implicitHeight: compactMenu
@@ -179,6 +180,9 @@ FocusScope {
                 active: root.activePage === "bluetooth"
                 visible: active
                 sourceComponent: BluetoothDrawer {
+                    id: bluetoothDrawer
+                    Component.onCompleted: if (root.desktopBackend)
+                        bluetoothDrawer.desktopBackend = root.desktopBackend
                     compactMenu: root.compactMenu
                     drawerOpen: root.drawerOpen
                     onRequestSettings: (route) => root.requestSettings(route)

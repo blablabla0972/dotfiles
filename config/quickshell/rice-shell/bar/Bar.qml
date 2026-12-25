@@ -166,7 +166,6 @@ PanelWindow {
                     viewport: workspaceOverflow
                     reduceMotion: barRoot.reduceMotion
                     ink: workspacesSurface.foreground
-                    inverseInk: workspacesSurface.inverseForeground
                     targetMonitor: Hyprland.monitorFor(barRoot.targetScreen)
                     workspaceList: Hyprland.workspaces.values
                 }

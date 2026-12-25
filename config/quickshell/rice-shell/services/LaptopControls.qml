@@ -72,9 +72,14 @@ QtObject {
         }
     }
 
-    readonly property string helper: Quickshell.shellDir + "/services/laptop_controls.py"
+    readonly property string backend: Quickshell.env("RICE_HELPERS_BINARY") || ""
+    function commandFor(action: string): list<string> {
+        return backend ? [backend, "laptop-controls", action]
+            : ["python3", "-B", Quickshell.shellDir + "/services/laptop_controls.py", action];
+    }
+
     property Process reader: Process {
-        command: ["python3", "-B", root.helper, "status"]
+        command: root.commandFor("status")
         stdout: StdioCollector { id: snapshot }
         onExited: code => {
             root.reading = false;
@@ -83,7 +88,7 @@ QtObject {
         }
     }
     property Process writer: Process {
-        command: ["python3", "-B", root.helper, root.operation]
+        command: root.commandFor(root.operation)
         stdout: StdioCollector { id: result }
         onExited: code => {
             const action = root.operation;

@@ -124,7 +124,9 @@ Scope {
     Process {
         id: worker
         property string input: ""
-        command: ["python3", "-B", Quickshell.shellDir + "/services/file_tray.py", "--once"]
+        readonly property string backend: Quickshell.env("RICE_HELPERS_BINARY") || ""
+        command: backend ? [backend, "file-tray", "--once"]
+            : ["python3", "-B", Quickshell.shellDir + "/services/file_tray.py", "--once"]
         stdinEnabled: true
         stdout: StdioCollector { id: output }
         onStarted: write(input + "\n")

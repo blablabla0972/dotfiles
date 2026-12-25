@@ -5,7 +5,9 @@ singleton ThemeCommandQueue 1.0 ThemeCommandQueue.qml
 singleton Hotspot 1.0 Hotspot.qml
 singleton ScreenRecorder 1.0 ScreenRecorder.qml
 singleton LaptopControls 1.0 LaptopControls.qml
+singleton DesktopBackend 1.0 DesktopBackend.qml
 singleton SystemTelemetry 1.0 SystemTelemetry.qml
+singleton RiceProfiles 1.0 RiceProfiles.qml
 ShellPresentation 1.0 ShellPresentation.qml
 singleton CaptureActivity 1.0 CaptureActivity.qml
 singleton CaptureResults 1.0 CaptureResults.qml

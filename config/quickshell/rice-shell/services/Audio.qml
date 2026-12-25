@@ -7,6 +7,7 @@ import Quickshell.Services.Pipewire
 
 QtObject {
     id: root
+    property var desktopBackend: null
 
     readonly property PwNode sink: effectiveDevice(Pipewire.defaultAudioSink, true)
     readonly property PwNode source: effectiveDevice(Pipewire.defaultAudioSource, false)
@@ -190,10 +191,10 @@ QtObject {
         error = "";
         pendingDevice = node;
         deviceTimeout.restart();
-        if (node.isSink)
-            Pipewire.preferredDefaultAudioSink = node;
-        else
-            Pipewire.preferredDefaultAudioSource = node;
+        if (!root.desktopBackend?.call("audio", ["default", String(node.id)])) {
+            if (node.isSink) Pipewire.preferredDefaultAudioSink = node;
+            else Pipewire.preferredDefaultAudioSource = node;
+        }
         checkDeviceSelection();
     }
 
@@ -247,7 +248,11 @@ QtObject {
         audioCommand.value = Number(value);
         audioCommand.succeeded = false;
         commandTimeout.restart();
-        audioCommand.exec(["wpctl"].concat(args, [String(device.id), value]));
+        const id = String(device.id);
+        audioCommand.exec(root.desktopBackend?.ready
+            ? root.desktopBackend.command("audio", args[0] === "set-volume"
+                ? ["volume", id, value, args[2]] : ["mute", id, value])
+            : ["wpctl"].concat(args, [id, value]));
     }
 
     function confirmAudioChange(): void {

@@ -10,6 +10,7 @@ import "../theme"
 
 FocusScope {
     id: powerWindow
+    property var desktopBackend: null
 
     implicitWidth: 464
     implicitHeight: content.implicitHeight + 2 * Tokens.spaceLg
@@ -29,6 +30,14 @@ FocusScope {
     property bool cancellingSave: false
     readonly property string restoreScript: (Quickshell.env("XDG_CONFIG_HOME") || (Quickshell.env("HOME") + "/.config"))
         + "/hypr/scripts/session-restore.py"
+    readonly property string sessionBackend: Quickshell.env("RICE_SESSION_POWER_BINARY") || ""
+    function saveSession(operation: string, useNative: bool): void {
+        saver.nativeAttempt = useNative && !!sessionBackend;
+        // exec preserves the shell process as the preparation marker's owner.
+        saver.exec(saver.nativeAttempt
+            ? ["/bin/sh", "-c", "exec \"$@\"", "rice-session", sessionBackend, "session-restore", "--" + operation]
+            : ["/usr/bin/python3", restoreScript, "--" + operation]);
+    }
     property int confirmationSeconds: 0
     property double armedAt: 0
     readonly property int confirmationLimit: 5
@@ -162,7 +171,7 @@ FocusScope {
             }
             savingAction = actionId;
             statusMessage = qsTr("Saving windows…");
-            saver.exec(["/usr/bin/python3", restoreScript, "--prepare"]);
+            saveSession("prepare", true);
             return;
         }
         runAction(actionId);
@@ -170,7 +179,12 @@ FocusScope {
 
     Process {
         id: saver
+        property bool nativeAttempt: false
         onExited: (code, status) => {
+            if (nativeAttempt && status === 0 && [2, 126, 127].includes(code)) {
+                powerWindow.saveSession(powerWindow.cancellingSave ? "cancel" : "prepare", false);
+                return;
+            }
             if (powerWindow.cancellingSave) {
                 powerWindow.cancellingSave = false;
                 if (code !== 0 || status !== 0)
@@ -193,7 +207,7 @@ FocusScope {
     function cancelPreparation(): void {
         prepared = false;
         cancellingSave = true;
-        saver.exec(["/usr/bin/python3", restoreScript, "--cancel"]);
+        saveSession("cancel", true);
     }
 
     function runAction(actionId: string): void {
@@ -215,7 +229,8 @@ FocusScope {
 
         if (!commands[actionId]) return;
         executingAction = actionId;
-        actionProcess.command = commands[actionId];
+        actionProcess.command = powerWindow.desktopBackend?.ready && ["sleep", "reboot", "shutdown"].includes(actionId)
+            ? powerWindow.desktopBackend.command("power", [actionId]) : commands[actionId];
         dismissMenu();
         actionProcess.running = true;
     }

@@ -10,6 +10,7 @@ import "material"
 
 Item {
     id: root
+    property var desktopBackend: null
     property bool settingsPage: false
     property bool compactMenu: false
     property bool drawerOpen: true
@@ -430,7 +431,8 @@ Item {
         root.statusMessage = enabled ? "Turning Bluetooth on…" : "Turning Bluetooth off…";
         if (!enabled) root.stopScan();
         try {
-            root.btAdapter.enabled = !!enabled;
+            if (!root.desktopBackend?.call("bluetooth", ["power", root.btAdapter.adapterId, enabled ? "on" : "off"]))
+                root.btAdapter.enabled = !!enabled;
         } catch (error) {
             powerTimeout.stop();
             root.isPowerPending = false;
@@ -516,7 +518,8 @@ Item {
             root.actionMessage = "Disconnecting from " + entry.name + "…";
             if (entry.deviceRef && typeof entry.deviceRef.disconnect === "function") {
                 try {
-                    entry.deviceRef.disconnect();
+                    if (!root.desktopBackend?.call("bluetooth", ["disconnect", entry.adapterRef.adapterId, entry.mac]))
+                        entry.deviceRef.disconnect();
                 } catch (error) {
                     root.finishDeviceAction("Could not disconnect from " + entry.name);
                     return;
@@ -527,7 +530,8 @@ Item {
             root.actionMessage = "Connecting to " + entry.name + "…";
             if (entry.deviceRef && typeof entry.deviceRef.connect === "function") {
                 try {
-                    entry.deviceRef.connect();
+                    if (!root.desktopBackend?.call("bluetooth", ["connect", entry.adapterRef.adapterId, entry.mac]))
+                        entry.deviceRef.connect();
                 } catch (error) {
                     root.finishDeviceAction("Could not connect to " + entry.name);
                     return;
@@ -722,7 +726,8 @@ Item {
         root.statusMessage = "Forgetting " + entry.name + "…";
         forgetTimeout.restart();
         try {
-            entry.deviceRef.forget();
+            if (!root.desktopBackend?.call("bluetooth", ["forget", entry.adapterRef.adapterId, entry.mac]))
+                entry.deviceRef.forget();
         } catch (error) {
             root.finishForget("Could not forget " + entry.name);
             return false;

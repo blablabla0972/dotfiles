@@ -1,0 +1,17 @@
+[Unit]
+Description=Rice power profile restore guard
+PartOf=graphical-session.target rice-shell.service
+After=graphical-session.target power-profiles-daemon.service
+ConditionEnvironment=WAYLAND_DISPLAY
+
+[Service]
+Type=oneshot
+ExecStart=%E/hypr/scripts/rice-profile.sh capture
+ExecStopPost=%E/hypr/scripts/rice-profile.sh restore
+RemainAfterExit=yes
+Slice=session.slice
+TimeoutStartSec=5s
+TimeoutStopSec=8s
+
+[Install]
+WantedBy=graphical-session.target

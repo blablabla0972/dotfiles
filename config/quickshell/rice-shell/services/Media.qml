@@ -2,10 +2,14 @@ pragma Singleton
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import Quickshell
 import Quickshell.Services.Mpris
 
 QtObject {
     id: root
+    property var desktopBackend: null
+    property int seekGeneration: 0
+    property var pendingSeek: null
 
     // A pin belongs to a particular live registration, never its list index.
     readonly property var players: Mpris.players.values ?? []
@@ -35,9 +39,13 @@ QtObject {
     readonly property string queueBusName: queueEnabled ? activePlayer?.dbusName ?? "" : ""
     onQueueEnabledChanged: if (!queueEnabled) queueSelection = null
     property var queueSelection: null
-    onActivePlayerChanged: queueSelection = null
+    onActivePlayerChanged: { queueSelection = null; pendingSeek = null; }
 
     function queueCommand(operation: string, busName: string, owner: string): list<string> {
+        const native = Quickshell.env("RICE_HELPERS_BINARY") || "";
+        if (native)
+            return operation === "watch" ? [native, "media-queue", operation, busName, owner]
+                                         : [native, "media-queue", operation, busName];
         const script = decodeURIComponent(Qt.resolvedUrl("media_queue.py").toString().slice("file://".length));
         return operation === "watch" ? ["python3", script, operation, busName, owner]
                                      : ["python3", script, operation, busName];
@@ -67,10 +75,10 @@ QtObject {
     readonly property string trackAlbum: activePlayer ? (activePlayer.trackAlbum || "") : ""
     readonly property string trackArtUrl: activePlayer ? (activePlayer.trackArtUrl || "") : ""
 
-    readonly property bool canToggle: activePlayer ? (activePlayer.canTogglePlaying
-        || (activePlayer.isPlaying ? activePlayer.canPause : activePlayer.canPlay)) : false
-    readonly property bool canNext: activePlayer ? activePlayer.canGoNext : false
-    readonly property bool canPrev: activePlayer ? activePlayer.canGoPrevious : false
+    readonly property bool canToggle: !!(activePlayer && (activePlayer.canTogglePlaying
+        || (activePlayer.isPlaying ? activePlayer.canPause : activePlayer.canPlay)))
+    readonly property bool canNext: !!(activePlayer && activePlayer.canGoNext)
+    readonly property bool canPrev: !!(activePlayer && activePlayer.canGoPrevious)
     readonly property real position: activePlayer && isFinite(activePlayer.position)
         ? Math.max(0, activePlayer.position) : 0
     readonly property real length: activePlayer && isFinite(activePlayer.length)
@@ -88,34 +96,63 @@ QtObject {
         return prefix + minutes + ":" + (remainder < 10 ? "0" : "") + remainder;
     }
 
+    function nativeAction(action: string, extra: var): bool {
+        const player = root.activePlayer;
+        return !!player?.dbusName && !!root.desktopBackend?.call(
+            "media", [action, player.dbusName].concat(extra || []));
+    }
+
     function setPosition(targetSeconds: real): void {
-        if (root.activePlayer && root.activePlayer.canSeek && root.length > 0
+        const player = root.activePlayer;
+        if (player && player.canSeek && root.length > 0
             && isFinite(targetSeconds)) {
-            root.activePlayer.position = Math.max(0, Math.min(root.length, targetSeconds));
+            const position = Math.max(0, Math.min(root.length, targetSeconds));
+            const token = ++root.seekGeneration;
+            root.pendingSeek = { token, player, track: player.uniqueId, position };
+            const backend = root.desktopBackend;
+            const trackId = String(player.metadata?.["mpris:trackid"] ?? "");
+            if (backend?.mediaAction && player.dbusName && trackId.startsWith("/")
+                    && backend.mediaAction("seek", [player.dbusName, trackId,
+                        String(Math.round(position * 1000000))], token))
+                return;
+            root.pendingSeek = null;
+            if (player === root.activePlayer) player.position = position;
+        }
+    }
+
+    property Connections seekResult: Connections {
+        target: root.desktopBackend
+        ignoreUnknownSignals: true
+        function onMediaResult(token, ok, error): void {
+            const request = root.pendingSeek;
+            if (!request || request.token !== token) return;
+            root.pendingSeek = null;
+            if (!ok && request.player === root.activePlayer && request.player.uniqueId === request.track)
+                request.player.position = request.position;
         }
     }
 
     function togglePlaying(): void {
         if (root.activePlayer) {
             if (root.activePlayer.canTogglePlaying) {
-                root.activePlayer.togglePlaying();
+                if (!nativeAction("toggle")) root.activePlayer.togglePlaying();
             } else if (root.activePlayer.isPlaying && root.activePlayer.canPause) {
-                root.activePlayer.pause();
+                if (!nativeAction("pause")) root.activePlayer.pause();
             } else if (!root.activePlayer.isPlaying && root.activePlayer.canPlay) {
-                root.activePlayer.play();
+                if (!nativeAction("play")) root.activePlayer.play();
             }
         }
     }
 
     function next(): void {
         if (root.activePlayer && root.activePlayer.canGoNext) {
-            root.activePlayer.next();
+            if (!nativeAction("next")) root.activePlayer.next();
         }
     }
 
     function previous(): void {
         if (root.activePlayer && root.activePlayer.canGoPrevious) {
-            root.activePlayer.previous();
+            if (!nativeAction("previous")) root.activePlayer.previous();
         }
     }
 
@@ -126,9 +163,9 @@ QtObject {
     function cycleLoop(): void {
         if (!root.activePlayer || !root.activePlayer.loopSupported) return;
         var state = root.activePlayer.loopState;
-        root.activePlayer.loopState = state === root.loopNone
-            ? root.loopTrack
+        const next = state === root.loopNone ? root.loopTrack
             : (state === root.loopTrack ? root.loopPlaylist : root.loopNone);
+        if (!nativeAction("loop", [["None", "Track", "Playlist"][next]])) root.activePlayer.loopState = next;
     }
 }
 

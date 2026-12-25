@@ -20,6 +20,7 @@ ColumnLayout {
     property bool needsRecovery: false
     property var payload
     property var supportedScales: []
+    readonly property string nativeBackend: Quickshell.env("RICE_DISPLAYS_BINARY") || ""
     readonly property string helper: Quickshell.shellDir + "/settings/displays.py"
     readonly property bool busy: operation.length > 0 || runner.running
     readonly property bool editable: available && !!output && !output.disabled && output.dpmsStatus === true
@@ -39,7 +40,9 @@ ColumnLayout {
     spacing: 9
     Component.onCompleted: request("available", {})
     Component.onDestruction: {
-        if (token) Quickshell.execDetached(["python3", helper, "cancel", token]);
+        if (token) Quickshell.execDetached(nativeBackend
+            ? [nativeBackend, "displays", "cancel", token]
+            : ["python3", helper, "cancel", token]);
     }
     onOutputChanged: if (!token) Qt.callLater(root.resetSelection)
 
@@ -57,7 +60,8 @@ ColumnLayout {
         operation = action;
         payload = data;
         watchdog.restart();
-        runner.exec(["python3", helper, action]);
+        runner.exec(nativeBackend ? [nativeBackend, "displays", action]
+            : ["python3", helper, action]);
     }
 
     function receive(reply): void {

@@ -134,6 +134,7 @@ hl.bind(mainMod .. " + code:86", function() zoomfunction(0.3) end, { repeating =
 local configHome = '"${XDG_CONFIG_HOME:-$HOME/.config}'
 local qsIpc = "qs ipc -p " .. configHome .. '/quickshell/rice-shell" '
 local qsRice = qsIpc .. "call rice "
+local rustDesktop = '"${RICE_BACKEND_DIR:-$HOME/.local/lib/rice-shell/rust-backends}/rice-desktop" '
 local riceControl = "bash " .. configHome .. '/hypr/scripts/start-rice-shell.sh" '
 hl.bind(mainMod .. " + CONTROL + SHIFT + F12", hl.dsp.exec_cmd(riceControl .. "safe"), { description = "Start Rice Safe Mode" })
 hl.bind(mainMod .. " + CONTROL + SHIFT + R", hl.dsp.exec_cmd(riceControl .. "restart"), { description = "Restart Rice Shell" })
@@ -161,8 +162,11 @@ hl.bind(mainMod .. " + Z",          hl.dsp.exec_cmd('test "$(' .. qsRice .. 'ope
 hl.bind(mainMod .. " + F10",        hl.dsp.global("rice:tray"), { description = "Focus system tray" })
 hl.bind(mainMod .. " + X",          hl.dsp.global("rice:control-center"), { description = "Control Center" })
 hl.bind(mainMod .. " + D",          hl.dsp.exec_cmd("~/.config/hypr/scripts/toggle-fullscreen-unless-overview.sh"))
-hl.bind(mainMod .. " + Space",      hl.dsp.exec_cmd(qsRice .. "toggleLauncher 2>/dev/null"), { description = "Open launcher" })
+hl.bind(mainMod .. " + Space",      hl.dsp.exec_cmd(rustDesktop .. "call ui launcher 2>/dev/null || " .. qsRice .. "toggleLauncher 2>/dev/null"), { description = "Open launcher" })
 hl.bind(mainMod .. " + period",     hl.dsp.exec_cmd(qsRice .. "toggleEmoji"), { description = "Emoji and symbols" })
+hl.bind(mainMod .. " + SHIFT + slash", hl.dsp.exec_cmd(qsRice .. "openSettings keyboard#shortcuts 2>/dev/null"), {
+    description = "Open keyboard shortcuts",
+})
 hl.bind(mainMod .. " + L",          hl.dsp.exec_cmd(riceControl .. "lock"), { description = "Lock screen" })
 hl.bind(mainMod .. " + ALT + C",    hl.dsp.exec_cmd(qsRice .. "togglePowerMenu 2>/dev/null"), { description = "Power menu" })
 
