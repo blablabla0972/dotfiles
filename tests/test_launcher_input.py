@@ -1,5 +1,6 @@
 """Exercise the real launcher tap routing and keyboard handlers under native Qt."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -54,7 +55,8 @@ class LauncherInputTests(unittest.TestCase):
                 property bool loading
                 property string error
                 property var lateRows: []
-                function enabled(kind) { return true; }
+                property bool systemEnabled: true
+                function enabled(kind) { return kind !== "system" || systemEnabled; }
                 function matches(apps) {
                     return (calculation && !calculation.disabled
                         ? apps.concat({item: calculation, score: -1}) : apps).concat(lateRows);
@@ -109,14 +111,27 @@ class LauncherInputTests(unittest.TestCase):
         colors = ('background', 'surface_high', 'outline', 'accent', 'text_primary', 'text_secondary',
                   'panelFill', 'cardFill', 'panelLine', 'hoverFill', 'selectedFill', 'focus_ring')
         sizes = dict(cardRadius=14, controlRadius=9, panelRadius=20, spaceLg=16, spaceMd=12, spaceSm=8, fastMotion=120,
-                     popupEnterMotion=165, surfaceMotion=200, textBody=13, textSection=14, textSmall=12, textTitle=20)
+                     popupEnterMotion=165, surfaceMotion=200, pressMotion=70, textBody=13, textSection=14, textSmall=12, textTitle=20)
         declarations = [f'property color {name}: "#888888"' for name in colors]
         declarations.extend(f'property int {name}: {value}' for name, value in sizes.items())
-        declarations.extend(f'property string {name}: "sans-serif"' for name in ('fontFamily', 'iconFamily'))
+        declarations += ['property string fontFamily: "Noto Sans"',
+                         'property string iconFamily: "JetBrainsMono Nerd Font"']
+        schemes = json.loads((ROOT / 'config/rice/theme/neutral.json').read_text())
         (base / 'theme/Tokens.qml').write_text('pragma Singleton\nimport QtQuick\nQtObject {\n'
-                                                'property bool dark: true\nproperty string mode: "dark"\n'
-                                                'function fixedColors(mode) { return {} }\n'
+                                                'property string mode: "dark"\nreadonly property bool dark: mode === "dark"\n'
+                                                'property color accent_focus: dark ? "#b9a9f0" : "#584278"\n'
+                                                'readonly property var schemes: (' + json.dumps(schemes) + ')\n'
+                                                'function fixedColors(mode) { return schemes[mode].neutral }\n'
                                                 + '\n'.join(declarations) + '\n}')
+        (base / 'launcher/icons').mkdir()
+        # Synthetic icons have unique sources and colors; never read the host icon theme.
+        for i, hue in enumerate(('#e5b071', '#8daaf6', '#9cccb8', '#bb9ff0', '#86b9df',
+                                 '#f0c68b', '#e4a0ba', '#c8c8c8', '#a4cfbf')):
+            (base / f'launcher/icons/fixture-{i}.svg').write_text(
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">'
+                f'<rect x="2" y="2" width="36" height="36" rx="9" fill="{hue}" fill-opacity=".25"/>'
+                f'<path d="M12 20h16M20 12v16" fill="none" stroke="{hue}" stroke-width="2.5" '
+                f'stroke-linecap="round"/><circle cx="20" cy="20" r="13" fill="none" stroke="{hue}"/></svg>')
         source = (LAUNCHER / 'Launcher.qml').read_text()
         source = source.replace('import Quickshell\n', 'import QtQuick.Window\n')
         source = source.replace('import Quickshell.Wayland\n', '')
@@ -133,6 +148,15 @@ class LauncherInputTests(unittest.TestCase):
     width: 900; height: 760
     property int launches: 0
     property bool allowPreview: false
+    property bool lightMode: false
+    onLightModeChanged: Tokens.mode = lightMode ? "light" : "dark"
+    property alias testSystemEnabled: sources.systemEnabled
+    readonly property color testAccent: Tokens.accent_focus
+    function populateIconApps() {
+        testEntries = ["Archive", "Browser", "Calculator", "Editor", "Files", "Notes", "Photos", "Terminal", "Video"]
+            .map((name, i) => ({id: "fixture-" + i, name: name,
+                    icon: Qt.resolvedUrl("icons/fixture-" + i + ".svg").toString()}));
+    }
     property string nextMotionPose: ""
     function motionPose() {
         const highlight = appList.highlightItem;
@@ -193,6 +217,16 @@ class LauncherInputTests(unittest.TestCase):
         function iconPath(name) { return ""; }
     }
 ''', 1)
+        source = source.replace('color: "transparent"', 'color: "#151821"', 1)
+        for name in ('headerSurface', 'selectionHighlight', 'homeTiles'):
+            source = source.replace(f'id: {name}', f'id: {name}\nobjectName: "{name}"', 1)
+        source = source.replace('id: tile', 'id: tile\nobjectName: "appTile" + index', 1)
+        source = source.replace('anchors.horizontalCenter: parent.horizontalCenter\n                                        width: 30',
+                                'objectName: "tileIcon" + tile.index\nanchors.horizontalCenter: parent.horizontalCenter'
+                                '\n                                        width: 30', 1)
+        source = source.replace('text: tile.modelData.name', 'objectName: "tileLabel" + tile.index\ntext: tile.modelData.name', 1)
+        source = source.replace('id: resultIcon', 'id: resultIcon\nobjectName: "resultIcon" + appDelegate.index', 1)
+        source = source.replace('keys: "↵"', 'objectName: "primaryHint"\nkeys: "↵"', 1)
         source = source.replace("id: previewLoader", 'id: previewLoader\nobjectName: "previewPane"', 1)
         source = source.replace('id: searchInput', 'id: searchInput\nobjectName: "launcherSearch"', 1)
         source = source.replace('id: card', 'id: card\nobjectName: "launcherCard"', 1)
@@ -217,6 +251,7 @@ class LauncherInputTests(unittest.TestCase):
 #include <QJsonDocument>
 #include <functional>
 #include <cstdio>
+#include <cmath>
 int main(int argc, char **argv) {
  QGuiApplication app(argc, argv); QQmlEngine engine;
  QQmlComponent component(&engine, QUrl::fromLocalFile(argv[1]));
@@ -634,6 +669,95 @@ int main(int argc, char **argv) {
  }
  rows["candidateWaitsForRelease"]=waitsForRelease;
  rows["candidateActivatedOnce"]=activatedOnce;
+
+ // Exercise the real visual items, not screenshots of the user's desktop.
+ w->resize(900,760);
+ w->setProperty("testSystemEnabled",false);
+ QMetaObject::invokeMethod(w,"populateIconApps");
+ open();
+ auto header=findItem(w->contentItem(),"headerSurface");
+ auto home=findItem(w->contentItem(),"homeTiles");
+ auto tile=findItem(w->contentItem(),"appTile0");
+ auto primary=findItem(w->contentItem(),"primaryHint");
+ auto bg=[](QQuickItem *item){return item ? item->property("background").value<QQuickItem*>() : nullptr;};
+ auto color=[](QQuickItem *item){return item ? item->property("color").value<QColor>() : QColor();};
+ auto selectionRail=[](QQuickItem *item)->QQuickItem* {
+    if (item) for (auto child : item->childItems())
+        if (child->isVisible() && ((child->width()==3 && child->height()==18)
+            || (child->width()==18 && child->height()==3))) return child;
+    return nullptr;
+ };
+ auto railColor=[&](QQuickItem *item) {return color(selectionRail(item));};
+ auto contrast=[](QColor a,QColor b) {
+    auto luminance=[](QColor c) {
+        auto linear=[](double v){return v<=.04045 ? v/12.92 : std::pow((v+.055)/1.055,2.4);};
+        return .2126*linear(c.redF())+.7152*linear(c.greenF())+.0722*linear(c.blueF());
+    };
+    auto x=luminance(a), y=luminance(b);
+    return (qMax(x,y)+.05)/(qMin(x,y)+.05);
+ };
+ auto shot=[&](const QString &name) {
+    if (argc > 2) {
+       QTest::qWait(35);
+       if (!w->grabWindow().save(QString::fromLocal8Bit(argv[2])+"/"+name+".png"))
+          fprintf(stderr,"Could not save fixture shot %s\n",qPrintable(name));
+    }
+ };
+ rows["integratedHeader"]=header && header->height()==1
+    && header->y()+header->height()==card->property("headerHeight").toReal()
+    && search->hasActiveFocus();
+ rows["sixHomeTiles"]=home && home->isVisible()
+    && w->property("homeTileCount").toInt()==6 && w->property("homeListOffset").toInt()==6;
+ rows["tileSelectionAccent"]=railColor(bg(tile))==w->property("testAccent").value<QColor>();
+ rows["enabledPrimaryEmphasis"]=primary && primary->isEnabled() && color(bg(primary)).alpha()>0;
+ for (int i=0;i<6;++i) QTest::keyClick(w,Qt::Key_Down);
+ QTest::qWait(40);
+ auto firstResult=findItem(w->contentItem(),"resultIcon0");
+ rows["homeListSelection"]=w->property("selectedIndex").toInt()==6
+    && list->property("currentIndex").toInt()==0;
+ rows["homeListIcon"]=firstResult && firstResult->property("source").toUrl().fileName()=="fixture-6.svg";
+ rows["homeListHeight"]=qFuzzyCompare(list->height(),3*card->property("rowHeight").toReal());
+ auto highlight=findItem(w->contentItem(),"selectionHighlight");
+ auto verifySelection=[&]() {
+    const auto accent=w->property("testAccent").value<QColor>(), fill=color(highlight);
+    return highlight && highlight->isVisible() && railColor(highlight)==accent
+       && fill.alpha()==255 && contrast(accent,fill)>=3
+       && contrast(card->property("foreground").value<QColor>(),fill)>=4.5
+       && contrast(card->property("muted").value<QColor>(),fill)>=4.5;
+ };
+ rows["darkSelectionAccent"]=verifySelection();
+ shot("dark-home");
+ w->setProperty("lightMode",true); QTest::qWait(40);
+ rows["lightSelectionAccent"]=verifySelection();
+ shot("light-home");
+ w->setProperty("lightMode",false);
+ w->resize(360,640); QTest::qWait(40);
+ rows["smallTileLayout"]=home->isVisible() && search->width()>0 && scope->isVisible()
+    && card->width()==328 && card->y()+card->height()<=w->height();
+ shot("narrow-home");
+ for (int i=0;i<6;++i) QTest::keyClick(w,Qt::Key_Up);
+ QTest::qWait(40);
+ auto tileIcon=findItem(w->contentItem(),"tileIcon0");
+ auto tileLabel=findItem(w->contentItem(),"tileLabel0");
+ auto tileRail=selectionRail(bg(tile));
+ auto sceneRect=[](QQuickItem *item) {
+    return item->mapRectToScene(QRectF(0,0,item->width(),item->height()));
+ };
+ rows["narrowTileRailClear"]=w->property("selectedIndex").toInt()==0 && tileRail && tileIcon
+    && color(tileRail)==w->property("testAccent").value<QColor>()
+    && tileLabel && !sceneRect(tileRail).intersects(sceneRect(tileIcon))
+    && !sceneRect(tileRail).intersects(sceneRect(tileLabel));
+ shot("narrow-tile");
+ search->setProperty("text", "terminal"); QTest::qWait(40);
+ shot("narrow-search");
+ search->setProperty("text", "= 1/0"); QTest::qWait(40);
+ // The existing footer hides invalid results, except when there is feedback.
+ w->setProperty("feedback","Unavailable result"); QTest::qWait(30);
+ rows["disabledPrimaryNeutral"]=primary && primary->isVisible() && !primary->isEnabled()
+    && color(bg(primary)).alpha()==0;
+ const int beforeInvalid=w->property("copies").toInt();
+ QTest::keyClick(w,Qt::Key_Return);
+ rows["disabledPrimaryDoesNotActivate"]=w->property("copies").toInt()==beforeInvalid;
  puts(QJsonDocument(rows).toJson(QJsonDocument::Compact).constData());
 }
 '''
@@ -643,12 +767,29 @@ int main(int argc, char **argv) {
                                capture_output=True, text=True)
         if build.returncode:
             raise AssertionError(build.stderr[-1800:])
-        result = subprocess.run([str(base / 'probe'), str(base / 'launcher/main.qml')],
-                                capture_output=True, text=True, env=environment(base), timeout=16)
+        args = [str(base / 'probe'), str(base / 'launcher/main.qml')]
+        if shots := os.environ.get('RICE_LAUNCHER_FIXTURE_SHOTS'):
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            args.append(shots)
+        result = subprocess.run(args, capture_output=True, text=True, env=environment(base), timeout=20)
         if result.returncode:
             raise AssertionError(f'exit={result.returncode}: {(result.stdout + result.stderr)[-2200:]}')
         cls.rows = json.loads(result.stdout)
         cls.stderr = result.stderr
+
+    def test_launcher_visual_hierarchy_and_theme_contrast(self):
+        for key in ('integratedHeader', 'tileSelectionAccent', 'darkSelectionAccent',
+                    'lightSelectionAccent', 'enabledPrimaryEmphasis'):
+            self.assertTrue(self.rows[key], (key, self.rows))
+
+    def test_home_tiles_keep_list_icons_height_and_navigation(self):
+        for key in ('sixHomeTiles', 'homeListSelection', 'homeListIcon', 'homeListHeight',
+                    'smallTileLayout', 'narrowTileRailClear'):
+            self.assertTrue(self.rows[key], (key, self.rows))
+
+    def test_disabled_primary_action_is_neutral_and_never_activates(self):
+        self.assertTrue(self.rows['disabledPrimaryNeutral'], self.rows)
+        self.assertTrue(self.rows['disabledPrimaryDoesNotActivate'], self.rows)
 
     def test_preedit_return_does_not_launch_and_vietnamese_commit_survives(self):
         self.assertTrue(self.rows['imeSearch'])
