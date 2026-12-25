@@ -160,34 +160,6 @@ PanelWindow {
         elide: Text.ElideRight
     }
 
-    component SectionHeading: LauncherLabel {
-        color: card.muted
-        font.pixelSize: Tokens.textSmall
-        font.weight: Font.DemiBold
-        font.capitalization: Font.AllUppercase
-        font.letterSpacing: 0.6
-        verticalAlignment: Text.AlignVCenter
-        Accessible.role: Accessible.Heading
-
-        Rectangle {
-            x: Math.min(parent.width, parent.implicitWidth + Tokens.spaceMd)
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, parent.width - x)
-            height: 1
-            visible: width > Tokens.spaceMd
-            color: card.line
-        }
-    }
-
-    component SelectionRail: Rectangle {
-        x: 5
-        y: (parent.height - height) / 2
-        width: 3
-        height: 18
-        radius: 1.5
-        color: Tokens.accent_focus
-    }
-
     LauncherCalculator {
         id: calculator
         active: launcherWindow.visible && !launcherWindow.closing && (launcherWindow.calculatorMode
@@ -825,7 +797,6 @@ PanelWindow {
         id: hint
 
         required property string keys
-        property bool primary: false
         focusPolicy: Qt.NoFocus
         hoverEnabled: true
         leftPadding: 5
@@ -838,11 +809,7 @@ PanelWindow {
 
         background: Rectangle {
             radius: Tokens.controlRadius
-            color: !hint.enabled ? "transparent"
-                : hint.down ? Qt.tint(card.selectionFill, Qt.alpha(card.foreground, 0.10))
-                : hint.primary ? hint.hovered ? Qt.tint(card.selectionFill, Qt.alpha(card.foreground, 0.04))
-                    : card.selectionFill
-                : hint.hovered ? card.hoverFill : "transparent"
+            color: hint.down ? card.selectionFill : hint.hovered ? card.hoverFill : "transparent"
             Behavior on color { ColorAnimation { duration: launcherWindow.reducedMotion ? 0 : 90 } }
         }
         contentItem: Row {
@@ -850,7 +817,7 @@ PanelWindow {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: hint.text
-                color: hint.enabled && hint.primary ? card.foreground : card.muted
+                color: hint.enabled ? card.foreground : card.muted
                 font.family: Tokens.fontFamily
                 font.pixelSize: Tokens.textSmall
             }
@@ -858,13 +825,12 @@ PanelWindow {
                 width: Math.max(21, keyText.implicitWidth + 10)
                 height: 20
                 radius: 5
-                color: hint.enabled ? card.hoverFill : "transparent"
-                border.color: card.line
+                color: card.hoverFill
                 Text {
                     id: keyText
                     anchors.centerIn: parent
                     text: hint.keys
-                    color: hint.enabled ? card.foreground : card.muted
+                    color: card.muted
                     font.family: Tokens.fontFamily
                     font.pixelSize: Tokens.textSmall
                 }
@@ -896,7 +862,7 @@ PanelWindow {
                 ?? (Tokens.dark ? "#191919" : "#f3f4f6")
             readonly property color line: Qt.alpha(foreground, Tokens.dark ? 0.08 : 0.10)
             readonly property color hoverFill: Qt.alpha(foreground, Tokens.dark ? 0.06 : 0.06)
-            readonly property color selectionFill: Qt.tint(surface, Qt.alpha(Tokens.accent_focus, Tokens.dark ? 0.11 : 0.08))
+            readonly property color selectionFill: Qt.alpha(foreground, Tokens.dark ? 0.11 : 0.10)
             readonly property int headerHeight: 56
             readonly property int footerHeight: 43
             readonly property int rowHeight: 44
@@ -939,7 +905,7 @@ PanelWindow {
                     const homeRows = Math.min(appList.rowCount, 7);
                     let homeSize = homeTileHeight + homeRows * rowHeight + 2 * listPadding;
                     for (let i = 0; i < homeRows; i++)
-                        if (launcherWindow.groupLabel(i + launcherWindow.homeListOffset)) homeSize += headingHeight;
+                        if (launcherWindow.groupLabel(i)) homeSize += headingHeight;
                     return homeSize;
                 }
                 const rows = Math.min(appList.rowCount, 7);
@@ -1050,10 +1016,12 @@ PanelWindow {
             Rectangle {
                 id: headerSurface
                 x: card.inset - 2
-                y: card.headerHeight - 1
+                y: 10
                 width: card.width - 2 * x
-                height: 1
-                color: card.line
+                height: card.headerHeight - 2 * y
+                radius: Tokens.cardRadius
+                color: Qt.alpha(card.foreground, Tokens.dark ? 0.065 : 0.045)
+                border.color: Qt.alpha(card.foreground, 0.06)
             }
 
             RowLayout {
@@ -1173,14 +1141,8 @@ PanelWindow {
                     }
                     background: Rectangle {
                         radius: Tokens.controlRadius
-                        color: scopePicker.hovered || scopePicker.popup.visible ? card.selectionFill : "transparent"
+                        color: scopePicker.hovered || scopePicker.popup.visible ? card.selectionFill : card.hoverFill
                         Behavior on color { ColorAnimation { duration: launcherWindow.reducedMotion ? 0 : 90 } }
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: 1
-                            height: parent.height - Tokens.spaceSm
-                            color: card.line
-                        }
                     }
                     delegate: ItemDelegate {
                         id: scopeOption
@@ -1384,7 +1346,7 @@ PanelWindow {
                     height: Math.max(0, card.listViewport - 2 * card.listPadding - card.homeTileHeight)
                     readonly property int rowCount: Math.max(0, launcherWindow.displayedRows.length - launcherWindow.homeListOffset)
                     // Resolve the first icon URL before opening, without creating a hidden delegate.
-                    readonly property string firstIcon: launcherWindow.iconSource(launcherWindow.displayedRows[launcherWindow.homeListOffset]?.icon || "")
+                    readonly property string firstIcon: launcherWindow.iconSource(launcherWindow.displayedRows[0]?.icon || "")
                     model: ScriptModel { values: Array.from({length: appList.rowCount}, (_, i) => i) }
                     // Do not invalidate every row and heading when only the selection moves.
                     property int lastIndex: -1
@@ -1408,7 +1370,15 @@ PanelWindow {
                         visible: !!row && appList.currentIndex >= 0
                         radius: Tokens.cardRadius - 2
                         color: card.selectionFill
-                        SelectionRail {}
+                        border.color: Qt.alpha(Tokens.accent_focus, Tokens.dark ? 0.34 : 0.26)
+                        Rectangle {
+                            x: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 3
+                            height: 18
+                            radius: 1.5
+                            color: Qt.alpha(card.foreground, 0.82)
+                        }
                         LauncherMotion {
                             target: selectionHighlight
                             property: "y"
@@ -1467,12 +1437,17 @@ PanelWindow {
                                 duration: Tokens.pressMotion
                             }
                         }
-                        SectionHeading {
+                        LauncherLabel {
                             x: appDelegate.leftPadding
                             width: appDelegate.availableWidth
                             height: appDelegate.topPadding
                             visible: height > 0
                             text: appDelegate.heading
+                            verticalAlignment: Text.AlignVCenter
+                            color: card.muted
+                            font.pixelSize: Tokens.textSmall
+                            font.weight: Font.DemiBold
+                            Accessible.role: Accessible.Heading
                         }
                         contentItem: RowLayout {
                             id: rowContent
@@ -1559,22 +1534,26 @@ PanelWindow {
                 Item {
                     id: homeTiles
                     visible: launcherWindow.homeTileCount > 0 && !resultsBody.page.context
+                    x: 10
                     y: card.actionHeaderHeight
-                    width: parent.width
+                    width: parent.width - 20
                     height: card.homeTileHeight
 
-                    SectionHeading {
-                        x: 13
+                    LauncherLabel {
+                        x: 12
                         y: 3
-                        width: parent.width - 25
+                        width: parent.width - 24
                         height: 18
                         text: qsTr("Suggested")
+                        color: card.muted
+                        font.pixelSize: Tokens.textSmall
+                        font.weight: Font.DemiBold
                     }
 
                     Row {
-                        x: 16
+                        x: 6
                         y: 24
-                        width: parent.width - 32
+                        width: parent.width - 12
                         height: 76
                         spacing: 6
                         Repeater {
@@ -1599,18 +1578,9 @@ PanelWindow {
                                     }
                                 }
                                 background: Rectangle {
-                                    radius: Tokens.cardRadius - 2
+                                    radius: Tokens.cardRadius
                                     color: tile.highlighted ? card.selectionFill
                                         : tile.hovered ? card.hoverFill : "transparent"
-                                    SelectionRail {
-                                        // Narrow tiles leave no side gutter beside the icon.
-                                        readonly property bool narrow: tile.width < 48
-                                        visible: tile.highlighted
-                                        x: narrow ? (parent.width - width) / 2 : 5
-                                        y: narrow ? parent.height - height - 3 : (parent.height - height) / 2
-                                        width: narrow ? 18 : 3
-                                        height: narrow ? 3 : 18
-                                    }
                                 }
                                 Column {
                                     anchors.fill: parent
@@ -1629,7 +1599,6 @@ PanelWindow {
                                         text: tile.modelData.name || ""
                                         horizontalAlignment: Text.AlignHCenter
                                         font.pixelSize: Tokens.textSmall
-                                        font.weight: tile.highlighted ? Font.DemiBold : Font.Normal
                                         color: tile.highlighted ? card.foreground : card.muted
                                         elide: Text.ElideRight
                                     }
@@ -1747,9 +1716,9 @@ PanelWindow {
             }
 
             Rectangle {
-                x: card.inset - 2
+                x: 1
                 y: resultsBody.y + resultsBody.height
-                width: card.width - 2 * x
+                width: card.width - 2
                 height: 1
                 color: card.line
             }
@@ -1796,7 +1765,6 @@ PanelWindow {
                     }
                 }
                 ShortcutHint {
-                    primary: true
                     visible: launcherWindow.editingLink || (!!launcherWindow.selectedResult && (enabled || !!launcherWindow.feedback))
                     enabled: launcherWindow.editingLink ? launcherWindow.linkValid
                         : !!launcherWindow.selectedResult && !launcherWindow.selectedResult.disabled
