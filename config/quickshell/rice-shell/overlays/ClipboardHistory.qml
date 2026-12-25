@@ -373,7 +373,7 @@ PanelWindow {
                     Layout.row: 0; Layout.column: 0
                     Layout.columnSpan: card.compact ? 2 : 1
                     Layout.fillWidth: true; implicitHeight: 44; leftPadding: 36
-                    rightPadding: side.visible ? side.width + 12 : 8
+                    rightPadding: search.text ? side.width + 12 : 8
                     font.family: Tokens.fontFamily; font.pixelSize: 15
                     placeholderText: qsTr("Search what you copied"); selectByMouse: true
                     color: root.ink; placeholderTextColor: root.muted
@@ -393,10 +393,10 @@ PanelWindow {
                     ButtonFace {
                         id: side
                         anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                        visible: !!search.text || search.width >= 185
-                        enabled: !!search.text; text: enabled ? "×" : "Ctrl+F"
-                        implicitHeight: 26; font.pixelSize: enabled ? 16 : 10
-                        Accessible.name: enabled ? "Clear search" : text
+                        visible: !!search.text
+                        text: "×"
+                        implicitHeight: 26; font.pixelSize: 16
+                        Accessible.name: qsTr("Clear search")
                         onClicked: { search.clear(); search.forceActiveFocus(); }
                     }
                     onTextChanged: root.resetSelection()
@@ -431,7 +431,7 @@ PanelWindow {
                                 { key: "all", name: qsTr("All") },
                                 { key: "image", name: qsTr("Pictures") },
                                 { key: "text", name: qsTr("Texts") },
-                                { key: "binary", name: qsTr("Files") }
+                                { key: "binary", name: qsTr("Data") }
                             ]
                             ButtonFace {
                                 required property var modelData
@@ -561,10 +561,10 @@ PanelWindow {
                         StackLayout {
                             visible: root.previewVisible
                             Layout.fillWidth: true; Layout.fillHeight: true
-                            currentIndex: root.preview.kind === "image" ? (image.status === Image.Error ? 2 : 0)
+                            currentIndex: root.preview.kind === "image" ? (previewImage.status === Image.Error ? 2 : 0)
                                 : root.preview.kind ? 1 : 2
                             Image {
-                                id: image
+                                id: previewImage
                                 source: root.previewVisible ? root.preview.source || "" : ""
                                 sourceSize: Qt.size(800, 800); fillMode: Image.PreserveAspectFit; asynchronous: true; cache: false
                             }
@@ -585,8 +585,8 @@ PanelWindow {
                             }
                             TextLabel {
                                 verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.Wrap
-                                color: root.preview.error || image.status === Image.Error ? Tokens.danger : Tokens.text_secondary
-                                text: root.preview.error || (image.status === Image.Error ? "Could not preview image."
+                                color: root.preview.error || previewImage.status === Image.Error ? Tokens.danger : Tokens.text_secondary
+                                text: root.preview.error || (previewImage.status === Image.Error ? "Could not preview image."
                                     : root.selectedId ? "Loading preview…" : "Select a clip to preview")
                             }
                         }
