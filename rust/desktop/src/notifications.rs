@@ -269,11 +269,12 @@ pub async fn ui(bus: &Connection, args: &[&str]) -> Result<Value> {
     let id = id.parse()?;
     let revision = revision.parse()?;
     // Generation is optional. Only the wire shapes emitted by the shell consume it.
-    let tail = if *operation == "reply" && rest.len() == 2 {
-        &rest[1..]
-    } else if *operation == "action" && rest.len() == 2 {
-        &rest[1..]
-    } else if *operation == "dismiss" && rest.len() == 1 {
+    let consumes_generation = match *operation {
+        "reply" | "action" => rest.len() == 2,
+        "dismiss" => rest.len() == 1,
+        _ => false,
+    };
+    let tail = if consumes_generation {
         &rest[1..]
     } else {
         rest

@@ -142,8 +142,7 @@ pub async fn media(bus: &Connection, args: &[&str]) -> Result<Value> {
             let position = tail[tail.len() - 1].parse::<i64>()?;
             ensure!(position >= 0, "negative media position");
             let track = if tail.len() == 2 {
-                zbus::zvariant::ObjectPath::try_from(tail[0])
-                    .context("invalid MPRIS track ID")?
+                zbus::zvariant::ObjectPath::try_from(tail[0]).context("invalid MPRIS track ID")?
             } else {
                 let metadata = player
                     .get_property::<HashMap<String, OwnedValue>>("Metadata")
@@ -152,7 +151,8 @@ pub async fn media(bus: &Connection, args: &[&str]) -> Result<Value> {
                     metadata
                         .get("mpris:trackid")
                         .context("player has no current track")?,
-                )?.to_owned()
+                )?
+                .to_owned()
             };
             ensure!(
                 track.as_str() != "/org/mpris/MediaPlayer2/TrackList/NoTrack",

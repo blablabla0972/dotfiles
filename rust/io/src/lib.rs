@@ -1,5 +1,17 @@
 use serde_json::Value;
 
+#[cold]
+fn push_unicode_escape(out: &mut String, value: char) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut units = [0; 2];
+    for unit in value.encode_utf16(&mut units) {
+        out.push_str("\\u");
+        for shift in [12, 8, 4, 0] {
+            out.push(HEX[(((*unit as u32) >> shift) & 0xf) as usize] as char);
+        }
+    }
+}
+
 pub fn encode(value: &Value, ascii: bool, compact: bool) -> String {
     let raw = serde_json::to_string(value).unwrap_or_else(|_| "null".into());
     let mut out = String::with_capacity(raw.len() + 32);
@@ -8,17 +20,7 @@ pub fn encode(value: &Value, ascii: bool, compact: bool) -> String {
     for c in raw.chars() {
         if quoted {
             if ascii && !escaped && (!c.is_ascii() || c == '\u{7f}') {
-                let n = c as u32;
-                if n <= 0xffff {
-                    out.push_str(&format!("\\u{n:04x}"));
-                } else {
-                    let n = n - 0x1_0000;
-                    out.push_str(&format!(
-                        "\\u{:04x}\\u{:04x}",
-                        0xd800 + (n >> 10),
-                        0xdc00 + (n & 0x3ff)
-                    ));
-                }
+                push_unicode_escape(&mut out, c);
             } else {
                 out.push(c);
             }
@@ -162,8 +164,8 @@ mod tests {
     #[test]
     fn matches_python_spacing_and_ascii() {
         assert_eq!(
-            encode(&serde_json::json!({"x":"Tiếng"}), true, false),
-            r#"{"x": "Ti\u1ebfng"}"#
+            encode(&serde_json::json!({"x":"Tiếng 📁"}), true, false),
+            r#"{"x": "Ti\u1ebfng \ud83d\udcc1"}"#
         );
     }
 }
