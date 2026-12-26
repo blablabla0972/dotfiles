@@ -5,8 +5,45 @@ packaged=/usr/bin/quickshell
 repo="$(dirname "$(realpath -- "${BASH_SOURCE[0]}")")/.."
 rebuilt="$repo/.runtime/quickshell/current/bin/quickshell"
 
+reply="$HOME/.local/lib/rice-shell/quickshell-reply-0.3.2"
+
+is_compatible() { [[ -x $1 ]] && "$1" --private-check-compat >/dev/null 2>&1; }
+
+# Select a verified running instance before dispatch. Once exec has run the IPC
+# request, its exit status belongs to the caller and must never trigger a retry.
+if [[ ${1:-} == ipc && $# -ge 3 ]]; then
+    pid=""
+    recognized=false
+    case $2 in
+        --pid) pid=$3; recognized=true ;;
+        -p|--path)
+            recognized=true
+            path=$3
+            if [[ $path -ef ${XDG_CONFIG_HOME:-$HOME/.config}/quickshell/rice-shell ]]; then
+                pid=$(systemctl --user show rice-shell.service -p MainPID --value 2>/dev/null) || pid=""
+                if [[ $pid =~ ^[1-9][0-9]*$ ]] && mapfile -d '' -t argv 2>/dev/null < "/proc/$pid/cmdline"; then
+                    # The managed service execs Quickshell with --path as its last option.
+                    [[ ${#argv[@]} -ge 3 && ${argv[-2]} == --path && ${argv[-1]} -ef $path ]] || pid=""
+                else
+                    pid=""
+                fi
+            fi
+            ;;
+    esac
+
+    if [[ $pid =~ ^[1-9][0-9]*$ ]]; then
+        for candidate in "$packaged" "$rebuilt" "$reply"; do
+            if [[ /proc/$pid/exe -ef $candidate ]]; then
+                shift 3
+                exec "$candidate" ipc --pid "$pid" "$@"
+            fi
+        done
+    fi
+    $recognized && exit 1
+fi
+
 for binary in "$packaged" "$rebuilt"; do
-    if [[ -x "$binary" ]] && "$binary" --private-check-compat >/dev/null 2>&1; then
+    if is_compatible "$binary"; then
         [[ $# == 1 && $1 == --private-check-compat ]] && exit 0
         exec "$binary" "$@"
     fi

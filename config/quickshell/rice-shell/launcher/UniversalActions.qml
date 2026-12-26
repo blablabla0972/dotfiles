@@ -193,10 +193,11 @@ Item {
     Timer {
         id: pasteTimer
         property string address: ""
+        property string payload: ""
         interval: 75
         onTriggered: if (clipboard.session === root.launcher.session && root.origin === address)
-            Quickshell.execDetached(root.nativeBackend ? [root.backendDir + "/rice-clipboard", "paste", address]
-                : ["python3", "-S", root.clipboardBackend, "paste", address])
+            Quickshell.execDetached(root.nativeBackend ? [root.backendDir + "/rice-clipboard", "paste", address + "|" + payload]
+                : ["python3", "-S", root.clipboardBackend, "paste", address + "|" + payload])
     }
 
     Process {
@@ -225,6 +226,7 @@ Item {
     function clipboardAction(operation: string, key: string): void {
         if (clipboard.running || (operation !== "emoji" && !/^\d{1,18}$/.test(key))) return;
         pasteTimer.stop();
+        pasteTimer.payload = operation === "emoji" ? "raw:" + key : key;
         clipboard.session = launcher.session;
         clipboard.revision = launcher.actionRevision ?? 0;
         clipboard.operation = operation;

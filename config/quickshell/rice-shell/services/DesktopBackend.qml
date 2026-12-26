@@ -13,12 +13,14 @@ QtObject {
         || (Quickshell.env("HOME") + "/.local/lib/rice-shell/rust-backends")) + "/rice-desktop"
     property bool ready: false
     property bool notifications: false
+    property bool notificationSync: false
     property bool watchesTheme: false
     property bool fallbackNotifications: !enabled
 
     signal notification(var message)
     signal notificationClosed(int notificationId)
     signal notificationResult(var message)
+    signal notificationSnapshot(var message)
     signal mediaResult(int token, bool ok, string error)
     signal themeFilesChanged()
     signal uiAction(string action)
@@ -39,7 +41,7 @@ QtObject {
     }
 
     function notificationAction(args: var): bool {
-        if (!notifications || !socket.connected) return false;
+        if (!notifications || notificationSync || !socket.connected) return false;
         socket.write(JSON.stringify({op: "notification", args}) + "\n");
         socket.flush();
         return true;
@@ -65,6 +67,7 @@ QtObject {
     function disconnected(): void {
         ready = false;
         notifications = false;
+        notificationSync = false;
         watchesTheme = false;
     }
 
@@ -87,6 +90,7 @@ QtObject {
                     const message = JSON.parse(line);
                     switch (message.event) {
                     case "ready":
+                        root.notificationSync = !!message.daemonEpoch;
                         root.notifications = message.notifications === true;
                         root.fallbackNotifications = !root.notifications;
                         root.watchesTheme = message.watch === true;
@@ -95,6 +99,10 @@ QtObject {
                     case "notification": root.notification(message); break;
                     case "notification-closed": root.notificationClosed(message.id); break;
                     case "notification-result": root.notificationResult(message); break;
+                    case "notification-snapshot":
+                        root.notificationSnapshot(message);
+                        if (message.phase === "end") root.notificationSync = false;
+                        break;
                     case "theme-files": root.themeFilesChanged(); break;
                     case "watch-disabled": root.watchesTheme = false; break;
                     case "ui": root.uiAction(message.action); break;

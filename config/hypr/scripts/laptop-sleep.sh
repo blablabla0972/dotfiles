@@ -1,7 +1,25 @@
 #!/usr/bin/env bash
 set -euo pipefail
+power_supply_dir=${RICE_POWER_SUPPLY_DIR:-/sys/class/power_supply}
+lid_closed() {
+    local file
+    for file in /proc/acpi/button/lid/*/state; do
+        [[ -r $file && $(<"$file") =~ ^state:[[:blank:]]+closed[[:blank:]]*$ ]] || return 1
+    done
+}
+monitors_ready() {
+    timeout 2 hyprctl -j monitors | jq -e '
+        type == "array" and length > 0 and all(.[];
+            type == "object" and (.name | type) == "string" and (.name | length) > 0 and
+            (.disabled | type) == "boolean" and
+            (.disabled or (.name | test("^(eDP|LVDS|DSI|HEADLESS)-"))))' >/dev/null
+}
+battery_discharging() {
+    local status="$power_supply_dir/BAT0/status"
+    [[ -r $status && $(<"$status") == Discharging ]]
+}
 case ${1:-} in
-    battery) [[ $(cat /sys/class/power_supply/BAT0/status 2>/dev/null) == Discharging ]] || exit 0 ;;
+    battery) battery_discharging || exit 0 ;;
     idle|lid) ;;
     *) exit 2 ;;
 esac
@@ -18,16 +36,13 @@ if ! locked; then
     done
     locked || { printf 'Lock not confirmed. Sleep cancelled.\n' >&2; exit 1; }
 fi
-if [[ $1 == lid ]]; then
-    # The lid may have reopened or a dock may have appeared during locking.
-    if grep -q open /proc/acpi/button/lid/*/state 2>/dev/null; then exit 0; fi
-    timeout 2 hyprctl -j monitors | jq -e 'all(.[]; .disabled == true or
-        (.name | test("^(DP|HDMI|DVI|VGA)-") | not))' >/dev/null || exit 0
-fi
-
 # Never retry a blocked sleep with inhibitors bypassed.
 capability=$(busctl --timeout=3s call org.freedesktop.login1 /org/freedesktop/login1 \
     org.freedesktop.login1.Manager CanSuspendThenHibernate) || exit 1
+case $1 in
+    lid) monitors_ready && lid_closed || exit 0 ;;
+    battery) battery_discharging || exit 1 ;;
+esac
 case "$capability" in
     's "yes"') exec systemctl --check-inhibitors=yes suspend-then-hibernate ;;
     's "na"'|'s "no"') exec systemctl --check-inhibitors=yes suspend ;;

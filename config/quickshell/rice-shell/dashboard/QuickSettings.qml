@@ -21,6 +21,7 @@ Rectangle {
     border.color: Tokens.cardLine
 
     property var layout: null
+    readonly property var riceProfiles: typeof RiceProfiles !== "undefined" ? RiceProfiles : null
     readonly property var visibleControls: Controls.normalizeControlOrder(layout?.controlOrder)
         .filter(id => !layout?.hiddenControls?.includes(id))
     readonly property var sections: Controls.grouped(visibleControls)
@@ -402,8 +403,8 @@ Rectangle {
                 : SystemTelemetry.profile === PowerProfile.Performance ? qsTr("Performance") : qsTr("Balanced")
             available: SystemTelemetry.profile >= 0
             active: available && SystemTelemetry.profile !== PowerProfile.Balanced
-            pending: LaptopControls.requestedProfile >= 0
-            onActivated: LaptopControls.cycleProfile()
+            pending: root.riceProfiles?.pendingProfile?.length > 0
+            onActivated: root.riceProfiles?.cycle()
         }
     }
 

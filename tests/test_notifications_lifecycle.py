@@ -73,6 +73,7 @@ QtObject {
     signal notification(var message)
     signal notificationClosed(int notificationId)
     signal notificationResult(var message)
+    signal notificationSnapshot(var message)
     property var sent
     function notificationAction(args) { sent = args; return sendOk; }
 }
@@ -324,6 +325,37 @@ Item {
         backend.notifications = false;
         check(view.liveNotifications[43] !== undefined, "disconnect retired live notification");
         check(view.drafts["43:" + generation] === "survive reconnect", "disconnect discarded draft");
+        pass();
+""")
+
+    def test_same_delivery_snapshot_keeps_generation_and_draft(self):
+        self._run_qml("""
+        view = openView();
+        const backend = backends.createObject(driver);
+        view.desktopBackend = backend;
+        view.dashboardOpen = true; view.safeToPresent = true;
+        notification = {id: 44, deliveryRevision: 16, actions: [], hasInlineReply: true};
+        backend.notification({notification});
+        const generation = view.liveNotifications[44].generation;
+        view.openReply(44, generation); view.saveDraft("same delivery");
+        backend.notification({notification: {id: 45, deliveryRevision: 17, actions: [], hasInlineReply: true}});
+        backend.notificationSnapshot({phase: "begin", epoch: "one"});
+        backend.notification({notification, restored: true});
+        backend.notificationSnapshot({phase: "end", epoch: "one"});
+        check(view.liveNotifications[44].generation === generation, "same delivery changed generation");
+        check(view.editorText === "same delivery", "same delivery discarded draft");
+        check(!view.liveNotifications[45], "expired delivery survived snapshot");
+        check(view.replyNotification(44, generation, "same delivery"), "send did not start");
+        check(!view.replyNotification(44, generation, "same delivery"), "pending reply sent twice");
+        backend.notificationSnapshot({phase: "begin", epoch: "one"});
+        backend.notification({notification, restored: true, replied: true});
+        backend.notificationSnapshot({phase: "end", epoch: "one"});
+        check(view.liveNotifications[44].replied && !view.editorText, "lost ACK not reconciled");
+        check(!view.replyNotification(44, generation, "same delivery"), "confirmed reply sent twice");
+        backend.notificationSnapshot({phase: "begin", epoch: "two"});
+        backend.notification({notification, restored: true});
+        backend.notificationSnapshot({phase: "end", epoch: "two"});
+        check(view.liveNotifications[44].generation !== generation && !view.liveNotifications[44].replied, "daemon epoch reused old state");
         pass();
 """)
 

@@ -132,6 +132,9 @@ Item {
     function syncDrawerFocus(): void {
         if (sideDrawerOpen) {
             if (editor.item) editor.item.forceActiveFocus(Qt.PopupFocusReason);
+            else if (activeSideDrawer === "audio" && audioLoader.item) audioLoader.item.initialFocus();
+            else if (["dnd", "night-light"].includes(activeSideDrawer) && desktopControlLoader.item)
+                desktopControlLoader.item.initialFocus();
             else if (extraDrawer.item?.initialFocus) extraDrawer.item.initialFocus();
             else if (extraDrawer.item) extraDrawer.item.forceActiveFocus(Qt.PopupFocusReason);
             else if (connectivityLoader.item) connectivityLoader.item.focusPage();
@@ -142,10 +145,8 @@ Item {
         if (previewRequest) return;
         const previousFocus = drawerReturnFocus;
         drawerReturnFocus = null;
-        if (expanded && previousFocus
-            && previousFocus.visible && previousFocus.enabled) {
+        if (expanded && previousFocus?.visible && previousFocus.enabled)
             previousFocus.forceActiveFocus(Qt.OtherFocusReason);
-        }
     }
     readonly property bool sideDrawerOpen: expanded && activeSideDrawer.length > 0
     readonly property bool drawerOverlay: !cardDimensions.sideBySide
@@ -206,6 +207,8 @@ Item {
     function selectSideDrawer(type: string): void {
         var drawer = IslandState.normalizeSideDrawer(type);
         if (!drawer) return;
+        if (!sideDrawerOpen && !drawerReturnFocus)
+            drawerReturnFocus = dashboardWindow.Window.window?.activeFocusItem ?? null;
         activeSideDrawer = drawer;
         renderedSideDrawer = drawer;
     }
@@ -533,6 +536,28 @@ Item {
         enabled: dashboardWindow.sideDrawerOpen
         opacity: visible ? Math.max(0, Math.min(1, dashboardWindow.drawerProgress)) * dashboardWindow.bodyReveal : 0
 
+        Keys.onPressed: event => {
+            if (!["audio", "dnd", "night-light", "media-queue"].includes(dashboardWindow.activeSideDrawer)
+                    || ![Qt.Key_Tab, Qt.Key_Backtab].includes(event.key)
+                    || (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) return;
+            const forward = event.key === Qt.Key_Tab && !(event.modifiers & Qt.ShiftModifier);
+            const source = dashboardWindow.Window.window?.activeFocusItem;
+            if (!source) return;
+            const first = source.nextItemInFocusChain(forward);
+            let item = first;
+            while (item) {
+                let ancestor = item;
+                while (ancestor && ancestor !== sideDrawerContainer) ancestor = ancestor.parent;
+                if (ancestor === sideDrawerContainer) {
+                    item.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason);
+                    break;
+                }
+                item = item.nextItemInFocusChain(forward);
+                if (item === first) break;
+            }
+            event.accepted = true;
+        }
+
         // Absorb inner clicks
         MouseArea {
             anchors.fill: parent
@@ -544,6 +569,7 @@ Item {
             height: dashboardWindow.renderedSideDrawer === "night-light" ? parent.height : dashboardWindow.cardDimensions.height
 
             Loader {
+                id: audioLoader
                 anchors.fill: parent
                 active: sideDrawerContainer.visible && dashboardWindow.renderedSideDrawer === "audio"
                 sourceComponent: AudioDrawer {

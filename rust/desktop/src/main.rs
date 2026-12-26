@@ -156,19 +156,35 @@ impl Desktop {
         } else {
             false
         };
+        let snapshot = if owns_notifications {
+            Some(notifications::snapshot(&self.session).await?)
+        } else {
+            None
+        };
         send(
             &mut writer,
             &json!({
                 "event": "ready", "notifications": owns_notifications,
+                "daemonEpoch": snapshot.as_ref().map(|item| item.0.as_str()).unwrap_or(""),
                 "watch": self.watcher.as_ref().is_some_and(events::FileWatcher::active),
             }),
         )
         .await?;
         let watermark = if owns_notifications {
-            let (sequence, entries) = notifications::snapshot(&self.session).await?;
+            let (epoch, sequence, entries) = snapshot.expect("notification snapshot exists");
+            send(
+                &mut writer,
+                &json!({"event":"notification-snapshot", "phase":"begin", "epoch":epoch}),
+            )
+            .await?;
             for entry in entries {
                 send(&mut writer, &entry).await?;
             }
+            send(
+                &mut writer,
+                &json!({"event":"notification-snapshot", "phase":"end", "epoch":epoch}),
+            )
+            .await?;
             sequence
         } else {
             0

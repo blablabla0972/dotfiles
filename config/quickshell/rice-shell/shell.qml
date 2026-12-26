@@ -661,8 +661,8 @@ ShellRoot {
         case "media-loop":
             if (!Media.hasPlayer) { launcher.feedback = "No active media player"; break; }
             if (action === "media-toggle") Media.togglePlaying();
-            else if (action === "media-play" && Media.activePlayer.canPlay && !Media.isPlaying && !Media.nativeAction("play")) Media.activePlayer.play();
-            else if (action === "media-pause" && Media.activePlayer.canPause && Media.isPlaying && !Media.nativeAction("pause")) Media.activePlayer.pause();
+            else if (action === "media-play" && Media.activePlayer.canPlay && !Media.isPlaying) Media.activePlayer.play();
+            else if (action === "media-pause" && Media.activePlayer.canPause && Media.isPlaying) Media.activePlayer.pause();
             else if (action === "media-next") Media.next();
             else if (action === "media-prev") Media.previous();
             else if (action === "media-loop") Media.cycleLoop();

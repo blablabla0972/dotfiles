@@ -82,12 +82,20 @@ jobs:
       - name: Validate tracked Bash, Python, TOML, JSON, JSONC, Lua and QML
         run: python3 tests/validate.py
 
+      - name: Check Rust workspace
+        working-directory: rust
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --quiet -- -D warnings
+          cargo test --locked --workspace --quiet
+
       - name: Run isolated unit tests
         run: |
           mkdir -p "$RUNNER_TEMP/dotfiles-home" "$RUNNER_TEMP/dotfiles-bin"
           cat > "$RUNNER_TEMP/dotfiles-bin/systemctl" <<'SH'
           #!/bin/sh
-          exit 0
+          printf '%s\n' 'systemctl is unavailable outside a test fixture' >&2
+          exit 1
           SH
           chmod +x "$RUNNER_TEMP/dotfiles-bin/systemctl"
           env -i \
@@ -96,4 +104,4 @@ jobs:
             LANG=C.UTF-8 \
             PATH="$RUNNER_TEMP/dotfiles-bin:$PATH" \
             PYTHONDONTWRITEBYTECODE=1 \
-            python3 -m unittest discover -s tests -v
+            python3 -m unittest discover -s tests -q

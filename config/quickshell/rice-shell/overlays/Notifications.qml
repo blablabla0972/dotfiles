@@ -22,6 +22,9 @@ Item {
     property bool safeToPresent: false
     property var drafts: ({})
     property var pendingReplies: ({})
+    property bool reconciling: false
+    property var snapshotSeen: ({})
+    property string daemonEpoch: ""
     property var editor: null
     property string replyStatus: ""
     readonly property bool replyOpen: dashboardOpen && (!!editor || Object.keys(drafts).length > 0)
@@ -31,7 +34,6 @@ Item {
 
     onDashboardOpenChanged: if (!dashboardOpen) {
         drafts = {};
-        pendingReplies = {};
         suspendReply();
     }
     // A second private surface requests a fresh check even while drafts are watched.
@@ -101,9 +103,9 @@ Item {
         const key = notificationId + ":" + generation;
         if (pendingReplies[key]) return false;
         const sent = live.notification.sendInlineReply(text);
-        if (root.desktopBackend?.notifications === true) {
+        if (live.native) {
             if (sent !== true) return false;
-            pendingReplies = Object.assign({}, pendingReplies, { [key]: text });
+            pendingReplies = Object.assign({}, pendingReplies, { [key]: true });
             return true;
         }
         live.replied = true;
@@ -165,11 +167,16 @@ Item {
         return result;
     }
 
-    function registerNotification(notification): void {
+    function registerNotification(notification, native = false, replied = false): void {
+        const previous = liveNotifications[notification.id];
+        const same = native && previous?.native && previous.delivery === notification["deliveryRevision"];
         liveNotifications = Object.assign({}, liveNotifications, {
-            [notification.id]: { notification, invokedActions: Object.create(null),
-                generation: ++nextGeneration, delivery: notification["deliveryRevision"], replied: false }
+            [notification.id]: { notification, native,
+                invokedActions: same ? previous.invokedActions : Object.create(null),
+                generation: same ? previous.generation : ++nextGeneration,
+                delivery: notification["deliveryRevision"], replied: replied || (same && previous.replied) }
         });
+        if (native && reconciling) snapshotSeen[notification.id] = notification["deliveryRevision"];
     }
 
     function unregisterNotification(notificationId: int): void {
@@ -378,7 +385,8 @@ Item {
             const notice = message.notification;
             if (!notice || !Array.isArray(notice.actions)) return;
             const previous = root.liveNotifications[notice.id];
-            if (previous) root.invalidateReply(notice.id, previous.generation);
+            const sameDelivery = previous?.native && previous.delivery === notice["deliveryRevision"];
+            if (previous && !sameDelivery) root.invalidateReply(notice.id, previous.generation);
             const send = (op, args) => root.desktopBackend.notificationAction(
                 [op, String(notice.id), String(notice.deliveryRevision), String(root.liveNotifications[notice.id]?.generation ?? 0)].concat(args));
             notice.tracked = true;
@@ -389,17 +397,40 @@ Item {
                 text: action.text,
                 invoke: () => send("action", [action.identifier])
             }));
-            root.registerNotification(notice);
-            root.liveNotifications[notice.id].replied = message.replied === true;
+            root.registerNotification(notice, true, message.replied === true);
+            const live = root.liveNotifications[notice.id];
+            if (live.replied) {
+                root.removeDraft(notice.id, live.generation);
+                if (root.editor?.id === notice.id && root.editor.generation === live.generation)
+                    root.suspendReply();
+            }
             root.publishNotification(notice, message.restored === true);
+        }
+
+        function onNotificationSnapshot(message): void {
+            const epoch = String(message.epoch || "");
+            if (message.phase === "begin") {
+                const changed = root.daemonEpoch && root.daemonEpoch !== epoch;
+                if (changed) {
+                    for (const [id, live] of Object.entries(root.liveNotifications))
+                        if (live.native) root.unregisterNotification(Number(id));
+                }
+                // An ACK can be lost with the transport. Snapshot state decides whether to
+                // keep the draft and whether the operation was already applied.
+                root.daemonEpoch = epoch;
+                root.reconciling = true;
+                root.snapshotSeen = {};
+            } else if (message.phase === "end" && root.reconciling && root.daemonEpoch === epoch) {
+                root.reconciling = false;
+                for (const [id, live] of Object.entries(root.liveNotifications))
+                    if (live.native && root.snapshotSeen[id] !== live.delivery) root.unregisterNotification(Number(id));
+                root.pendingReplies = {};
+                root.snapshotSeen = {};
+            }
         }
 
         function onNotificationClosed(notificationId: int): void {
             root.unregisterNotification(notificationId);
-        }
-
-        function onNotificationsChanged(): void {
-            // Keep the live object and its draft while the native transport reconnects.
         }
 
         function onNotificationResult(message): void {

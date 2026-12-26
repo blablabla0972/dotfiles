@@ -8,10 +8,22 @@ import Quickshell.Services.Pipewire
 import "material"
 import "../services"
 
-Rectangle {
+FocusScope {
     id: root
 
     signal closeRequested()
+    focus: true
+
+    function initialFocus(): void { header.focusClose(Qt.PopupFocusReason); }
+
+    Rectangle {
+        anchors.fill: parent
+        z: -1
+        radius: 26
+        color: Tokens.surface
+        border.width: 1
+        border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.38)
+    }
 
     property var switchingProfile: null
     property var switchingRoute: null
@@ -197,10 +209,6 @@ Rectangle {
         }
     }
 
-    radius: 26
-    color: Tokens.surface
-    border.width: 1
-    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.38)
     clip: true
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Sound")
@@ -211,6 +219,7 @@ Rectangle {
         spacing: 10
 
         DrawerHeader {
+            id: header
             Layout.fillWidth: true
             title: qsTr("Sound")
             icon: "󰕾"

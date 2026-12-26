@@ -418,7 +418,14 @@ fn history(action: &str, entry: &str) -> io::Result<Vec<u8>> {
     }
     Ok(out.stdout)
 }
-fn paste(address: &str) -> io::Result<Value> {
+fn paste(argument: &str) -> io::Result<Value> {
+    let (address, expected) = argument.split_once('|').unwrap_or((argument, ""));
+    let raw = expected
+        .strip_prefix("raw:")
+        .filter(|text| !text.is_empty());
+    if raw.is_none() && !valid_id(expected) {
+        return invalid("Nội dung clipboard không xác định.");
+    }
     if !address
         .strip_prefix("0x")
         .is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit()))
@@ -435,6 +442,21 @@ fn paste(address: &str) -> io::Result<Value> {
     let active: Value = serde_json::from_slice(&data).map_err(|_| io::Error::other(FAIL))?;
     if active["address"] != address {
         return invalid("Cửa sổ đích đã mất focus. Nội dung đã được sao chép.");
+    }
+    let wanted = if let Some(raw) = raw {
+        raw.as_bytes().to_vec()
+    } else {
+        history("decode", expected)?
+    };
+    let current = checked(
+        Command::new("wl-paste")
+            .arg("--no-newline")
+            .stdout(Stdio::piped()),
+        None,
+        2000,
+    )?;
+    if current != wanted {
+        return invalid("Nội dung clipboard đã thay đổi.");
     }
     let name = active["initialClass"]
         .as_str()

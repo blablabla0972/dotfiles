@@ -7,10 +7,22 @@ import Quickshell.Io
 import "material"
 import "../services"
 
-Rectangle {
+FocusScope {
     id: root
 
     signal closeRequested()
+    focus: true
+
+    function initialFocus(): void { header.focusClose(Qt.PopupFocusReason); }
+    Rectangle {
+        anchors.fill: parent
+        z: -1
+        radius: 26
+        color: Tokens.surface
+        border.width: 1
+        border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.38)
+    }
+
     property bool active: false
     property var selection: null
     property var snapshot: null
@@ -23,10 +35,6 @@ Rectangle {
     readonly property bool supported: selectionMatches && snapshot?.supported === true
     readonly property bool editable: supported && snapshot?.editable === true
 
-    radius: 26
-    color: Tokens.surface
-    border.width: 1
-    border.color: Qt.rgba(Tokens.outline.r, Tokens.outline.g, Tokens.outline.b, 0.38)
     clip: true
     Accessible.role: Accessible.Pane
     Accessible.name: qsTr("Play queue")
@@ -106,6 +114,7 @@ Rectangle {
         spacing: 10
 
         DrawerHeader {
+            id: header
             Layout.fillWidth: true
             title: qsTr("Play queue")
             icon: "󰲸"

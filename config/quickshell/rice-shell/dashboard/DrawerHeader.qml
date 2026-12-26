@@ -10,6 +10,7 @@ RowLayout {
     required property string title
     required property string icon
     signal closeRequested()
+    function focusClose(reason: int): void { closeButton.forceActiveFocus(reason); }
 
     spacing: Tokens.spaceSm
 

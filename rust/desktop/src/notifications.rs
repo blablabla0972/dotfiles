@@ -34,6 +34,7 @@ impl Drop for Entry {
 }
 
 struct State {
+    epoch: String,
     sequence: u64,
     last_id: u32,
     entries: BTreeMap<u32, Entry>,
@@ -226,6 +227,7 @@ pub async fn register(bus: &Connection, events: Events) -> Result<bool> {
         .unwrap_or_default()
         .as_millis();
     let state = State {
+        epoch: format!("{}-{}", seed, std::process::id()),
         sequence: 0,
         last_id: (seed % (i32::MAX as u128 - 1)) as u32,
         entries: BTreeMap::new(),
@@ -249,7 +251,7 @@ pub async fn register(bus: &Connection, events: Events) -> Result<bool> {
     }
 }
 
-pub async fn snapshot(bus: &Connection) -> Result<(u64, Vec<Value>)> {
+pub async fn snapshot(bus: &Connection) -> Result<(String, u64, Vec<Value>)> {
     let interface = bus
         .object_server()
         .interface::<_, Notifications>(PATH)
@@ -259,7 +261,7 @@ pub async fn snapshot(bus: &Connection) -> Result<(u64, Vec<Value>)> {
     let entries = state.entries.values().map(|entry| {
         json!({"event": "notification", "restored": true, "notification": entry.payload, "replied": entry.replied})
     }).collect();
-    Ok((state.sequence, entries))
+    Ok((state.epoch.clone(), state.sequence, entries))
 }
 
 pub async fn ui(bus: &Connection, args: &[&str]) -> Result<Value> {

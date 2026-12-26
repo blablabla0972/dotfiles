@@ -96,12 +96,6 @@ QtObject {
         return prefix + minutes + ":" + (remainder < 10 ? "0" : "") + remainder;
     }
 
-    function nativeAction(action: string, extra: var): bool {
-        const player = root.activePlayer;
-        return !!player?.dbusName && !!root.desktopBackend?.call(
-            "media", [action, player.dbusName].concat(extra || []));
-    }
-
     function setPosition(targetSeconds: real): void {
         const player = root.activePlayer;
         if (player && player.canSeek && root.length > 0
@@ -134,25 +128,21 @@ QtObject {
 
     function togglePlaying(): void {
         if (root.activePlayer) {
-            if (root.activePlayer.canTogglePlaying) {
-                if (!nativeAction("toggle")) root.activePlayer.togglePlaying();
-            } else if (root.activePlayer.isPlaying && root.activePlayer.canPause) {
-                if (!nativeAction("pause")) root.activePlayer.pause();
-            } else if (!root.activePlayer.isPlaying && root.activePlayer.canPlay) {
-                if (!nativeAction("play")) root.activePlayer.play();
-            }
+            if (root.activePlayer.canTogglePlaying) root.activePlayer.togglePlaying();
+            else if (root.activePlayer.isPlaying && root.activePlayer.canPause) root.activePlayer.pause();
+            else if (!root.activePlayer.isPlaying && root.activePlayer.canPlay) root.activePlayer.play();
         }
     }
 
     function next(): void {
         if (root.activePlayer && root.activePlayer.canGoNext) {
-            if (!nativeAction("next")) root.activePlayer.next();
+            root.activePlayer.next();
         }
     }
 
     function previous(): void {
         if (root.activePlayer && root.activePlayer.canGoPrevious) {
-            if (!nativeAction("previous")) root.activePlayer.previous();
+            root.activePlayer.previous();
         }
     }
 
@@ -165,7 +155,7 @@ QtObject {
         var state = root.activePlayer.loopState;
         const next = state === root.loopNone ? root.loopTrack
             : (state === root.loopTrack ? root.loopPlaylist : root.loopNone);
-        if (!nativeAction("loop", [["None", "Track", "Playlist"][next]])) root.activePlayer.loopState = next;
+        root.activePlayer.loopState = next;
     }
 }
 

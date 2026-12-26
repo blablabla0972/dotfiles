@@ -116,13 +116,13 @@ Scope {
 
     function cycle(): void {
         if (!available) return;
-        const index = profiles.findIndex(item => item.id === activeProfile);
-        for (let offset = 1; offset <= profiles.length; offset++) {
-            const candidate = profiles[(index + offset + profiles.length) % profiles.length].id;
-            if (supported(candidate)) {
-                select(candidate);
-                return;
-            }
+        const choices = ["battery-saver", "balanced"];
+        if (performanceAvailable) choices.push("performance");
+        const index = choices.indexOf(nativeName(activeProfile) === "power-saver" ? "battery-saver"
+            : nativeName(activeProfile) === "performance" ? "performance" : "balanced");
+        for (let offset = 1; offset <= choices.length; offset++) {
+            const candidate = choices[(index + offset + choices.length) % choices.length];
+            if (supported(candidate)) { select(candidate); return; }
         }
     }
 
@@ -131,13 +131,12 @@ Scope {
     }
 
     function contextFor(window): string {
-        const raw = ((window?.class ?? window?.initialClass ?? window?.appId ?? "") + " "
-            + (window?.title ?? "")).toLowerCase();
+        const raw = String(window?.class ?? window?.initialClass ?? window?.appId ?? "").toLowerCase();
         if (telemetry?.usingBattery && telemetry.charge > 0 && telemetry.charge <= 20)
             return "battery-saver";
-        if (/(steam_app|gamescope|lutris|heroic|proton|wine|minecraft|cs2|dota|valorant|league)/.test(raw))
+        if (/(^|[^a-z0-9])(steam_app|gamescope|lutris|heroic|proton|wine|minecraft|cs2|dota|valorant|league)([^a-z0-9]|$)/.test(raw))
             return "gaming";
-        if (root.focusRunning || /(code|codium|vscodium|zed|emacs|neovim|nvim|vim|jetbrains|pycharm|android-studio|codex|texteditor)/.test(raw))
+        if (root.focusRunning || /(^|[^a-z0-9])(code|codium|vscodium|zed|emacs|neovim|nvim|vim|jetbrains|pycharm|android-studio|codex|texteditor)([^a-z0-9]|$)/.test(raw))
             return "coding-focus";
         return "";
     }
@@ -262,6 +261,11 @@ Scope {
         command: ["timeout", "1s", "hyprctl", "-j", "activewindow"]
         stdout: StdioCollector { id: activeWindowOutput }
         onExited: {
+            if (code) {
+                root.windowClass = "";
+                root.error = qsTr("Could not inspect the focused window.");
+                return;
+            }
             let window = {};
             try { window = JSON.parse(activeWindowOutput.text); } catch (error) { }
             root.windowClass = window.class || window.initialClass || window.appId || "";

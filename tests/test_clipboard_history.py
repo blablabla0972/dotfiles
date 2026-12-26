@@ -98,12 +98,24 @@ class ClipboardHistoryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("error", json.loads(result.stdout))
         self.assertFalse(args.exists())
+        paste_script = self.home / "bin" / "wl-paste"
+        paste_script.write_text("#!/bin/sh\ncat \"$HOME/copied\"\n")
+        paste_script.chmod(0o755)
+        entry = self.store(b"owned")
+        active.write_text(json.dumps({"address": "0x10", "initialClass": "editor"}))
+        self.backend("copy", entry)
+        self.assertEqual(self.backend("paste", "0x10|" + entry), {"ok": True})
+        (self.home / "copied").write_bytes(b"replaced")
+        rejected = subprocess.run([sys.executable, str(BACKEND), "paste", "0x10|" + entry], env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("error", json.loads(rejected.stdout))
+        self.backend("copy", entry)
         for app, expected in (
                 ("editor", ["-M", "ctrl", "-k", "v", "-m", "ctrl"]),
                 ("kitty", ["-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"])):
             with self.subTest(app=app):
                 active.write_text(json.dumps({"address": "0x10", "initialClass": app}))
-                self.assertEqual(self.backend("paste", "0x10"), {"ok": True})
+                self.assertEqual(self.backend("paste", "0x10|" + entry), {"ok": True})
                 self.assertEqual(args.read_text().splitlines(), expected)
 
     def test_delete_preserves_other_entries(self):
@@ -391,6 +403,7 @@ Item {
     property bool fresh: true
     property bool pastePending: false
     property bool pasteStarted: false
+    property string pasteEntry: "1"
     property bool details: false
     property string filter: "all"
     property string confirm
@@ -468,6 +481,7 @@ Item {
     property var previews: new Map()
     property var preview: ({})
     property string target: "0x123"
+    property string pasteEntry: "1"
     QtObject { id: search; function clear() {} }
     QtObject {
         id: work
@@ -475,7 +489,7 @@ Item {
         property int pastes: 0
         property int lists: 0
         function start(action, arg) {
-            if (action === "paste" && arg === root.target) pastes++;
+            if (action === "paste" && arg.startsWith(root.target + "|")) pastes++;
             else if (action === "list") lists++;
             running = true;
         }

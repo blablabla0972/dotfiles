@@ -38,6 +38,10 @@ QtObject {
     }
 
     function cycleProfile(): void {
+        if (typeof RiceProfiles !== "undefined") {
+            RiceProfiles.cycle();
+            return;
+        }
         if (requestedProfile !== -1 || SystemTelemetry.profile < 0) return;
         const modes = [PowerProfile.PowerSaver, PowerProfile.Balanced];
         if (SystemTelemetry.hasPerformanceProfile) modes.push(PowerProfile.Performance);

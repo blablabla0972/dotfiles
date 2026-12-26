@@ -13,6 +13,8 @@ FocusScope {
 
     required property bool nightLight
     signal closeRequested()
+
+    function initialFocus(): void { header.focusClose(Qt.PopupFocusReason); }
     implicitHeight: drawerContent.implicitHeight + 2 * Tokens.spaceLg
 
     component TimeField: Basic.TextField {
@@ -64,6 +66,7 @@ FocusScope {
             spacing: Tokens.spaceMd
 
             DrawerHeader {
+                id: header
                 Layout.fillWidth: true
                 title: root.nightLight ? qsTr("Night Light") : qsTr("Do Not Disturb")
                 icon: root.nightLight ? "󰖔" : "󰂛"

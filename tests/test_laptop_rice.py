@@ -148,6 +148,22 @@ assert(table.concat(calls, ",") == "on,sleep,off,on")
                 self.assertEqual((self.base / "log").read_text().splitlines(),
                                  ["lock", "check"] + (["--check-inhibitors=yes " + command] if command else []))
 
+    def test_battery_sleep_rechecks_mock_power_before_suspend(self):
+        supply = self.base / "power"
+        battery = supply / "BAT0"
+        battery.mkdir(parents=True)
+        (battery / "status").write_text("Discharging\n")
+        (battery / "energy_now").write_text("100\n")
+        status_path = battery / "status"
+        self.stub("hyprctl", 'printf "{\\"locked\\":true}\\n"')
+        self.stub("busctl", f'echo check >> "$HOME/log"; printf Charging > "{status_path}"; echo \'s "yes"\'')
+        self.stub("systemctl", 'echo "$*" >> "$HOME/log"')
+        result = subprocess.run([SCRIPTS / "laptop-sleep.sh", "battery"],
+                                env=self.env | {"RICE_POWER_SUPPLY_DIR": str(supply)},
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertNotIn("suspend", (self.base / "log").read_text())
+
     def test_airplane_restores_only_previous_radios_after_hotplug(self):
         path = self.base / "saved"
         active = {"wlan:phy0": ("1", True), "bluetooth:hci0": ("2", False)}

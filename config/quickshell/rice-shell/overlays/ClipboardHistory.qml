@@ -17,6 +17,7 @@ PanelWindow {
     property bool fresh: false
     property bool pastePending: false
     property bool pasteStarted: false
+    property string pasteEntry: ""
     property bool details: false
     readonly property bool previewVisible: !card.compact || details
     property real reveal: presented ? 1 : 0
@@ -90,6 +91,7 @@ PanelWindow {
         confirm = "";
         pastePending = action === "paste";
         pasteStarted = false;
+        pasteEntry = pastePending ? entry : "";
         work.start(pastePending ? "copy" : action, action === "wipe" ? "" : entry);
     }
     function parse(text: string): var {
@@ -138,7 +140,8 @@ PanelWindow {
             if (!root.pastePending || root.pasteStarted || root.presented) return;
             if (work.running) { restart(); return; }
             root.pasteStarted = true;
-            work.start("paste", root.target);
+            if (!root.pasteEntry) { root.pastePending = false; root.error = qsTr("Clipboard entry is no longer available."); return; }
+            work.start("paste", root.target + "|" + root.pasteEntry);
 
         }
     }

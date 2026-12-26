@@ -182,12 +182,20 @@ def history(action, entry=""):
     return result.stdout
 
 
-def paste(address):
+def paste(argument):
+    address, _, expected = argument.partition("|")
+    raw = expected.removeprefix("raw:") if expected.startswith("raw:") else ""
+    if not raw and not (expected.isascii() and expected.isdecimal()):
+        raise ValueError("Nội dung clipboard không xác định.")
     if not re.fullmatch(r"0x[0-9a-fA-F]+", address):
         raise ValueError("Không tìm thấy cửa sổ để dán. Nội dung đã được sao chép.")
     active = json.loads(subprocess.check_output(["hyprctl", "activewindow", "-j"], timeout=2))
     if active.get("address") != address:
         raise ValueError("Cửa sổ đích đã mất focus. Nội dung đã được sao chép.")
+    expected_data = raw.encode() if raw else history("decode", expected)
+    current = subprocess.run(["wl-paste", "--no-newline"], capture_output=True, timeout=2, check=True).stdout
+    if current != expected_data:
+        raise ValueError("Nội dung clipboard đã thay đổi.")
     terminal = active["initialClass"].lower() in {"kitty", "alacritty", "foot", "ghostty", "org.wezfurlong.wezterm"}
     press, release = ("-M", "shift"), ("-m", "shift")
     subprocess.run(["wtype", "-M", "ctrl", *(press if terminal else ()), "-k", "v",

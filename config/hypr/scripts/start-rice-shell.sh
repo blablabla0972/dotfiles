@@ -103,8 +103,16 @@ case "${1:-start}" in
         ;;
     ready)
         pid=${2:?Missing Quickshell PID}
+        # Query the exact executable systemd started. The PATH wrapper may
+        # select a different Qt build and can report readiness for the wrong PID.
+        runtime=$(readlink -e "/proc/$pid/exe" 2>/dev/null) || exit 1
+        # Test doubles and older service wrappers expose their interpreter as
+        # /proc/$pid/exe. Keep the generic wrapper for those, while managed
+        # Quickshell processes always use their exact executable.
+        [[ ${runtime##*/} == quickshell* ]] || runtime=$(command -v quickshell) || exit 1
+        [[ -x $runtime ]] || exit 1
         while kill -0 "$pid" 2>/dev/null; do
-            if status=$(timeout 1s quickshell ipc --pid "$pid" prop get rice status 2>/dev/null) && [[ $status == ok ]]; then
+            if status=$(timeout 1s "$runtime" ipc --pid "$pid" prop get rice status 2>/dev/null) && [[ $status == ok ]]; then
                 exit 0
             fi
             sleep 0.2

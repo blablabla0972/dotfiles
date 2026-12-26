@@ -30,6 +30,7 @@ class LauncherClipboardTests(unittest.TestCase):
             bindir.mkdir()
             for name, body in {
                 "wl-copy": 'if [ "$1" = "--" ]; then printf %s "$2"; else cat; fi > "$PASTE_FIXTURE/copied"',
+                "wl-paste": 'cat "$PASTE_FIXTURE/copied"',
                 "hyprctl": """printf '%s\\n' '{"address":"0x10","initialClass":"editor"}'""",
                 "wtype": 'cat "$PASTE_FIXTURE/copied" >> "$PASTE_FIXTURE/pasted"',
             }.items():
