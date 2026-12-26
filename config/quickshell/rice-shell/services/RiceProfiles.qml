@@ -260,7 +260,7 @@ Scope {
         id: activeWindow
         command: ["timeout", "1s", "hyprctl", "-j", "activewindow"]
         stdout: StdioCollector { id: activeWindowOutput }
-        onExited: {
+        onExited: function(code) {
             if (code) {
                 root.windowClass = "";
                 root.error = qsTr("Could not inspect the focused window.");

@@ -323,6 +323,13 @@ ShellRoot {
                 if (profiles.pendingProfile) return;
                 if (!profiles.error || profiles.activeProfile !== "battery-saver"
                         || profiles.manualProfile !== "battery-saver") return Qt.exit(12);
+                profiles.error = "";
+                profiles.start();
+                break;
+            case 10:
+                if (!profiles.error) return;
+                if (profiles.error !== "Could not inspect the focused window." || profiles.pendingProfile
+                        || profiles.activeProfile !== "battery-saver") return Qt.exit(14);
                 console.log("RICE_PROFILE_QML_PASS");
                 Qt.quit();
             }
@@ -349,14 +356,18 @@ case "$1" in
 esac
 """)
             stub.chmod(0o700)
+            hyprctl = base / "hyprctl"
+            hyprctl.write_text("#!/bin/sh\nexit 1\n")
+            hyprctl.chmod(0o700)
             env = dict(os.environ, HOME=str(base), PATH=f"{base}:{os.environ['PATH']}", XDG_CONFIG_HOME=str(base / "config"),
                        XDG_STATE_HOME=str(base / "state"), XDG_RUNTIME_DIR=str(base / "runtime"),
                        RICE_PROFILE_SCRIPT=str(SCRIPT), QT_QPA_PLATFORM="offscreen",
                        QT_QUICK_BACKEND="software", NO_AT_BRIDGE="1")
             (base / "runtime").mkdir(mode=0o700)
-            result = subprocess.run([QUICKSHELL, "--path", str(base / "shell.qml"), "--no-color"],
+            result = subprocess.run([os.environ.get("RICE_TEST_QUICKSHELL", QUICKSHELL), "--path", str(base / "shell.qml"), "--no-color"],
                                     env=env, capture_output=True, text=True, timeout=8)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertNotIn("ReferenceError", result.stdout + result.stderr)
             self.assertIn("RICE_PROFILE_QML_PASS", result.stdout + result.stderr)
             self.assertEqual((base / "writes").read_text().splitlines(),
                              ["power-saver", "performance", "power-saver", "balanced", "performance", "power-saver"])
